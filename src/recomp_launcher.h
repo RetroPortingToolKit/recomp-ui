@@ -1149,6 +1149,18 @@ typedef struct RecompLauncherCModResource {
 static inline int recomp_mod_resource_is_managed(const RecompLauncherCModResource* resource) {
     return resource && strcmp(resource->format, "managed") == 0;
 }
+/* Optional host-defined settings recipes. IDs are stable; empty current ID
+ * means Custom. Apply only the settings owned by the recipe. */
+typedef struct RecompLauncherCModPreset {
+    char id[64];
+    char name[96];
+    char description[512];
+} RecompLauncherCModPreset;
+
+typedef struct RecompLauncherCMsuPack {
+    const char* id;
+    const char* name;
+} RecompLauncherCMsuPack;
 
 typedef struct RecompLauncherCModProvider {
     void* ctx;
@@ -1284,6 +1296,13 @@ typedef struct RecompLauncherCModProvider {
                                    const char* path, const char* image_path,
                                    void (*progress)(void*, float, const char*),
                                    void* progress_user, char* error, size_t error_size);
+    /* Opt-in: all four callbacks and a positive count are required to show
+     * the picker. Existing hosts get no presets or UI by default. Apply is
+     * transactional on failure; normal provider commit persists mod changes. */
+    int (*preset_count)(void* ctx);
+    int (*preset_get)(void* ctx, int index, RecompLauncherCModPreset* out);
+    const char* (*preset_current)(void* ctx, const RecompLauncherCSettings* settings);
+    int (*preset_apply)(void* ctx, const char* id, RecompLauncherCSettings* settings);
 } RecompLauncherCModProvider;
 #define RECOMP_LAUNCHER_HAS_QUICK_MODS 1
 /* RecompLauncherCModFeature carries forces_vsync_off. */
@@ -1659,6 +1678,9 @@ struct RecompLauncherCSettings {
      * left on by accident. 0 = off (the default, and what a zero-initialized
      * host predating this field gets). Appended for ABI stability. */
     int  record_replay;
+    /* Host-defined bundled MSU pack ID; empty means the custom path above.
+     * Only used by hosts supplying GameInfo.msu1_packs. */
+    char msu1_pack[64];
 };
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1
 
@@ -2646,6 +2668,11 @@ typedef struct RecompLauncherCGameInfo {
     /* Named shortcut rows whose keyboard editor is owned elsewhere. */
     unsigned assist_key_disabled_mask;
     const RecompLauncherCCartridgeLibrary *cartridge_library;
+    /* Optional bundled soundtracks. NULL/0 retains the folder-only MSU UI.
+     * Hosts own defaults, persistence, paths and music adapters. Custom is
+     * appended by the UI and preserves Settings.msu1_dir when switching. */
+    const RecompLauncherCMsuPack* msu1_packs;
+    int num_msu1_packs;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
 
