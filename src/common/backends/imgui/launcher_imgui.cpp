@@ -14464,6 +14464,7 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
         return;
 
     const int feature_count = mods->feature_count(mods->ctx);
+<<<<<<< HEAD
     const char* archive_extension =
         mods->archive_extension && mods->archive_extension[0]
             ? mods->archive_extension : ".psxmod";
@@ -14494,6 +14495,42 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
     /* No "Enable all": in a title with many mods it turns on features that
      * need owner files or conflict with each other, all at once. */
     if (can_install) ImGui::SameLine();
+=======
+    if (mods->install_archive) {
+        const char* archive_extension =
+            mods->archive_extension && mods->archive_extension[0]
+                ? mods->archive_extension : ".psxmod";
+        const char* archive_description =
+            mods->archive_description && mods->archive_description[0]
+                ? mods->archive_description
+                : "PSXRecomp mod package (.psxmod)";
+        char install_label[96];
+        char archive_pattern[64];
+        std::snprintf(install_label, sizeof(install_label),
+                      "Install %s", archive_extension);
+        std::snprintf(archive_pattern, sizeof(archive_pattern),
+                      "*%s", archive_extension);
+        if (ImGui::Button(install_label)) {
+            ui_pick_file(m, "Install Mod Package", {archive_pattern},
+                         archive_description, [m, mods](const char* path) {
+                if (!path) return;
+                if (!mods->install_archive ||
+                    !mods->install_archive(mods->ctx, path)) {
+                    mod_note_error(m);
+                } else {
+                    std::snprintf(m->mod_status, sizeof(m->mod_status),
+                                  "%s", ui_text("Package installed. Changes apply when you press PLAY."));
+                }
+            });
+        }
+        ImGui::SameLine();
+    }
+    if (ImGui::Button(ui_text("Enable all")))
+        set_all_mod_features(m, true);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", ui_text("Enable every installed mod feature"));
+    ImGui::SameLine();
+>>>>>>> 1e6682a (Hide mod installation when the host has no archive installer)
     if (ImGui::Button(ui_text("Disable all")))
         disable_all_mod_features(m);
     if (ImGui::IsItemHovered())
