@@ -7,8 +7,9 @@
 // Driven by the LNG_SCRIPT env var: a ';'-separated command list, executed one
 // command per frame.
 //
-//   view:dashboard|settings|controller|assist_tools|credits
-//                                          switch view (no clicking required)
+//   view:dashboard|settings|controller|mods|custom_content|assist_tools|credits
+//   view:netplay_mode|netplay|lobby        switch view (no clicking required)
+//                                        custom_content requires host opt-in
 //   mod-select:N                          select a provider feature by index
 //   mod-option:ID:VALUE                    set the selected feature's option
 //   resource-import:ID:PATH                import a selected feature resource
