@@ -14464,7 +14464,6 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
         return;
 
     const int feature_count = mods->feature_count(mods->ctx);
-<<<<<<< HEAD
     const char* archive_extension =
         mods->archive_extension && mods->archive_extension[0]
             ? mods->archive_extension : ".psxmod";
@@ -14495,42 +14494,6 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
     /* No "Enable all": in a title with many mods it turns on features that
      * need owner files or conflict with each other, all at once. */
     if (can_install) ImGui::SameLine();
-=======
-    if (mods->install_archive) {
-        const char* archive_extension =
-            mods->archive_extension && mods->archive_extension[0]
-                ? mods->archive_extension : ".psxmod";
-        const char* archive_description =
-            mods->archive_description && mods->archive_description[0]
-                ? mods->archive_description
-                : "PSXRecomp mod package (.psxmod)";
-        char install_label[96];
-        char archive_pattern[64];
-        std::snprintf(install_label, sizeof(install_label),
-                      "Install %s", archive_extension);
-        std::snprintf(archive_pattern, sizeof(archive_pattern),
-                      "*%s", archive_extension);
-        if (ImGui::Button(install_label)) {
-            ui_pick_file(m, "Install Mod Package", {archive_pattern},
-                         archive_description, [m, mods](const char* path) {
-                if (!path) return;
-                if (!mods->install_archive ||
-                    !mods->install_archive(mods->ctx, path)) {
-                    mod_note_error(m);
-                } else {
-                    std::snprintf(m->mod_status, sizeof(m->mod_status),
-                                  "%s", ui_text("Package installed. Changes apply when you press PLAY."));
-                }
-            });
-        }
-        ImGui::SameLine();
-    }
-    if (ImGui::Button(ui_text("Enable all")))
-        set_all_mod_features(m, true);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", ui_text("Enable every installed mod feature"));
-    ImGui::SameLine();
->>>>>>> 1e6682a (Hide mod installation when the host has no archive installer)
     if (ImGui::Button(ui_text("Disable all")))
         disable_all_mod_features(m);
     if (ImGui::IsItemHovered())
@@ -15033,6 +14996,203 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
         draw_mod_features(m, th);
 }
 
+/* Formats and installed data belong to the game. The picker only selects a
+ * source; the host's asynchronous importer validates it and reports whether
+ * conversion is possible. The title is collected before any files are written. */
+static void content_pick(LauncherModel* m,
+                         const RecompLauncherCCustomContentType& type) {
+    PickRequest request;
+    request.mode = type.directory ? PickMode::Folder : PickMode::OpenFile;
+    request.title = type.directory ? "Import custom content folder"
+                                   : "Import custom content";
+    request.description = type.file_description;
+    std::string patterns = type.file_patterns;
+    while (!patterns.empty()) {
+        const size_t comma = patterns.find(',');
+        std::string pattern = patterns.substr(0, comma);
+        const size_t first = pattern.find_first_not_of(" \t");
+        const size_t last = pattern.find_last_not_of(" \t");
+        if (first != std::string::npos)
+            request.patterns.push_back(pattern.substr(first, last - first + 1));
+        if (comma == std::string::npos) break;
+        patterns.erase(0, comma + 1);
+    }
+    const std::string type_id = type.id;
+    const bool directory = type.directory != 0;
+    request.on_pick = [m, type_id, directory](const char* source) {
+        if (!source || !source[0]) return;
+        if (std::strlen(source) >= sizeof(m->content_pending_source)) {
+            std::snprintf(m->content_error, sizeof(m->content_error), "%s",
+                          "The selected path is too long to import.");
+            return;
+        }
+        std::snprintf(m->content_pending_type, sizeof(m->content_pending_type),
+                      "%s", type_id.c_str());
+        std::snprintf(m->content_pending_source, sizeof(m->content_pending_source),
+                      "%s", source);
+        std::filesystem::path path(source);
+        if (path.filename().empty()) path = path.parent_path();
+        std::string name = (directory ? path.filename() : path.stem()).string();
+        if (name.empty()) name = "Custom content";
+        std::snprintf(m->content_pending_name, sizeof(m->content_pending_name),
+                      "%s", name.c_str());
+        m->content_error[0] = '\0';
+        m->content_import_open = true;
+    };
+    ui_pick(m, std::move(request));
+}
+
+static void draw_content_import_modal(LauncherModel* m, const LauncherTheme& th) {
+    if (!launcher_model_custom_content_available(m)) return;
+    if (m->content_import_open) ImGui::OpenPopup("Import custom content");
+    ImGui::SetNextWindowSize(ImVec2(px(520), 0), ImGuiCond_Always);
+    if (!ImGui::BeginPopupModal("Import custom content", &m->content_import_open,
+                                ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted(ui_text("Content name"));
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::InputText("##content_name", m->content_pending_name,
+                      sizeof(m->content_pending_name));
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
+    ImGui::TextWrapped("%s", m->content_pending_source);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", ui_text("This content will be checked before anything is installed."));
+    ImGui::Spacing();
+    ImGui::BeginDisabled(launcher_model_custom_content_busy(m) ||
+                          !m->content_pending_name[0]);
+    if (ImGui::Button(ui_text("Import"), ImVec2(px(120), px(34)))) {
+        if (launcher_model_custom_content_import(
+                m, m->content_pending_type, m->content_pending_source,
+                m->content_pending_name)) {
+            m->content_import_open = false;
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(ui_text("Cancel"), ImVec2(px(120), px(34)))) {
+        m->content_import_open = false;
+        ImGui::CloseCurrentPopup();
+    }
+    if (m->content_error[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->content_error);
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndPopup();
+}
+
+void draw_custom_content(LauncherModel* m, const LauncherTheme& th) {
+    if (!launcher_model_custom_content_available(m)) return;
+    const auto* content = m->custom_content;
+    ImGui::TextColored(col(th.accent2), "%s", ui_text("Custom Content"));
+    if (content->description && content->description[0])
+        ImGui::TextWrapped("%s", content->description);
+    ImGui::Spacing();
+
+    RecompLauncherCCustomContentType file_type{}, folder_type{};
+    bool have_file = false, have_folder = false;
+    const bool can_import = content->import_start && content->import_status &&
+                             content->type_count && content->type_get;
+    const int type_count = can_import ? content->type_count(content->ctx) : 0;
+    for (int i = 0; i < type_count; ++i) {
+        RecompLauncherCCustomContentType type{};
+        if (!content->type_get(content->ctx, i, &type) || !type.id[0]) continue;
+        if (type.directory && !have_folder) { folder_type = type; have_folder = true; }
+        if (!type.directory && !have_file) { file_type = type; have_file = true; }
+    }
+    const bool busy = launcher_model_custom_content_busy(m);
+    ImGui::BeginDisabled(busy || m->content_import_open || g_picker.active);
+    if (have_file) {
+        if (ImGui::Button(ui_text("Import..."), ImVec2(px(140), px(34))))
+            content_pick(m, file_type);
+        if (ImGui::IsItemHovered() && file_type.description[0])
+            ImGui::SetTooltip("%s", file_type.description);
+    }
+    if (have_folder) {
+        if (have_file) ImGui::SameLine();
+        if (ImGui::Button(ui_text("Import folder..."), ImVec2(px(160), px(34))))
+            content_pick(m, folder_type);
+        if (ImGui::IsItemHovered() && folder_type.description[0])
+            ImGui::SetTooltip("%s", folder_type.description);
+    }
+    ImGui::EndDisabled();
+    if (content->open_folder) {
+        if (have_file || have_folder) ImGui::SameLine();
+        if (ImGui::Button(ui_text("Open folder"), ImVec2(px(140), px(34))))
+            launcher_model_custom_content_open_folder(m, "");
+    }
+    const auto& status = m->content_status;
+    if (status.state != RECOMP_CONTENT_IDLE) {
+        ImGui::Spacing();
+        const LngColor& tone = status.state == RECOMP_CONTENT_FAILED ? th.warn
+                             : status.state == RECOMP_CONTENT_SUCCEEDED ? th.good
+                                                                       : th.accent;
+        ImGui::PushStyleColor(ImGuiCol_Text, col(tone));
+        ImGui::TextWrapped("%s", status.message[0] ? status.message
+            : busy ? ui_text("Importing custom content...")
+            : status.state == RECOMP_CONTENT_SUCCEEDED ? ui_text("Import complete.")
+                                                       : ui_text("Import failed."));
+        ImGui::PopStyleColor();
+        if (busy) {
+            char progress[32];
+            std::snprintf(progress, sizeof(progress), "%d%%", status.progress);
+            /* An unknown estimate is shown as working, never as 100%. */
+            if (status.progress < 0)
+                ImGui::ProgressBar(0, ImVec2(-1, px(22)), ui_text("Working..."));
+            else
+                ImGui::ProgressBar(status.progress / 100.0f, ImVec2(-1, px(22)), progress);
+        }
+        if (status.detail[0]) ImGui::TextWrapped("%s", status.detail);
+    }
+    if (m->content_error[0]) {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->content_error);
+        ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(0, px(12)));
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextColored(col(th.accent2), "%s", ui_text("Installed content"));
+    ImGui::Spacing();
+    const int count = content->entry_count(content->ctx);
+    if (count <= 0) {
+        ImGui::TextColored(col(th.text_muted), "%s",
+                           ui_text("No custom content installed yet."));
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCCustomContentEntry entry{};
+        if (!content->entry_get(content->ctx, i, &entry)) continue;
+        ImGui::PushID(entry.id);
+        ImGui::PushID(i);
+        ImGui::TextUnformatted(entry.name[0] ? entry.name : entry.id);
+        if (entry.kind[0]) {
+            ImGui::SameLine();
+            ImGui::TextColored(col(th.text_muted), "(%s)", entry.kind);
+        }
+        if (entry.description[0]) ImGui::TextWrapped("%s", entry.description);
+        if (entry.status[0]) {
+            ImGui::PushStyleColor(ImGuiCol_Text, col(entry.has_error ? th.warn : th.text_muted));
+            ImGui::TextWrapped("%s", entry.status);
+            ImGui::PopStyleColor();
+        }
+        if (content->open_folder && entry.id[0] &&
+            ImGui::SmallButton(ui_text("Open folder")))
+            launcher_model_custom_content_open_folder(m, entry.id);
+        if (entry.path[0] && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", entry.path);
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        ImGui::PopID();
+        ImGui::PopID();
+    }
+}
+
 // ---- panel registry: id -> {view, slot, available, draw} --------------------
 // The single implementation table for every panel this backend draws. A
 // SystemProfile's panels_dashboard/panels_settings/panels_controller arrays
@@ -15394,7 +15554,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
      * loop (launch_play_if_due), and can take seconds. A greyed button takes
      * no second click. */
     const bool launching = launcher_model_launch_announced(m);
-    const bool play_enabled = (can_play || bios_block) && !launching;
+    const bool play_enabled = (can_play || bios_block) && !launching && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
                            : m->in_session ? "RESUME" : m->system_media_title ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
@@ -15404,7 +15564,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if (m->bios_name && launcher_model_bios_missing(m)) {
+        if (launcher_model_custom_content_busy(m)) {
+            ImGui::SetTooltip("%s", ui_text("Wait for the current import to finish."));
+        } else if (m->bios_name && launcher_model_bios_missing(m)) {
             ImGui::SetTooltip("Select the %s first", m->bios_name);
         } else if (m->has_bios && !m->setup_bios_ok &&
                    launcher_model_bundled_bios_offered(m)) {
@@ -16739,6 +16901,7 @@ static void draw_launch_commit_progress(const LauncherTheme& th) {
 }
 
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
+    launcher_model_custom_content_poll(m);
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
@@ -16857,10 +17020,13 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         const float y = hdr_top + px(6.0f);
         if (m->view == LNG_VIEW_DASHBOARD) {
             const int count = 1 + (m->mods ? 1 : 0) +
+                              (launcher_model_custom_content_available(m) ? 1 : 0) +
                               (m->has_assist_tools ? 1 : 0) +
                               ((m->credits_text && m->credits_text[0]) ? 1 : 0);
             const float w = px(110.0f);
-            const float total = w * count + gap * (count - 1);
+            const float content_w = px(155.0f);
+            const float total = w * count + gap * (count - 1) +
+                (launcher_model_custom_content_available(m) ? content_w - w : 0);
             ImGui::SetCursorPos(ImVec2(right - total, y));
             if (ImGui::Button(ui_text("Settings"), ImVec2(w, px(34))))
                 launcher_model_set_view(m, LNG_VIEW_SETTINGS);
@@ -16869,6 +17035,11 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
                 if (rui_mods_button(launcher_model_can_open_mods(m),
                                     ui_text("Mods"), ImVec2(w, px(34))))
                     launcher_model_set_view(m, LNG_VIEW_MODS);
+            }
+            if (launcher_model_custom_content_available(m)) {
+                ImGui::SameLine(0, gap);
+                if (ImGui::Button(ui_text("Custom Content"), ImVec2(content_w, px(34))))
+                    launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
             }
             if (m->has_assist_tools) {
                 ImGui::SameLine(0, gap);
@@ -16954,6 +17125,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         case LNG_VIEW_NETPLAY_MODE:   draw_netplay_mode_page(m, th);   break;
         case LNG_VIEW_NETPLAY_SIGNIN: draw_netplay_signin_page(m, th); break;
         case LNG_VIEW_MODS:       draw_mods(m, th);                 break;
+        case LNG_VIEW_CUSTOM_CONTENT: draw_custom_content(m, th);   break;
         case LNG_VIEW_ASSIST_TOOLS: draw_assist_tools(m, th);        break;
         case LNG_VIEW_CREDITS:      draw_credits(m, th);             break;
         case LNG_VIEW_LOBBY:        draw_lobby(m, th);               break;
@@ -16968,6 +17140,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         ImGui::End();
         return;
     }
+    draw_content_import_modal(m, th);
     draw_setup_wizard_modal(m, th);
     draw_bios_confirm_modal(m, th);
     draw_bios_play_modal(m, th);
