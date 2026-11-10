@@ -2432,11 +2432,13 @@ void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
             ImGui::TableNextColumn();
             state_mark(false, th, &refused_red);
         }
-        const char* sbi_text = v.sbi_status == RECOMP_SBI_OK ? "OK" :
-                              v.sbi_status == RECOMP_SBI_MISSING ? "Missing" : "N/A";
-        kv_row("SBI File", pending ? dash : sbi_text,
-               th, !pending && v.sbi_status != RECOMP_SBI_NA,
-               v.sbi_status == RECOMP_SBI_OK);
+        if (m->profile && m->profile->id && !strcmp(m->profile->id, "psx")) {
+            const char* sbi_text = v.sbi_status == RECOMP_SBI_OK ? "OK" :
+                                  v.sbi_status == RECOMP_SBI_MISSING ? "Missing" : "N/A";
+            kv_row("SBI File", pending ? dash : sbi_text,
+                   th, !pending && v.sbi_status != RECOMP_SBI_NA,
+                   v.sbi_status == RECOMP_SBI_OK);
+        }
         }
         // TOC fingerprinting is a netplay capability, not part of ordinary
         // offline disc identification. Never expose it for offline titles,
