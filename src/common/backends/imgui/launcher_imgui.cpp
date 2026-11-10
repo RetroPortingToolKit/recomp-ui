@@ -512,12 +512,15 @@ static bool builtin_picker_matches(const std::filesystem::path& path) {
 /* Where the browser opens. The caller's hint wins; the rest is the generic
  * "somewhere the player recognises" chain. */
 static std::filesystem::path builtin_picker_initial_path(
-        LauncherModel* m, const std::string& hint) {
+        LauncherModel* m, const std::string& hint, bool allow_missing_file = false) {
     std::error_code ec;
     if (!hint.empty()) {
         std::filesystem::path hinted(hint);
         if (std::filesystem::is_regular_file(hinted, ec) ||
             std::filesystem::is_directory(hinted, ec))
+            return hinted;
+        if (allow_missing_file && hinted.has_filename() &&
+            std::filesystem::is_directory(hinted.parent_path(), ec))
             return hinted;
     }
     if (m && m->rom_full[0]) {
@@ -539,13 +542,11 @@ static std::filesystem::path builtin_picker_initial_path(
 /* Prefer native (zenity/kdialog on Linux, tinyfiledialogs elsewhere). Fall
  * back to the in-app browser when native is unavailable or returns -1. */
 static bool prefer_builtin_file_picker(void) {
-#if defined(__linux__)
     if (const char* env = std::getenv("RECOMP_UI_BUILTIN_FILE_PICKER")) {
         return env[0] != '\0' && std::strcmp(env, "0") != 0 &&
                std::strcmp(env, "false") != 0 &&
                std::strcmp(env, "FALSE") != 0;
     }
-#endif
     return false;
 }
 
@@ -581,9 +582,12 @@ static void open_builtin_picker(LauncherModel* m, PickRequest&& req) {
     std::snprintf(g_picker.title, sizeof(g_picker.title), "%s",
                   !req.title.empty() ? req.title.c_str() : fallback_title);
 
-    std::filesystem::path initial = builtin_picker_initial_path(m, req.start_path);
+    std::filesystem::path initial = builtin_picker_initial_path(
+        m, req.start_path, req.mode == PickMode::SaveFile);
     std::error_code ec;
-    if (std::filesystem::is_regular_file(initial, ec)) {
+    if (std::filesystem::is_regular_file(initial, ec) ||
+        (req.mode == PickMode::SaveFile && initial.has_filename() &&
+         std::filesystem::is_directory(initial.parent_path(), ec))) {
         if (req.mode != PickMode::Folder)
             std::snprintf(g_picker.selected, sizeof(g_picker.selected), "%s",
                           initial.string().c_str());
@@ -655,26 +659,30 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
 static void ui_pick_file(LauncherModel* m, const char* title,
                          std::vector<std::string> patterns,
                          const char* description,
-                         std::function<void(const char*)> on_pick) {
+                         std::function<void(const char*)> on_pick,
+                         const char* start_path = nullptr) {
     PickRequest req;
     req.mode = PickMode::OpenFile;
     if (title) req.title = title;
     req.patterns = std::move(patterns);
     if (description) req.description = description;
     req.on_pick = std::move(on_pick);
+    if (start_path) req.start_path = start_path;
     ui_pick(m, std::move(req));
 }
 
 static void ui_pick_save_file(LauncherModel* m, const char* title,
                               std::vector<std::string> patterns,
                               const char* description,
-                              std::function<void(const char*)> on_pick) {
+                              std::function<void(const char*)> on_pick,
+                              const char* start_path = nullptr) {
     PickRequest req;
     req.mode = PickMode::SaveFile;
     if (title) req.title = title;
     req.patterns = std::move(patterns);
     if (description) req.description = description;
     req.on_pick = std::move(on_pick);
+    if (start_path) req.start_path = start_path;
     ui_pick(m, std::move(req));
 }
 
@@ -3140,11 +3148,29 @@ static void memcard_slot_name(const LauncherModel* m, int slot, char* out, size_
     const char* base = mp;
     for (const char* q = mp; *q; ++q) if (*q == '/' || *q == '\\') base = q + 1;
     if (base[0]) snprintf(out, cap, "%s", base);
-    else         snprintf(out, cap, "%s %d", ui_text("Memory Card"), slot + 1);
+    else         snprintf(out, cap, "%s %d", m->memcard_name ? m->memcard_name : ui_text("Memory Card"), slot + 1);
 }
 
-// The 15-block usage strip of one card, at the cursor.
-static void memcard_block_strip(const LauncherTheme& th, uint16_t used) {
+// Used and total blocks of one card. A PS1 card counts its 15-block map; a
+// host-owned format (any other capacity) reports an allocation count.
+static int memcard_used_count(const LauncherModel* m, int slot, uint16_t used, int* capacity) {
+    const int total = m->memcard_capacity[slot] > 0 ? m->memcard_capacity[slot] : 15;
+    if (capacity) *capacity = total;
+    if (total != 15) return m->memcard_allocated[slot];
+    int n = 0;
+    for (int i = 0; i < 15; ++i) if (used & (1u << i)) ++n;
+    return n;
+}
+
+// The usage strip of one card, at the cursor: the 15-block map of a PS1 card,
+// or a fill bar for a host-owned format of another capacity.
+static void memcard_block_strip(const LauncherModel* m, const LauncherTheme& th, int slot, uint16_t used) {
+    int capacity = 15;
+    const int used_count = memcard_used_count(m, slot, used, &capacity);
+    if (capacity != 15) {
+        ImGui::ProgressBar((float)used_count / (float)capacity, ImVec2(-1, px(18)), "");
+        return;
+    }
     const int   kB   = 15;
     const float bgap = px(4.0f);
     const float availw = ImGui::GetContentRegionAvail().x;
@@ -3163,25 +3189,40 @@ static void memcard_block_strip(const LauncherTheme& th, uint16_t used) {
 }
 
 // Browse and New of one card slot, side by side, each `bw` wide.
+// A host-owned card format (GameInfo.memcard_requires_host) supplies its own
+// patterns, description and formatter; its last refusal shows above the buttons.
 static void memcard_browse_new(LauncherModel* m, const LauncherTheme& th, int slot,
                                float bw, float btn_h) {
+    std::vector<std::string> card_patterns = {"*.mcd", "*.mcr", "*.mc"};
+    if (m->memcard_patterns && m->memcard_pattern_count > 0 && m->memcard_pattern_count <= 16)
+        card_patterns.assign(m->memcard_patterns, m->memcard_patterns + m->memcard_pattern_count);
+    const char* card_description = m->memcard_description ? m->memcard_description
+                                                          : "PS1 memory card (.mcd .mcr .mc)";
+    if (m->memcard_error[slot][0])
+        ImGui::TextWrapped("%s", m->memcard_error[slot]);
     if (ImGui::Button(ui_text("Browse"), ImVec2(bw, btn_h))) {
-        ui_pick_file(m, "Select memory card image", {"*.mcd", "*.mcr", "*.mc"},
-                     "PS1 memory card (.mcd .mcr .mc)",
+        ui_pick_file(m, "Select memory card image", card_patterns, card_description,
                      [m, slot](const char* path) {
                          if (path) launcher_model_set_memcard_path(m, slot, path);
-                     });
+                     }, m->memcard_requires_host ? m->s.memcard_path[slot] : nullptr);
     }
     ImGui::SameLine(0, px(th.spacing_sm));
     if (ImGui::Button(ui_text("New"), ImVec2(bw, btn_h))) {
-        // "New" picks a DESTINATION (the file need not exist yet — a save
+        std::string destination;
+        if (m->memcard_requires_host && m->s.memcard_path[slot][0]) {
+            const std::string extension = !card_patterns.empty() && card_patterns[0].rfind("*.", 0) == 0
+                ? card_patterns[0].substr(1) : ".bin";
+            destination = (std::filesystem::path(m->s.memcard_path[slot]).parent_path() /
+                           ("new-card" + extension)).string();
+        }
+        // "New" picks a DESTINATION (the file need not exist yet: a save
         // dialog, not the open dialog Browse uses), then writes a real,
-        // freshly formatted blank 128KB card there and adopts it.
-        ui_pick_save_file(m, "Create new memory card",
-                          {"*.mcd", "*.mcr", "*.mc"}, "PS1 memory card (.mcd)",
+        // freshly formatted blank card there (the host's formatter for a
+        // host-owned format) and adopts it.
+        ui_pick_save_file(m, "Create new memory card", card_patterns, card_description,
                           [m, slot](const char* path) {
                               if (path) launcher_model_new_memcard(m, slot, path);
-                          });
+                          }, destination.empty() ? nullptr : destination.c_str());
     }
 }
 
@@ -3205,8 +3246,8 @@ void draw_memcard_slot(LauncherModel* m, const LauncherTheme& th, int slot) {
     // Block usage source is decided by the model (real inspect result first;
     // see launcher_model_memcard_blocks_used for the fallback order).
     const uint16_t used = launcher_model_memcard_blocks_used(m, slot);
-    int used_count = 0;
-    for (int i = 0; i < 15; ++i) if (used & (1u << i)) ++used_count;
+    int capacity = 15;
+    const int used_count = memcard_used_count(m, slot, used, &capacity);
 
     // --- Header: memory-card image on the LEFT; the Enabled toggle (top-right)
     // and the card name + block count (under the toggle) on the RIGHT. The
@@ -3258,7 +3299,7 @@ void draw_memcard_slot(LauncherModel* m, const LauncherTheme& th, int slot) {
     ImGui::PopStyleColor();
 
     // Block count under the name.
-    char cap[16]; snprintf(cap, sizeof(cap), "%d / 15", used_count);
+    char cap[32]; snprintf(cap, sizeof(cap), "%d / %d", used_count, capacity);
     ImGui::SetCursorPos(ImVec2(rc_x, top_y + frame_h + px(10.0f) + line_h + px(6.0f)));
     ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
     ImGui::TextUnformatted(cap);
@@ -3273,11 +3314,10 @@ void draw_memcard_slot(LauncherModel* m, const LauncherTheme& th, int slot) {
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * body_alpha);
 
     // 15-block usage grid, full width under the image.
-    memcard_block_strip(th, used);
+    memcard_block_strip(m, th, slot, used);
 
     // Gap above Browse/New only — bottom inset is Child WindowPadding (same as
     // the top). An extra bottom Dummy doubled the pad and looked top-heavy.
-    static const char* kCardPatterns[] = { "*.mcd", "*.mcr", "*.mc" };
     const float cw = ImGui::GetContentRegionAvail().x;
     const float bw = (cw - px(th.spacing_sm)) * 0.5f;
     const float btn_h = px(32.0f);
@@ -3303,8 +3343,8 @@ static void draw_memcard_slot_wide(LauncherModel* m, const LauncherTheme& th, in
 
     const bool enabled = m->s.memcard_enabled[slot] != 0;
     const uint16_t used = launcher_model_memcard_blocks_used(m, slot);
-    int used_count = 0;
-    for (int i = 0; i < 15; ++i) if (used & (1u << i)) ++used_count;
+    int capacity = 15;
+    const int used_count = memcard_used_count(m, slot, used, &capacity);
 
     const float img_h = px(108.0f);
     float iw = img_h * (148.0f / 164.0f);
@@ -3325,7 +3365,7 @@ static void draw_memcard_slot_wide(LauncherModel* m, const LauncherTheme& th, in
     memcard_slot_name(m, slot, label, sizeof(label));
     ImGui::SameLine(0, px(16.0f));
     ImGui::TextColored(col(enabled ? th.accent : th.text_muted), "%s", label);
-    char cap[16]; snprintf(cap, sizeof(cap), "%d / 15", used_count);
+    char cap[32]; snprintf(cap, sizeof(cap), "%d / %d", used_count, capacity);
     ImGui::SameLine(0, px(12.0f));
     ImGui::TextColored(col(th.text_muted), "%s", cap);
     ImGui::Dummy(ImVec2(0, px(4.0f)));
@@ -3334,7 +3374,7 @@ static void draw_memcard_slot_wide(LauncherModel* m, const LauncherTheme& th, in
     // the slot can be re-configured while off).
     const float body_alpha = enabled ? 1.0f : 0.4f;
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * body_alpha);
-    memcard_block_strip(th, used);
+    memcard_block_strip(m, th, slot, used);
     ImGui::Dummy(ImVec2(0, px(6.0f)));
     memcard_browse_new(m, th, slot, px(150.0f), px(32.0f));
     ImGui::PopStyleVar();  // body_alpha
@@ -3355,7 +3395,8 @@ static void draw_memcard_slot_wide(LauncherModel* m, const LauncherTheme& th, in
 int avail_save(const LauncherModel* m) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     const SaveKind kind = prof ? prof->save.kind : SAVE_NONE;
-    if (kind == SAVE_MEMCARD) return 1;
+    if (kind == SAVE_MEMCARD) return !m->memcard_requires_host ||
+        (m->memcard_inspect_cb && m->memcard_create_cb);
     if (kind == SAVE_SRAM)    return m->saves_supported;
     return 0;
 }
@@ -3408,10 +3449,10 @@ void panel_save_draw(LauncherModel* m, const LauncherTheme* th) {
             bool on[2];
             for (int slot = 0; slot < tabs; ++slot) {
                 const uint16_t used = launcher_model_memcard_blocks_used(m, slot);
-                int used_count = 0;
-                for (int i = 0; i < 15; ++i) if (used & (1u << i)) ++used_count;
-                snprintf(text[slot], sizeof(text[slot]), "%s %d \xC2\xB7 %d/15",
-                         ui_text("Card"), slot + 1, used_count);
+                int capacity = 15;
+                const int used_count = memcard_used_count(m, slot, used, &capacity);
+                snprintf(text[slot], sizeof(text[slot]), "%s %d \xC2\xB7 %d/%d",
+                         ui_text("Card"), slot + 1, used_count, capacity);
                 labels[slot] = text[slot];
                 on[slot] = m->s.memcard_enabled[slot] != 0;
             }
