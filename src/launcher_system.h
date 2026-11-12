@@ -45,6 +45,7 @@
 #include "consoles/3do/3do_profile.h"
 #include "consoles/smsgg/smsgg_profile.h"
 #include "consoles/saturn/saturn_profile.h"
+#include "consoles/wii/wii_profile.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -92,6 +93,7 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_cdi(name))  return &kSystemProfileCdi;
     if (launcher_console_is_3do(name))  return &kSystemProfile3do;
     if (launcher_console_is_dreamcast(name)) return &kSystemProfileDreamcast;
+    if (launcher_console_is_wii(name))  return &kSystemProfileWii;
     if (lps_streq_ci(name, "smsgg") || lps_streq_ci(name, "sms") || lps_streq_ci(name, "gg"))
         return &kSystemProfile_smsgg;
     if (lps_streq_ci(name, "vb") || lps_streq_ci(name, "virtualboy")) return &kSystemProfile_vb;
@@ -140,6 +142,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform, "MASTER SYSTEM") ||
             lps_streq_ci(gi->platform, "GAME GEAR"))         return &kSystemProfile_smsgg;
         if (lps_streq_ci(gi->platform, "SEGA DREAMCAST"))    return &kSystemProfileDreamcast;
+        if (lps_streq_ci(gi->platform, "NINTENDO WII"))      return &kSystemProfileWii;
         if (lps_streq_ci(gi->platform, "VIRTUAL BOY"))       return &kSystemProfile_vb;
     }
     if (gi && (gi->pad_mode_supported || gi->has_window_size || gi->has_renderer ||

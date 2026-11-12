@@ -54,6 +54,7 @@ assert_console_asset_names(smsgg "")
 assert_console_asset_names(saturn "pad_saturn.jpg")
 assert_console_asset_names(3DS "")
 assert_console_asset_names(dreamcast "")
+assert_console_asset_names(wii "")
 
 _recomp_ui_resolve_console_assets(_gb_assets gb)
 _recomp_ui_resolve_console_assets(_gbc_assets gbc)

@@ -87,7 +87,13 @@ set(_RUI_CONSOLE_OPTIONAL_ASSETS_psp
     "${RUI_ASSETS}/consoles/psp/img/BOXART-NOTICE.md")
 set(_RUI_CONSOLE_ASSETS_saturn
     "${RUI_ASSETS}/consoles/saturn/img/pad_saturn.jpg")
-set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 3do psvita 3ds smsgg saturn dreamcast)
+# Remote art is optional until a host supplies it. Shared fonts and chrome
+# still form a complete Wii launcher; never stage another console's pad.
+set(_RUI_CONSOLE_ASSETS_wii)
+set(_RUI_CONSOLE_OPTIONAL_ASSETS_wii
+    "${RUI_ASSETS}/consoles/wii/img/pad_wii.tga")
+
+set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 3do psvita 3ds smsgg saturn dreamcast wii)
 set(_RUI_ACCEPTED_CONSOLE_IDS ${_RUI_CONSOLE_IDS} gbc)
 
 function(_recomp_ui_resolve_console_assets OUT_VAR CONSOLE)
