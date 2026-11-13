@@ -2594,6 +2594,23 @@ typedef struct RecompLauncherCGameInfo {
     int                memcard_pattern_count;
     const char*        memcard_description;
     int (*memcard_create)(const char* path, char* error, size_t error_size);
+
+    /* Optional additional-content pack beside the main game picker. A NULL
+     * callback hides the entire row, including for legacy/multi-disc hosts.
+     * import_dlc runs on the existing prepare worker: return 1 only after
+     * validation/install/persistence succeeds, or 0 and an error message.
+     * The host owns pack identity, native saves, licenses and path persistence;
+     * the launcher never substitutes the DLC path for the boot image. The
+     * callback/context and borrowed filter strings must outlive run_window.
+     * dlc_path/status seed the row from the host's persisted installed state.
+     * NULL patterns use an all-files filter. Zero-init keeps old behavior. */
+    int (*import_dlc)(void* ctx, const char* path, char* error, size_t error_cap);
+    void* dlc_ctx;
+    const char* dlc_path;
+    const char* dlc_status;
+    const char* const* dlc_patterns;
+    int num_dlc_patterns;
+    const char* dlc_filter_desc;
     /* Optional current native-save target, queried for the selected ROM and
      * staged mod choices before display/import/clear. Borrowed UTF-8 result
      * valid until the next query; null disables save operations. Never opens
@@ -2698,6 +2715,7 @@ void recomp_launcher_set_n64_pak_options(unsigned options, int* choices);
  * are gone with the fields they announced; hosts that tested them simply
  * stop compiling that code.) */
 #define RECOMP_LAUNCHER_HAS_RENDER_PIPELINE 1
+#define RECOMP_LAUNCHER_HAS_DLC_PICKER 1
 #define RECOMP_LAUNCHER_HAS_NETPLAY_MODE_POLICY 1
 #define RECOMP_LAUNCHER_HAS_SNES_DISPLAY_ASPECT 1
 #define RECOMP_LAUNCHER_HAS_IN_SESSION 1
