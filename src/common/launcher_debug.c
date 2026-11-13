@@ -93,18 +93,20 @@ bool launcher_capture_png(const char* path, int w, int h) {
     return ok != 0;
 }
 
-// Synthesize a click at logical window coords: warp the cursor (so backends
-// that sample SDL_GetMouseState see it) and push button events (so backends
-// that consume the event queue see it). Covers both ImGui and Clay.
+// Synthesize window-local events. Visible windows also update SDL's mouse
+// position for backends that sample it; hidden tests use queued events only.
 static void synth_click(LauncherPlatform* p, float x, float y, int button) {
+    /* Hidden tests deliver events only to their own window. Warping a hidden
+     * window's mouse can still move the owner's desktop pointer. */
+    const bool hidden = (SDL_GetWindowFlags(p->window) & SDL_WINDOW_HIDDEN) != 0;
 #if defined(LNG_SDL3)
-    SDL_WarpMouseInWindow(p->window, x, y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, x, y);
 #else
     // SDL2 stores mouse coordinates as integers. Make its existing truncation
     // behavior explicit while preserving SDL3's subpixel coordinates.
     const int event_x = (int)x;
     const int event_y = (int)y;
-    SDL_WarpMouseInWindow(p->window, event_x, event_y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, event_x, event_y);
 #endif
 
     SDL_Event e;
