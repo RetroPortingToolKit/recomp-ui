@@ -4172,30 +4172,40 @@ void draw_source_selectables(LauncherModel* m, int p) {
         }
     }
 
-    // NES co-op seats select physical instances: identical pads share a GUID.
-    if (src_prof && src_prof->id && (!strcmp(src_prof->id, "nes") || !strcmp(src_prof->id,"ps2"))) {
+    // Physical seats select instances: identical pads share a GUID, and on
+    // Wii only one seat owns a device.
+    const bool wii = src_prof && src_prof->id && !strcmp(src_prof->id, "wii");
+    if (wii || (src_prof && src_prof->id && (!strcmp(src_prof->id, "nes") || !strcmp(src_prof->id,"ps2")))) {
         for (int i = 0; i < g_pad_count; ++i) {
             const bool ps2=!strcmp(src_prof->id,"ps2");
             const bool guid_match = m->s.player_gamepad_guid[p][0] &&
                 g_pads[i].guid[0] &&
                 std::strcmp(m->s.player_gamepad_guid[p], g_pads[i].guid) == 0;
             const bool sel = m->s.player_src[p] == 2 &&
-                (ps2 ? m->player_pad_id[p] == g_pads[i].id : m->s.player_gamepad_instance[p] ?
+                (ps2 || wii ? m->player_pad_id[p] == g_pads[i].id : m->s.player_gamepad_instance[p] ?
                  m->s.player_gamepad_instance[p] == g_pads[i].id + 1 : guid_match);
             bool claimed=false;
             if(ps2) for(int other=0;other<2;++other) if(other!=p && m->s.player_src[other]==2 && m->player_pad_id[other]==g_pads[i].id) claimed=true;
             ImGui::PushID(i);
-            if(claimed) ImGui::BeginDisabled();
-            if (ImGui::Selectable(g_pads[i].name, sel) && !claimed) {
+            bool taken=false;
+            if(wii)for(int other=0;other<launcher_model_visible_player_count(m);++other)
+                if(other!=p && m->s.player_src[other]==2 &&
+                   m->s.player_gamepad_instance[other]==g_pads[i].id+1) taken=true;
+            char label[96];launcher_input_pad_label(g_pads,g_pad_count,i,label,sizeof label);
+            const bool locked = claimed || taken;
+            if(locked) ImGui::BeginDisabled();
+            if (ImGui::Selectable(wii ? label : g_pads[i].name, sel) && !locked) {
                 if (ps2) {
                     launcher_model_set_source(m, p, 2, g_pads[i].id,
                                               g_pads[i].name, g_pads[i].guid);
                     launcher_binds_refresh(m);
+                } else if (wii) {
+                    launcher_model_set_physical_source(m, p, &g_pads[i]);
                 } else {
                     choose(2, g_pads[i].id, g_pads[i].name, g_pads[i].guid);
                 }
             }
-            if(claimed) ImGui::EndDisabled();
+            if(locked) ImGui::EndDisabled();
             ImGui::PopID();
         }
         if (g_pad_count == 0) {
@@ -4466,13 +4476,16 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     const float cw    = inner;   // controls span the card => flush by construction
 
     // pad art centered in the card (player_pad_art picks the picture).
+    bool show_pad_art=true;
     {
         // Center on the FITTED width so a near-square pad (N64) or a portrait
         // handheld (GB/GBC) sits centered, not left-shifted by the landscape
         // box's spare width.
-        image_fit_centered(player_pad_art(m, p), 120, 78, inner);
+        const LauncherTexture& art = player_pad_art(m, p);
+        show_pad_art = !(m->system_media_title && !art.id);
+        if (show_pad_art) image_fit_centered(art, 120, 78, inner);
     }
-    ImGui::Dummy(ImVec2(0, px(6)));
+    if(show_pad_art)ImGui::Dummy(ImVec2(0, px(6)));
 
     // Pad-mode selector: only when the game supports pad modes AND the mode
     // is user-selectable (not locked to a single mode).
@@ -4509,11 +4522,15 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
         const float btnh = px(32);
         if (ImGui::Button(ui_text("Configure"), ImVec2(half, btnh))) launcher_model_open_config(m, p);
         ImGui::SameLine(0, gap);
+        const SystemProfile* prof=(const SystemProfile*)m->profile;
+        const bool wii=prof && prof->id && !strcmp(prof->id,"wii");
         const bool missing_pad = m->profile && launcher_console_is_saturn(m->profile->id) &&
                                  m->s.player_src[p] == 2 && !m->player_pad_id[p];
-        const bool on = !missing_pad &&
+        const bool wii_missing = wii && m->s.player_src[p] == 2 && !m->player_pad_id[p];
+        const bool on = !missing_pad && !wii_missing &&
             (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
-        const char* st = ui_text(on ? "connected" : missing_pad ? "disconnected" : "not assigned");
+        const char* st = ui_text(on ? "connected" : missing_pad ? "disconnected" :
+                                 wii_missing ? "not connected" : "not assigned");
         const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
         // center the dot+label within the right half, vertically on the button
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (half - sw) * 0.5f);
@@ -16692,7 +16709,7 @@ bool is_modifier_scancode(SDL_Scancode sc) {
 
 // Use the settings model's instance ID + 1 convention so SDL2 instance 0
 // remains distinguishable from an unresolved selection during capture.
-uint32_t selected_capture_pad_instance(const LauncherModel* m) {
+uint32_t selected_capture_pad_instance(const LauncherModel* m, bool guid_fallback = true) {
     const int player = m->cfg_player;
     if (const uint32_t id = m->player_pad_id[player]) return id + 1;
     if (m->s.player_src[player] != 2) return 0;
@@ -16704,7 +16721,7 @@ uint32_t selected_capture_pad_instance(const LauncherModel* m) {
     }
 
     const char* guid = m->s.player_gamepad_guid[player];
-    if (!guid[0]) return 0;
+    if (!guid_fallback || !guid[0]) return 0;
     for (int i = 0; i < g_pad_count; ++i) {
         if (std::strcmp(g_pads[i].guid, guid) == 0) return g_pads[i].id + 1;
     }
@@ -16823,12 +16840,14 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
         }
         const SystemProfile* cap_prof = (const SystemProfile*)m->profile;
         const bool psx_cap = cap_prof && cap_prof->id && !strcmp(cap_prof->id, "psx");
+        const bool physical_cap = cap_prof && cap_prof->id && !strcmp(cap_prof->id,"wii");
         /* Consoles whose gamepad binds are stored per GUID. They must refuse a
          * bind whose selected device has not resolved to a live pad, or the
          * mapping lands in some other controller's profile. */
-        const bool guid_store = psx_cap ||
+        const bool guid_store = physical_cap || psx_cap ||
             (cap_prof && cap_prof->id && (!strcmp(cap_prof->id, "n64") || !strcmp(cap_prof->id,"gba")));
-        const uint32_t selected_instance = selected_capture_pad_instance(m);
+        /* A physical seat (Wii) never resolves by GUID: identical pads share one. */
+        const uint32_t selected_instance = selected_capture_pad_instance(m, !physical_cap);
         auto from_selected = [&](uint32_t which) -> bool {
             /* A binding belongs to the device the player SELECTED.
              *
@@ -17460,6 +17479,9 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         if (!launch_commit.job.pending()) {
             g_pad_count = launcher_input_poll(
                 g_pads, LNG_MAX_PADS, m->has_gyro_controls ? 1 : 0);
+            const SystemProfile* physical_profile=(const SystemProfile*)m->profile;
+            if(physical_profile && physical_profile->id && !strcmp(physical_profile->id,"wii"))
+                launcher_model_sync_physical_sources(m,g_pads,g_pad_count);
 
             // PSX: keep Input source labels on concrete pad names (live SDL name
             // or saved [gamepads] registry), never the generic "Gamepad" placeholder.
