@@ -15082,7 +15082,8 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     const bool launching = launcher_model_launch_announced(m);
     const bool play_enabled = (can_play || bios_block) && !launching;
     const char* play_label = launching ? "Launching..."
-                           : m->in_session ? "RESUME" : "PLAY";
+                           : m->in_session ? "RESUME"
+                           : m->system_media_title ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
                  ImVec2(play_w, play_h), play_enabled)) {
         /* Prefer mismatch prompt over launch even if can_play races true. */
