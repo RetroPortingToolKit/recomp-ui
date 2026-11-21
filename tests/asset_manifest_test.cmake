@@ -51,6 +51,7 @@ assert_console_asset_names(vb "brand_vb.tga;pad_vb.tga")
 assert_console_asset_names(VB "brand_vb.tga;pad_vb.tga")
 assert_console_asset_names(3ds "")
 assert_console_asset_names(smsgg "")
+assert_console_asset_names(saturn "pad_saturn.jpg")
 assert_console_asset_names(3DS "")
 
 _recomp_ui_resolve_console_assets(_gb_assets gb)
@@ -61,9 +62,9 @@ endif()
 
 _recomp_ui_resolve_console_assets(_all_assets all)
 list(LENGTH _all_assets _all_count)
-if(NOT _all_count EQUAL 28)
+if(NOT _all_count EQUAL 29)
     message(FATAL_ERROR
-        "The explicit all-console manifest should contain 28 assets, got ${_all_count}")
+        "The explicit all-console manifest should contain 29 assets, got ${_all_count}")
 endif()
 
 # Optional assets are declared but NOT required to exist — that is the whole
