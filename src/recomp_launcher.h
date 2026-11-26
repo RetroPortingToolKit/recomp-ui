@@ -2649,8 +2649,14 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional native cartridge-save byte count; zero accepts any nonempty
      * raw save. A host can reject truncated/container exports before copying. */
     size_t native_save_bytes;
+    /* Existing native host roles and additional gameplay bindings. Zero
+     * preserves the console profile. Labels are borrowed by the launcher. */
+    int native_player_count;
+    const char* const* virtual_button_labels;
+    int virtual_button_count;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1
+#define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
 
 enum {
