@@ -1659,8 +1659,12 @@ struct RecompLauncherCSettings {
      * left on by accident. 0 = off (the default, and what a zero-initialized
      * host predating this field gets). Appended for ABI stability. */
     int  record_replay;
+
+    /* Show FPS counter overlay on launch (GameInfo.has_show_fps), 0 = off. */
+    int  show_fps;
 };
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1
+#define RECOMP_LAUNCHER_HAS_SHOW_FPS 1
 
 /* Largest run-ahead depth the launcher will offer for
  * RecompLauncherCSettings.run_ahead. Deeper than this and the cost (one full
@@ -2721,6 +2725,9 @@ typedef struct RecompLauncherCGameInfo {
      * console/host composes the ordinary save panel and opts into card tabs
      * through ControllerSpec.player_tabs. No PS1 inspector/formatter is used. */
     const RecompLauncherCCardPaths* card_paths;
+
+    /* Display row (checkbox) for Settings.show_fps. 0 => no row drawn. */
+    int  has_show_fps;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1
