@@ -4642,19 +4642,27 @@ int launcher_model_tpak_blocking_port(const LauncherModel* m) {
 // launcher actually draws (launcher_model_visible_player_count — the same
 // source draw_controllers_row uses), never a hardcoded 4.
 //
-// Which of those ports HAS a slot depends on the console, not on the title:
-//   - ControllerSpec.has_pak (N64): the pad itself has the slot, so every
-//     drawn port has one. GameInfo.tpak_slots is not consulted — a host that
-//     declares 0 because its title never asked for a Transfer Pak still has
-//     four N64 pads with four accessory slots in them.
+// Which of those ports HAS a slot:
+//   - ControllerSpec.has_pak (N64): every drawn pad has one, but the launcher
+//     offers an accessory only when the TITLE uses one. A host that supplied
+//     its accessories (recomp_launcher_set_n64_pak_options) and named none
+//     gets no accessory control; a host that never supplied them is the legacy
+//     Transfer Pak picker, shown only when it declared tpak_slots. A title that
+//     never asked for an accessory is not offered one.
 //   - every other console (has_pak 0): the host's declared tpak_slots is the
 //     whole answer, so a console that declares none has none. Unchanged.
+static unsigned n64_pak_options = RECOMP_LAUNCHER_PAK_TRANSFER;
+static int* n64_pak_choices;
+
 int launcher_model_pak_ports(const LauncherModel* m) {
     if (!m) return 0;
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     int n = launcher_model_visible_player_count(m);
-    if (!(prof && prof->controller.has_pak) && n > m->tpak_slots)
+    if (prof && prof->controller.has_pak) {
+        if (n64_pak_choices ? n64_pak_options == 0 : m->tpak_slots <= 0) return 0;
+    } else if (n > m->tpak_slots) {
         n = m->tpak_slots;
+    }
     if (n > RECOMP_LAUNCHER_MAX_TPAKS) n = RECOMP_LAUNCHER_MAX_TPAKS;
     return n > 0 ? n : 0;
 }
@@ -4682,9 +4690,6 @@ void launcher_model_set_tpak_save(LauncherModel* m, int slot, const char* path) 
     safe_copy(m->s.tpak_save_path[slot], sizeof(m->s.tpak_save_path[slot]), path ? path : "");
     lm_inspect_tpak(m, slot);
 }
-
-static unsigned n64_pak_options = RECOMP_LAUNCHER_PAK_TRANSFER;
-static int* n64_pak_choices;
 
 void recomp_launcher_set_n64_pak_options(unsigned options, int* choices) {
     n64_pak_options = choices ? options : RECOMP_LAUNCHER_PAK_TRANSFER;
