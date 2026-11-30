@@ -173,6 +173,9 @@ if(BUILD_TESTING)
         add_test(NAME recomp-ui-netplay-start
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/netplay_start_test.py
                 --compiler ${CMAKE_CXX_COMPILER})
+        add_test(NAME recomp-ui-netplay-local-seat
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/netplay_local_seat_test.py
+                --compiler ${CMAKE_CXX_COMPILER})
     endif()
 
     # Real desktop/backend evidence is opt-in, not a headless CI requirement.

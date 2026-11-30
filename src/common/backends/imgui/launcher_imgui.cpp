@@ -4159,18 +4159,20 @@ void draw_source_selectables(LauncherModel* m, int p) {
     }
 }
 
-/* Best-effort local lobby seat (0-based) for the NETPLAY pad card label.
- * Prefers fill_launch.local_slot, else display_name match, else host→0.
- * Label only — runtime netplay always samples dashboard card 0. */
+/* Local lobby seat for the pad card label. Membership is read-only;
+ * fill_launch transfers connection ownership and is never a label query.
+ * Runtime netplay always samples dashboard card 0. */
 static int np_guess_local_seat(const LauncherModel* m) {
     if (!m || !m->netplay_supported) return 0;
     const auto* np = m->netplay;
-    if (!np || !np->ctx) return 0;
-    if (np->fill_launch) {
-        RecompLauncherCNetplayLaunch launch{};
-        if (np->fill_launch(np->ctx, &launch) && launch.enabled &&
-            launch.local_slot >= 0)
-            return launch.local_slot;
+    if (!np) return 0;
+    if (np->member_count && np->member_get) {
+        const int count=np->member_count(np->ctx);
+        for(int i=0;i<count;++i) {
+            RecompLauncherCNetplayMember member{};
+            if(np->member_get(np->ctx,i,&member) && member.is_local)
+                return member.slot>=0 ? member.slot : i;
+        }
     }
     const char* me = m->s.netplay_player_name;
     if ((!me || !me[0]) && np->player_name)
@@ -17037,9 +17039,11 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                 m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
                 (!m->cartridge_library->locked || !m->cartridge_library->locked(m->cartridge_library->ctx))) {
                 const std::string path=ev.drop.data;
-                if (path.size()>=4 && (path.substr(path.size()-4)==".sav" || path.substr(path.size()-4)==".srm"))
+                if (path.size()>=4 && (SDL_strcasecmp(path.c_str()+path.size()-4,".sav")==0 ||
+                                      SDL_strcasecmp(path.c_str()+path.size()-4,".srm")==0)) {
                     m->cartridge_library->save_set(m->cartridge_library->ctx,path.c_str());
-                continue;
+                    continue;
+                }
             }
             if (try_capture(m, ev)) continue;
             /* Arm gamepad navigation on the first REAL pad input.
