@@ -72,6 +72,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include "launcher_file_types.h"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -6334,6 +6335,22 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                         ImGui::TextUnformatted(resource.label);
                         if (resource.description[0])
                             ImGui::TextWrapped("%s", resource.description);
+                        if (strcmp(resource.format, "directory") != 0 && strcmp(resource.format, "folder") != 0) {
+                            std::vector<std::string> patterns;
+                            std::vector<const char*> filter_patterns;
+                            const std::string list = resource.file_patterns;
+                            size_t start = 0;
+                            while (start < list.size()) {
+                                const size_t end = list.find(',', start);
+                                patterns.push_back(list.substr(start, end == std::string::npos ? end : end - start));
+                                if (end == std::string::npos) break;
+                                start = end + 1;
+                            }
+                            for (const auto& pattern : patterns) filter_patterns.push_back(pattern.c_str());
+                            char types[512];
+                            launcher_file_types_text(filter_patterns.data(), (int)filter_patterns.size(), types, sizeof(types));
+                            ImGui::TextWrapped("File types: %s", types);
+                        }
                         ImGui::TextColored(
                             resource.verified ? col(th.accent2) : col(th.warn),
                             "%s", resource.status[0]
