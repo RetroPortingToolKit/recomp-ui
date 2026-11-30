@@ -169,9 +169,24 @@ if(BUILD_TESTING)
     endforeach()
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
+    add_executable(recomp-ui-launcher-tab-strip-test
+        tests/launcher_player_tabs_strip_test.cpp
+        src/third_party/imgui/imgui.cpp src/third_party/imgui/imgui_draw.cpp
+        src/third_party/imgui/imgui_tables.cpp src/third_party/imgui/imgui_widgets.cpp)
+    target_include_directories(recomp-ui-launcher-tab-strip-test PRIVATE
+        src/common/backends/imgui src/third_party/imgui)
+    target_compile_features(recomp-ui-launcher-tab-strip-test PRIVATE cxx_std_17)
+    add_test(NAME recomp-ui-launcher-tab-strip
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-tab-strip-test>)
     if(Python3_Interpreter_FOUND)
         add_test(NAME recomp-ui-netplay-start
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/netplay_start_test.py
+                --compiler ${CMAKE_CXX_COMPILER})
+        add_test(NAME recomp-ui-netplay-local-seat
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/netplay_local_seat_test.py
+                --compiler ${CMAKE_CXX_COMPILER})
+        add_test(NAME recomp-ui-netplay-chat-unread
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/netplay_chat_unread_test.py
                 --compiler ${CMAKE_CXX_COMPILER})
     endif()
 

@@ -3558,6 +3558,7 @@ static int pak_kind_of(const LauncherModel* m, int port) {
 // heading and nothing under it — the panel is simply not in the layout, and
 // draw_dashboard's gap before it goes with it.
 int avail_tpak(const LauncherModel* m) {
+    if (m->cartridge_library) return 1;
     // The pak cards ride the controller panel (draw_controllers_row: the
     // selected player's card on the left, that player's accessory on the right)
     // whenever it draws. Only a locked pad has no controller cards to ride, so
@@ -3589,6 +3590,16 @@ void pak_kind_picker(LauncherModel* m, int port, float w) {
 }
 
 static void pak_body_transfer(LauncherModel* m, const LauncherTheme& th, int port) {
+    if (const auto* library=m->cartridge_library) {
+        if(ImGui::BeginCombo("Library cartridge","Choose a remembered cartridge")) {
+            for(int entry=0;entry<library->count;++entry) {
+                char label[96]{},path[4096]{};int verified=0;
+                if(library->get(library->ctx,entry,label,sizeof(label),path,sizeof(path),&verified)&&verified&&ImGui::Selectable(label))
+                    launcher_model_set_tpak_rom(m,port,path);
+            }
+            ImGui::EndCombo();
+        }
+    }
     const float width = std::min(ImGui::GetContentRegionAvail().x, px(340.0f));
     const float gap = px(th.spacing_sm);
     const float button_width = (width - gap) * 0.5f;
@@ -3708,7 +3719,63 @@ void draw_pak_card(LauncherModel* m, const LauncherTheme& th, int port, float ca
     end_container();
 }
 
+static void draw_cartridge_library(LauncherModel* m, bool netplay, bool tab_content = false) {
+    const auto* library = m->cartridge_library;
+    if (!library) return;
+    ImGui::PushID(netplay ? "room_cartridges" : "cartridge_library");
+    if (tab_content || ImGui::CollapsingHeader("Cartridges", ImGuiTreeNodeFlags_DefaultOpen)) {
+        const bool locked = library->locked && library->locked(library->ctx);
+        ImGui::BeginDisabled(locked);
+        for (int i = 0; i < library->count; ++i) {
+            char label[96]{}, path[4096]{}; int verified = 0;
+            if (!library->get(library->ctx, i, label, sizeof(label), path, sizeof(path), &verified)) continue;
+            ImGui::PushID(i);
+            ImGui::Text("%s: %s", label, verified ? "Verified" : "Select cartridge");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Browse"))
+                ui_pick_file(m, label, {"*.gb", "*.gbc"}, "Game Boy cartridge", [library,i](const char* chosen) {
+                    if (chosen) library->set_path(library->ctx,i,chosen);
+                });
+            ImGui::PopID();
+        }
+        if (netplay) {
+            int choice = library->choice_get(library->ctx);
+            char preview[96]="No cartridge",unused[4096]{};int verified=0;
+            if(choice)library->get(library->ctx,choice-1,preview,sizeof(preview),unused,sizeof(unused),&verified);
+            if(ImGui::BeginCombo("My game",preview)) {
+                if(ImGui::Selectable("No cartridge",choice==0))library->choice_set(library->ctx,0);
+                for(int entry=0;entry<library->count;++entry) {
+                    char label[96]{};
+                    if(library->get(library->ctx,entry,label,sizeof(label),unused,sizeof(unused),&verified)&&ImGui::Selectable(label,choice==entry+1))
+                        library->choice_set(library->ctx,entry+1);
+                }
+                ImGui::EndCombo();
+            }
+            if (choice) {
+                const char* save = library->save_get(library->ctx);
+                if (library->tabbed_room) {
+                    ImGui::TextUnformatted("My Transfer Pak cartridge save");
+                    ImGui::TextWrapped("%s", save && *save ? save : "Select your Game Boy cartridge's battery save");
+                } else ImGui::TextWrapped("My save: %s", save && *save ? save : "Select a battery save");
+                if (ImGui::Button(library->tabbed_room ? "Select Transfer Pak save" : "Select my save"))
+                    ui_pick_file(m, library->tabbed_room ? "Select your Transfer Pak cartridge save" : "Select your battery save",
+                                 {"*.sav", "*.srm"}, "Game Boy battery save", [library](const char* chosen) {
+                        if (chosen) library->save_set(library->ctx,chosen);
+                    });
+            }
+            ImGui::TextWrapped("Cartridge saves are updated only when you disconnect.");
+            if(library->room_notice)ImGui::TextWrapped("%s",library->room_notice);
+        }
+        ImGui::EndDisabled();
+        if (!locked && library->recover && ImGui::Button("Recover pending saves")) library->recover(library->ctx);
+        if (library->status) ImGui::TextWrapped("%s",library->status(library->ctx));
+    }
+    ImGui::PopID();
+}
+
 void panel_tpak_draw(LauncherModel* m, const LauncherTheme* th) {
+    draw_cartridge_library(m, false);
+    if(m->cartridge_library && !m->lock_device)return;
     const int ports = launcher_model_pak_ports(m);
     int active[RECOMP_LAUNCHER_MAX_TPAKS];
     int n = 0;
@@ -4096,18 +4163,20 @@ void draw_source_selectables(LauncherModel* m, int p) {
     }
 }
 
-/* Best-effort local lobby seat (0-based) for the NETPLAY pad card label.
- * Prefers fill_launch.local_slot, else display_name match, else host→0.
- * Label only — runtime netplay always samples dashboard card 0. */
+/* Local lobby seat for the pad card label. Membership is read-only;
+ * fill_launch transfers connection ownership and is never a label query.
+ * Runtime netplay always samples dashboard card 0. */
 static int np_guess_local_seat(const LauncherModel* m) {
     if (!m || !m->netplay_supported) return 0;
     const auto* np = m->netplay;
-    if (!np || !np->ctx) return 0;
-    if (np->fill_launch) {
-        RecompLauncherCNetplayLaunch launch{};
-        if (np->fill_launch(np->ctx, &launch) && launch.enabled &&
-            launch.local_slot >= 0)
-            return launch.local_slot;
+    if (!np) return 0;
+    if (np->member_count && np->member_get) {
+        const int count=np->member_count(np->ctx);
+        for(int i=0;i<count;++i) {
+            RecompLauncherCNetplayMember member{};
+            if(np->member_get(np->ctx,i,&member) && member.is_local)
+                return member.slot>=0 ? member.slot : i;
+        }
     }
     const char* me = m->s.netplay_player_name;
     if ((!me || !me[0]) && np->player_name)
@@ -10414,7 +10483,7 @@ static bool np_lobby_can_start(const LobbySnapshot& s) {
 }
 
 /* Host pressed Play. */
-static void np_lobby_start(LauncherModel* m,
+static bool np_lobby_start(LauncherModel* m,
                            const RecompLauncherCNetplayCallbacks* np) {
     /* Ensure engine match_caps.rollback matches UI before start. */
     if (np->rollback_set)
@@ -10473,6 +10542,7 @@ static void np_lobby_start(LauncherModel* m,
             std::snprintf(m->netplay_status, sizeof(m->netplay_status),
                           "Starting match…");
     }
+    return rc == 0;
 }
 
 static void np_lobby_leave(LauncherModel* m,
@@ -11645,8 +11715,10 @@ static void draw_chat_panel(LauncherModel* m, const LauncherTheme& th,
                             char* edit, size_t edit_cap, uint32_t* seen_seq,
                             bool* focus) {
     ImGui::PushID(id);
-    ImGui::TextColored(col(th.accent2), "%s", title);
-    ImGui::Spacing();
+    if (title && title[0]) {
+        ImGui::TextColored(col(th.accent2), "%s", title);
+        ImGui::Spacing();
+    }
     const float input_h = ImGui::GetFrameHeight() + px(10);
     const float list_h = ImGui::GetContentRegionAvail().y - input_h;
     const int n = io.count(io.ctx);
@@ -11727,7 +11799,7 @@ static void draw_chat_panel(LauncherModel* m, const LauncherTheme& th,
 }
 
 static void draw_lobby_chat(LauncherModel* m, const LauncherTheme& th,
-                            const RecompLauncherCNetplayCallbacks* np) {
+                            const RecompLauncherCNetplayCallbacks* np, bool tab_content = false) {
     if (!np->chat_send || !np->chat_count || !np->chat_get) {
         /* This tests OUR OWN callback table, so it says nothing whatsoever
          * about the host. It read "the host runs an older build", which sent
@@ -11743,7 +11815,7 @@ static void draw_lobby_chat(LauncherModel* m, const LauncherTheme& th,
         return;
     }
     const ChatPanelIo io{np->ctx, np->chat_send, np->chat_count, np->chat_get};
-    draw_chat_panel(m, th, io, "lobby_chat", "CHAT",
+    draw_chat_panel(m, th, io, "lobby_chat", tab_content ? nullptr : "CHAT",
                     "Say hello — everyone in the room sees this.",
                     "Message the lobby…", "Chat is not available in this room.",
                     m->netplay_chat_edit, sizeof(m->netplay_chat_edit),
@@ -11775,6 +11847,46 @@ static void draw_server_chat(LauncherModel* m, const LauncherTheme& th,
  * plan — the things a host tunes, and a guest looks up. Opened from the
  * footer. The mod picker is its own modal, and ImGui does not nest two
  * modals, so choosing mods from here closes this one first. */
+static bool np_lobby_chat_unread(LauncherModel* m, const RecompLauncherCNetplayCallbacks* np) {
+    if (!np->chat_count || !np->chat_get) return false;
+    uint32_t newest = 0, incoming = 0;
+    bool any = false, has_incoming = false;
+    const int count = np->chat_count(np->ctx);
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCNetplayChatMessage message{};
+        if (!np->chat_get(np->ctx, i, &message)) continue;
+        any = true;
+        newest = message.seq;
+        if (!message.is_local && !message.is_system &&
+            !recomp_moderation_is_ignored(message.account)) {
+            incoming = message.seq;
+            has_incoming = true;
+        }
+    }
+    // A room/rematch clears its log and starts numbering again. Unsigned
+    // distance also distinguishes an ordinary uint32 wrap from a reset.
+    if (!any || (newest != m->netplay_chat_latest_seq &&
+                 uint32_t(newest - m->netplay_chat_latest_seq) >= 0x80000000u))
+        m->netplay_chat_seen_seq = 0;
+    m->netplay_chat_latest_seq = newest;
+    const uint32_t distance = incoming - m->netplay_chat_seen_seq;
+    return has_incoming && distance != 0 && distance < 0x80000000u;
+}
+
+static void draw_lobby_side_tabs(LauncherModel* m, const LauncherTheme& th,
+                                  const RecompLauncherCNetplayCallbacks* np) {
+    const char* labels[] = {ui_text("Cartridges"), ui_text("Chat")};
+    const bool unread[] = {false, np_lobby_chat_unread(m, np)};
+    const RuiTabIcon icons[] = {RuiTabIcon::None, RuiTabIcon::Controller};
+    auto look = dash_tabs_look(th);
+    look.dot_on = IM_COL32(64, 144, 255, 255);
+    m->netplay_room_tab = rui_tab_rows("lobby_side_tabs", 2, m->netplay_room_tab,
+        labels, unread, ImGui::GetContentRegionAvail().x, look, 2, 0, icons);
+    ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
+    if (m->netplay_room_tab == 0) draw_cartridge_library(m, true, true);
+    else draw_lobby_chat(m, th, np, true);
+}
+
 static void draw_lobby_settings_popup(LauncherModel* m, const LauncherTheme& th,
                                       const RecompLauncherCNetplayCallbacks* np,
                                       const LobbySnapshot& s) {
@@ -11814,7 +11926,9 @@ void draw_lobby(LauncherModel* m, const LauncherTheme& th) {
     }
     /* Before the launch check: PLAY's own gate, announced to the room. */
     if (np->local_launch_gate_set)
-        np->local_launch_gate_set(np->ctx, launcher_model_can_launch(m) ? 1 : 0);
+        np->local_launch_gate_set(np->ctx, launcher_model_can_launch(m) &&
+            (!m->cartridge_library || !m->cartridge_library->ready ||
+             m->cartridge_library->ready(m->cartridge_library->ctx)) ? 1 : 0);
     if (np->launch_pending && np->launch_pending(np->ctx))
         np_try_launch(m);
     if (!np_lobby_seated(m, np)) {
@@ -11834,9 +11948,11 @@ void draw_lobby(LauncherModel* m, const LauncherTheme& th) {
      * side panel; otherwise stack, seats first. */
     const bool two_col = avail_w >= side_w + gap + px(520);
     const float left_w = two_col ? avail_w - side_w - gap : avail_w;
+    const bool cartridge_tabs = m->cartridge_library && m->cartridge_library->tabbed_room;
 
     begin_container("lobby_seats", ImVec2(left_w, two_col ? 0.0f : 0.0f),
                     two_col ? ImGuiChildFlags_None : ImGuiChildFlags_AutoResizeY);
+    if (!cartridge_tabs) draw_cartridge_library(m, true);
     draw_lobby_seats(m, th, np, s);
     end_container();
 
@@ -11845,8 +11961,9 @@ void draw_lobby(LauncherModel* m, const LauncherTheme& th) {
     /* Stacked: the chat still needs a real height to be usable, so it takes
      * a fixed band rather than auto-sizing to its (empty) contents. */
     begin_container("lobby_side", ImVec2(two_col ? side_w : avail_w,
-                                         two_col ? 0.0f : px(320)));
-    draw_lobby_chat(m, th, np);
+                                         two_col ? 0.0f : px(cartridge_tabs ? 520 : 320)));
+    if (cartridge_tabs) draw_lobby_side_tabs(m, th, np);
+    else draw_lobby_chat(m, th, np);
     end_container();
 
     draw_lobby_settings_popup(m, th, np, s);
@@ -12027,6 +12144,28 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
     const auto* np = np_cb(m);
     if (!np || !command) return -1;
     if (np->pump) np->pump(np->ctx);
+    if (!std::strncmp(command, "panel=", 6)) {
+        if (!m->cartridge_library || !m->cartridge_library->tabbed_room) return -1;
+        if (!std::strcmp(command + 6, "cartridges")) m->netplay_room_tab = 0;
+        else if (!std::strcmp(command + 6, "chat")) m->netplay_room_tab = 1;
+        else return -1;
+        return 1;
+    }
+    if (!std::strncmp(command, "chat=", 5)) {
+        if (!m->netplay_local_room || !np->chat_send) return -1;
+        return np->chat_send(np->ctx, command + 5) == 0 ? 1 : -1;
+    }
+    if (!std::strncmp(command, "wait-chat=", 10)) {
+        char* end = nullptr;
+        const long count = std::strtol(command + 10, &end, 10);
+        if (!end || *end || end == command + 10 || count < 1 || count > 64 || !np->chat_count) return -1;
+        return np->chat_count(np->ctx) >= count ? 1 : 0;
+    }
+    if (!std::strcmp(command, "leave")) {
+        if (!np_lobby_seated(m, np)) return -1;
+        np_lobby_leave(m, np);
+        return 1;
+    }
     if (!std::strncmp(command, "host=", 5)) {
         if (!np->create || !launcher_model_netplay_disc_ok(m)) return -1;
         char endpoint[96];
@@ -12061,6 +12200,13 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
         std::snprintf(m->netplay_host_endpoint, sizeof(m->netplay_host_endpoint), "%s", room + 4);
         return 1;
     }
+    if (!std::strncmp(command, "wait-players=", 13)) {
+        char* end = nullptr;
+        const long count = std::strtol(command + 13, &end, 10);
+        if (!end || *end || end == command + 13 || count < 2 || count > 4) return -1;
+        return np_lobby_seated(m, np) && np->member_count &&
+               np->member_count(np->ctx) == count ? 1 : 0;
+    }
     if (std::strncmp(command, "wait-rtt=", 9) &&
         std::strcmp(command, "play") && std::strcmp(command, "wait-start")) return -1;
     if (!std::strncmp(command, "wait-rtt=", 9)) {
@@ -12091,12 +12237,12 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
         if (!room.is_host) return -1;
         if (!np_lobby_can_start(room)) return 0;
         const int rtt = np_lobby_max_peer_rtt_ms(m, np);
-        np_lobby_start(m, np);
+        const bool accepted = np_lobby_start(m, np);
         std::fprintf(stderr, "[dbg] netplay-start rtt_ms=%d auto=%d delay=%d backend_delay=%d rollback=%d\n",
                      rtt, !m->netplay_manual_input_delay, m->netplay_lobby_input_delay,
                      np->input_delay_get ? np->input_delay_get(np->ctx) : -1,
                      m->netplay_rollback);
-        return m->netplay_status[0] ? -1 : 1;
+        return accepted ? 1 : -1;
     }
     if (!std::strcmp(command, "wait-start")) return 0;
     return -1;
@@ -16954,6 +17100,16 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                 continue;
             }
             if (capture_mod_binding(ev)) continue;
+            if (ev.type == SDL_EVENT_DROP_FILE && ev.drop.data && m->view == LNG_VIEW_LOBBY && m->cartridge_library &&
+                m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
+                (!m->cartridge_library->locked || !m->cartridge_library->locked(m->cartridge_library->ctx))) {
+                const std::string path=ev.drop.data;
+                if (path.size()>=4 && (SDL_strcasecmp(path.c_str()+path.size()-4,".sav")==0 ||
+                                      SDL_strcasecmp(path.c_str()+path.size()-4,".srm")==0)) {
+                    m->cartridge_library->save_set(m->cartridge_library->ctx,path.c_str());
+                    continue;
+                }
+            }
             if (try_capture(m, ev)) continue;
             /* Arm gamepad navigation on the first REAL pad input.
              *

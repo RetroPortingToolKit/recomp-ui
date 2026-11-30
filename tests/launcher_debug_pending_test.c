@@ -76,6 +76,7 @@ int main(int argc, char** argv) {
         launcher_debug_step(&platform, &model);
         check(model.action == LNG_ACTION_LAUNCH && netplay_calls == 1,
               "synchronous Play keeps its real launch and consumes its awaited token");
+        launcher_debug_init(); /* the backend initializes again on room return */
         model.action = LNG_ACTION_NONE;
         launcher_debug_step(&platform, &model);
         check(model.action == LNG_ACTION_QUIT && netplay_calls == 1,
@@ -88,6 +89,7 @@ int main(int argc, char** argv) {
         launcher_debug_step(&platform, &model);
         check(model.action == LNG_ACTION_LAUNCH && netplay_calls == 0,
               "actual launch completes wait-start without clobbering the action");
+        launcher_debug_init();
         model.action = LNG_ACTION_NONE; /* a normal return to the launcher */
         launcher_debug_step(&platform, &model);
         check(model.action == LNG_ACTION_QUIT,

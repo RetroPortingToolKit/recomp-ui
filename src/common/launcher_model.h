@@ -383,6 +383,7 @@ typedef struct {
     // brain — see recomp_launcher.h) on init and on every ROM/save change.
     // A NULL callback leaves tpak_inspected false and the card shows the
     // bare file name with the neutral cartridge tint.
+    const RecompLauncherCCartridgeLibrary *cartridge_library;
     int  tpak_slots;                 // borrowed; 0 => "tpak" panel never composes
     int (*tpak_inspect_cb)(const char* rom_path, const char* save_path,
                            RecompLauncherCTpak* out);
@@ -798,6 +799,8 @@ typedef struct {
      * chat panel has scrolled to (so a new line scrolls the list once). */
     char      netplay_chat_edit[256];
     uint32_t  netplay_chat_seen_seq;
+    uint32_t  netplay_chat_latest_seq; /* detects a cleared/restarted room log */
+    int       netplay_room_tab;       /* 0 cartridges, 1 chat; title opt-in */
     bool      netplay_chat_focus; /* refocus the input after Enter sends */
     /* Server chat (per-game, on the lobby browser page): same three. */
     char      netplay_schat_edit[256];

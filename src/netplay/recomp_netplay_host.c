@@ -54,6 +54,7 @@ static const RecompNetplayModHooks *g_mods;
 static int g_inited;
 #if defined(RUI_HAVE_LAN_ROOM)
 static int room4_active(void);
+static int room4_host_role(void);
 static int room4_leave(void);
 static void room4_rematch(void);
 #endif
@@ -1313,6 +1314,12 @@ void recomp_netplay_host_begin_soft_return(RecompLauncherCGameInfo *gi,
 int recomp_netplay_host_leave(void)
 {
   int rc;
+  int was_host = g_hosting_lan || rnet_lobby_is_host();
+#if defined(RUI_HAVE_LAN_ROOM)
+  if (room4_active()) was_host = room4_host_role();
+#endif
+  if (g_h.room_leave)
+    g_h.room_leave(g_h.ctx, was_host);
 #if defined(RUI_HAVE_LAN_ROOM)
   if(room4_active())room4_leave();
 #endif
@@ -2916,7 +2923,14 @@ static int refuse_launch(uint32_t session_id, const char *code,
   return 0;
 }
 
+static int cb_fill_launch_base(void *ctx, RecompLauncherCNetplayLaunch *out);
 static int cb_fill_launch(void *ctx, RecompLauncherCNetplayLaunch *out)
+{
+  if (!cb_fill_launch_base(ctx, out)) return 0;
+  return !g_h.launch_prepare || g_h.launch_prepare(g_h.ctx, out);
+}
+
+static int cb_fill_launch_base(void *ctx, RecompLauncherCNetplayLaunch *out)
 {
   RNetLobbyJoinInfo join;
   const RNetLobbyMatchCaps *caps;

@@ -57,11 +57,13 @@ static void np_try_launch(LauncherModel* m) {++m->launches;}
     for name in ['static int np_delay_frames_from_rtt_ms(',
                  'static int np_rb_delay_frames_from_rtt_ms(',
                  'static int np_rb_prediction_frames_from_rtt_ms(',
-                 'static void np_lobby_start(']:
+                 'static bool np_lobby_start(']:
         fixture += function(source, name) + '\n'
     fixture += r"""
 static int failures;
 static void check(bool ok,const char* label) {if(!ok) {std::fprintf(stderr,"FAIL %s\n",label);++failures;}}
+static int pending_later(void*) {return 0;}
+static int start_refused(void*,const Settings*) {return -1;}
 static void case_start(bool supported,bool getter,bool manual_delay,bool manual_prediction) {
     LauncherModel m;Backend b;b.supported=supported;
     m.netplay_manual_input_delay=manual_delay;m.netplay_manual_input_prediction=manual_prediction;
@@ -82,6 +84,12 @@ int main() {
     case_start(false,true,true,false);
     case_start(true,true,true,true);
     case_start(false,false,false,false);
+    LauncherModel m;Backend b;
+    RecompLauncherCNetplayCallbacks cb{&b,set_mode,get_mode,set_delay,set_prediction,ready,missing,start,pending_later};
+    check(np_lobby_start(&m,&cb) && m.launches==0 && m.netplay_status[0],
+          "an accepted asynchronous start remains pending, not refused");
+    cb.request_start=start_refused;
+    check(!np_lobby_start(&m,&cb),"a rejected request remains a failure");
     return failures?1:0;
 }
 """
