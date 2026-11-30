@@ -383,6 +383,7 @@ typedef struct {
     // brain — see recomp_launcher.h) on init and on every ROM/save change.
     // A NULL callback leaves tpak_inspected false and the card shows the
     // bare file name with the neutral cartridge tint.
+    const RecompLauncherCCartridgeLibrary *cartridge_library;
     int  tpak_slots;                 // borrowed; 0 => "tpak" panel never composes
     int (*tpak_inspect_cb)(const char* rom_path, const char* save_path,
                            RecompLauncherCTpak* out);

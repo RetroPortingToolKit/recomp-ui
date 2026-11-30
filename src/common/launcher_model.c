@@ -676,6 +676,7 @@ void launcher_model_init(LauncherModel* m,
             game->assist_fast_forward_divisor <= 1000 ? game->assist_fast_forward_divisor : 1;
         m->tpak_slots           = clampi(game->tpak_slots, 0, RECOMP_LAUNCHER_MAX_TPAKS);
         m->tpak_inspect_cb      = game->tpak_inspect;
+        m->cartridge_library    = game->cartridge_library;
         m->require_tpak_files   = game->require_tpak_files != 0;
         m->audio_device_labels  = game->audio_device_labels;
         m->num_audio_devices    = game->num_audio_devices;
@@ -3635,7 +3636,9 @@ bool launcher_model_can_launch(const LauncherModel* m) {
     }
     if (m->has_bios && !m->setup_bios_ok) return false;
     if (m->setup_preparing) return false;
-    if (launcher_model_tpak_blocking_port(m) >= 0) return false;
+    if (m->cartridge_library && m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx)) {
+        if (m->cartridge_library->ready && !m->cartridge_library->ready(m->cartridge_library->ctx)) return false;
+    } else if (launcher_model_tpak_blocking_port(m) >= 0) return false;
     return true;
 }
 

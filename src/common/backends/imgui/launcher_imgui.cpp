@@ -3558,6 +3558,7 @@ static int pak_kind_of(const LauncherModel* m, int port) {
 // heading and nothing under it — the panel is simply not in the layout, and
 // draw_dashboard's gap before it goes with it.
 int avail_tpak(const LauncherModel* m) {
+    if (m->cartridge_library) return 1;
     // The pak cards ride the controller panel (draw_controllers_row: the
     // selected player's card on the left, that player's accessory on the right)
     // whenever it draws. Only a locked pad has no controller cards to ride, so
@@ -3589,6 +3590,16 @@ void pak_kind_picker(LauncherModel* m, int port, float w) {
 }
 
 static void pak_body_transfer(LauncherModel* m, const LauncherTheme& th, int port) {
+    if (const auto* library=m->cartridge_library) {
+        if(ImGui::BeginCombo("Library cartridge","Choose a remembered cartridge")) {
+            for(int entry=0;entry<library->count;++entry) {
+                char label[96]{},path[4096]{};int verified=0;
+                if(library->get(library->ctx,entry,label,sizeof(label),path,sizeof(path),&verified)&&verified&&ImGui::Selectable(label))
+                    launcher_model_set_tpak_rom(m,port,path);
+            }
+            ImGui::EndCombo();
+        }
+    }
     const float width = std::min(ImGui::GetContentRegionAvail().x, px(340.0f));
     const float gap = px(th.spacing_sm);
     const float button_width = (width - gap) * 0.5f;
@@ -3708,7 +3719,58 @@ void draw_pak_card(LauncherModel* m, const LauncherTheme& th, int port, float ca
     end_container();
 }
 
+static void draw_cartridge_library(LauncherModel* m, bool netplay) {
+    const auto* library = m->cartridge_library;
+    if (!library) return;
+    ImGui::PushID(netplay ? "room_cartridges" : "cartridge_library");
+    if (ImGui::CollapsingHeader("Cartridges", ImGuiTreeNodeFlags_DefaultOpen)) {
+        const bool locked = library->locked && library->locked(library->ctx);
+        ImGui::BeginDisabled(locked);
+        for (int i = 0; i < library->count; ++i) {
+            char label[96]{}, path[4096]{}; int verified = 0;
+            if (!library->get(library->ctx, i, label, sizeof(label), path, sizeof(path), &verified)) continue;
+            ImGui::PushID(i);
+            ImGui::Text("%s: %s", label, verified ? "Verified" : "Select cartridge");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Browse"))
+                ui_pick_file(m, label, {"*.gb", "*.gbc"}, "Game Boy cartridge", [library,i](const char* chosen) {
+                    if (chosen) library->set_path(library->ctx,i,chosen);
+                });
+            ImGui::PopID();
+        }
+        if (netplay) {
+            int choice = library->choice_get(library->ctx);
+            char preview[96]="No cartridge",unused[4096]{};int verified=0;
+            if(choice)library->get(library->ctx,choice-1,preview,sizeof(preview),unused,sizeof(unused),&verified);
+            if(ImGui::BeginCombo("My game",preview)) {
+                if(ImGui::Selectable("No cartridge",choice==0))library->choice_set(library->ctx,0);
+                for(int entry=0;entry<library->count;++entry) {
+                    char label[96]{};
+                    if(library->get(library->ctx,entry,label,sizeof(label),unused,sizeof(unused),&verified)&&ImGui::Selectable(label,choice==entry+1))
+                        library->choice_set(library->ctx,entry+1);
+                }
+                ImGui::EndCombo();
+            }
+            if (choice) {
+                const char* save = library->save_get(library->ctx);
+                ImGui::TextWrapped("My save: %s", save && *save ? save : "Select a battery save");
+                if (ImGui::Button("Select my save"))
+                    ui_pick_file(m, "Select your battery save", {"*.sav", "*.srm"}, "Game Boy battery save", [library](const char* chosen) {
+                        if (chosen) library->save_set(library->ctx,chosen);
+                    });
+            }
+            ImGui::TextWrapped("Cartridge saves are updated only when you disconnect.");
+        }
+        ImGui::EndDisabled();
+        if (!locked && library->recover && ImGui::Button("Recover pending saves")) library->recover(library->ctx);
+        if (library->status) ImGui::TextWrapped("%s",library->status(library->ctx));
+    }
+    ImGui::PopID();
+}
+
 void panel_tpak_draw(LauncherModel* m, const LauncherTheme* th) {
+    draw_cartridge_library(m, false);
+    if(m->cartridge_library && !m->lock_device)return;
     const int ports = launcher_model_pak_ports(m);
     int active[RECOMP_LAUNCHER_MAX_TPAKS];
     int n = 0;
@@ -11814,7 +11876,9 @@ void draw_lobby(LauncherModel* m, const LauncherTheme& th) {
     }
     /* Before the launch check: PLAY's own gate, announced to the room. */
     if (np->local_launch_gate_set)
-        np->local_launch_gate_set(np->ctx, launcher_model_can_launch(m) ? 1 : 0);
+        np->local_launch_gate_set(np->ctx, launcher_model_can_launch(m) &&
+            (!m->cartridge_library || !m->cartridge_library->ready ||
+             m->cartridge_library->ready(m->cartridge_library->ctx)) ? 1 : 0);
     if (np->launch_pending && np->launch_pending(np->ctx))
         np_try_launch(m);
     if (!np_lobby_seated(m, np)) {
@@ -11837,6 +11901,7 @@ void draw_lobby(LauncherModel* m, const LauncherTheme& th) {
 
     begin_container("lobby_seats", ImVec2(left_w, two_col ? 0.0f : 0.0f),
                     two_col ? ImGuiChildFlags_None : ImGuiChildFlags_AutoResizeY);
+    draw_cartridge_library(m, true);
     draw_lobby_seats(m, th, np, s);
     end_container();
 
@@ -16954,6 +17019,14 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                 continue;
             }
             if (capture_mod_binding(ev)) continue;
+            if (ev.type == SDL_EVENT_DROP_FILE && ev.drop.data && m->view == LNG_VIEW_LOBBY && m->cartridge_library &&
+                m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
+                (!m->cartridge_library->locked || !m->cartridge_library->locked(m->cartridge_library->ctx))) {
+                const std::string path=ev.drop.data;
+                if (path.size()>=4 && (path.substr(path.size()-4)==".sav" || path.substr(path.size()-4)==".srm"))
+                    m->cartridge_library->save_set(m->cartridge_library->ctx,path.c_str());
+                continue;
+            }
             if (try_capture(m, ev)) continue;
             /* Arm gamepad navigation on the first REAL pad input.
              *

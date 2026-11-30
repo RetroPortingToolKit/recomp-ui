@@ -1750,6 +1750,23 @@ typedef struct RecompLauncherCMemcard {
 // which Gen-1 charmap decodes the trainer name (ASCII for Stadium US, kana
 // for Pocket Monsters Stadium J), what the cart is called on screen — so the
 // launcher stays console-generic and just renders these facts.
+/* Optional cartridge library shared by offline accessories and netplay. */
+typedef struct RecompLauncherCCartridgeLibrary {
+    void *ctx;
+    int count;
+    int (*get)(void *ctx, int index, char *label, size_t label_cap,
+               char *path, size_t path_cap, int *verified);
+    int (*set_path)(void *ctx, int index, const char *path);
+    int (*choice_get)(void *ctx);
+    int (*choice_set)(void *ctx, int choice);
+    const char *(*save_get)(void *ctx);
+    int (*save_set)(void *ctx, const char *path);
+    int (*ready)(void *ctx);
+    const char *(*status)(void *ctx);
+    int (*locked)(void *ctx);
+    int (*recover)(void *ctx);
+} RecompLauncherCCartridgeLibrary;
+
 typedef struct RecompLauncherCTpak {
     int  valid;             // recognized GB cartridge
     char cart_label[96];    // display name, UTF-8 (kana ok; "" => show the file name)
@@ -2621,6 +2638,7 @@ typedef struct RecompLauncherCGameInfo {
     const RecompLauncherCFixedController* fixed_controller;
     /* Named shortcut rows whose keyboard editor is owned elsewhere. */
     unsigned assist_key_disabled_mask;
+    const RecompLauncherCCartridgeLibrary *cartridge_library;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
 

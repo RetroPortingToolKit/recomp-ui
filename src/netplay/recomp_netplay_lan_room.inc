@@ -15,6 +15,7 @@ static unsigned long long r4_start_deadline;
 static RecompLauncherCNetplayChatMessage r4_chat[64];
 static unsigned r4_chat_head,r4_chat_count,r4_chat_sequence;
 static int room4_active(void){return r4_active;}
+static int room4_host_role(void){return r4_host;}
 static const RNetLanRoom* room4_state(void){return r4_peer?rnet_lan_room_state(r4_peer):&r4_last;}
 static int room4_count(const RNetLanRoom* r){int i,n=0;for(i=0;i<r->max_slots;++i)n+=r->member[i].id!=0;return n;}
 static void room4_error(int error) {
@@ -224,7 +225,7 @@ static void room4_clear_launch(void* ctx){if(!r4_active)cb_clear_launch_pending(
 static int room4_fill_launch(void* ctx,RecompLauncherCNetplayLaunch* out) {
   const RNetLanRoom* room;int seats[4],count=0,i,local;SlotPlan plan;
   if(!r4_active)return cb_fill_launch(ctx,out);if(!out)return 0;
-  if(r4_launch.enabled){*out=r4_launch;return 1;}
+  if(r4_launch.enabled){*out=r4_launch;return !g_h.launch_prepare || g_h.launch_prepare(g_h.ctx,out);}
   if(!rnet_lan_room_launch_ready(r4_peer))return 0;
   room=room4_state();if(!supports_session_variant(room->session_variant))return 0;
   local=rnet_lan_room_local_slot(r4_peer);if(local<0)return 0;
@@ -236,7 +237,7 @@ static int room4_fill_launch(void* ctx,RecompLauncherCNetplayLaunch* out) {
   r4_launch.input_prediction=room->input_prediction;r4_launch.session_id=room->session_id;r4_launch.session_variant=room->session_variant;
   r4_launch.transport_host=1;snprintf(r4_launch.bind_hostport,sizeof(r4_launch.bind_hostport),"%s",r4_bind);
   if(!r4_host)snprintf(r4_launch.peer_hostport,sizeof(r4_launch.peer_hostport),"%s",r4_endpoint);
-  r4_last=*room;room4_unpublish();rnet_lan_room_close(&r4_peer);*out=r4_launch;return 1;
+  r4_last=*room;room4_unpublish();rnet_lan_room_close(&r4_peer);*out=r4_launch;return !g_h.launch_prepare || g_h.launch_prepare(g_h.ctx,out);
 }
 static int room4_max_slots(void* ctx){return r4_active?room4_state()->max_slots:cb_lobby_max_slots(ctx);}
 static int room4_create_max(void* ctx,int lan){return lan?g_h.lan_max_players:cb_create_max_slots(ctx,lan);}
