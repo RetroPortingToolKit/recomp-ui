@@ -3738,7 +3738,16 @@ static void draw_cartridge_library(LauncherModel* m, bool netplay, bool tab_cont
                 });
             ImGui::PopID();
         }
-        if (netplay) {
+        if (netplay && library->import_note) {
+            /* The title imports each player's game and save from a launcher
+             * setting; the room says which, and offers no picker. */
+            ImGui::Spacing();
+            ImGui::TextUnformatted("My game and save");
+            const char* note = library->import_note(library->ctx);
+            ImGui::TextWrapped("%s", note ? note : "");
+            ImGui::TextWrapped("Cartridge saves are updated only when you disconnect.");
+            if(library->room_notice)ImGui::TextWrapped("%s",library->room_notice);
+        } else if (netplay) {
             int choice = library->choice_get(library->ctx);
             char preview[96]="No cartridge",unused[4096]{};int verified=0;
             if(choice)library->get(library->ctx,choice-1,preview,sizeof(preview),unused,sizeof(unused),&verified);
@@ -17109,7 +17118,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             if (capture_mod_binding(ev)) continue;
             if (ev.type == SDL_EVENT_DROP_FILE && !dropped_file.empty() && m->view == LNG_VIEW_LOBBY && m->cartridge_library &&
-                m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
+                !m->cartridge_library->import_note && m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
                 (!m->cartridge_library->locked || !m->cartridge_library->locked(m->cartridge_library->ctx))) {
                 const std::string& path=dropped_file;
                 if (path.size()>=4 && (SDL_strcasecmp(path.c_str()+path.size()-4,".sav")==0 ||

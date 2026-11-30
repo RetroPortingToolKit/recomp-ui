@@ -1772,7 +1772,15 @@ typedef struct RecompLauncherCCartridgeLibrary {
     /* Optional title layout: share the room's side panel between Cartridges
      * (initially selected) and Chat. Other titles keep the ordinary layout. */
     int tabbed_room;
+    /* Optional: the player's game and save for a room are not chosen in the
+     * room but imported from a launcher setting the title names (for example
+     * the Player 1 card's Transfer Pak cartridge and battery save). When set,
+     * the room shows this text where the game and save pickers would be, and
+     * offers neither picker; choice_get/save_get still report what is
+     * imported. NULL keeps the pickers. */
+    const char *(*import_note)(void *ctx);
 } RecompLauncherCCartridgeLibrary;
+#define RECOMP_LAUNCHER_HAS_CARTRIDGE_IMPORT 1
 
 typedef struct RecompLauncherCTpak {
     int  valid;             // recognized GB cartridge
