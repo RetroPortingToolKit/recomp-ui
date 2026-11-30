@@ -8,6 +8,7 @@
 //   from a multithreaded process; we also skip zenity --attach=$(xprop…).
 
 #include "launcher_files.h"
+#include "launcher_file_types.h"
 
 #include "third_party/tinyfiledialogs.h"
 
@@ -63,11 +64,13 @@ static int launcher_reject_if_pattern_mismatch(const char* title,
     if (num_patterns <= 0 || !patterns) return 0;
     if (launcher_path_matches_patterns(out_path, patterns, num_patterns))
         return 0;
+    char types[512], message[640];
+    launcher_file_types_text(patterns, num_patterns, types, sizeof(types));
+    snprintf(message, sizeof(message),
+             "This file type is not supported here.\nChoose a file with one of these extensions: %s", types);
     tinyfd_messageBox(
         title && title[0] ? title : "Select file",
-        "That file type is not allowed for this picker.\n"
-        "Please choose a file matching the filter (for PlayStation discs, "
-        "select the .cue sheet).",
+        message,
         "ok", "warning", 1);
     out_path[0] = '\0';
     return 1;
@@ -748,6 +751,11 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
                            char* out_path, size_t out_cap) {
     if (!out_path || out_cap == 0) return -1;
     out_path[0] = '\0';
+
+    char filter_label[768];
+    launcher_file_filter_label(desc, patterns, num_patterns,
+                               filter_label, sizeof(filter_label));
+    desc = filter_label;
 
 #if defined(__ANDROID__)
     (void)title; (void)patterns; (void)num_patterns; (void)desc;
