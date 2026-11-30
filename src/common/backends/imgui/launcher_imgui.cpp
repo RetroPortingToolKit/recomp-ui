@@ -6335,7 +6335,7 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                         ImGui::TextUnformatted(resource.label);
                         if (resource.description[0])
                             ImGui::TextWrapped("%s", resource.description);
-                        if (strcmp(resource.format, "directory") != 0 && strcmp(resource.format, "folder") != 0) {
+                        {
                             std::vector<std::string> patterns;
                             std::vector<const char*> filter_patterns;
                             const std::string list = resource.file_patterns;
