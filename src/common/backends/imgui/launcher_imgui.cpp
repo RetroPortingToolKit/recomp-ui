@@ -10477,7 +10477,7 @@ static bool np_lobby_can_start(const LobbySnapshot& s) {
 }
 
 /* Host pressed Play. */
-static void np_lobby_start(LauncherModel* m,
+static bool np_lobby_start(LauncherModel* m,
                            const RecompLauncherCNetplayCallbacks* np) {
     /* Ensure engine match_caps.rollback matches UI before start. */
     if (np->rollback_set)
@@ -10536,6 +10536,7 @@ static void np_lobby_start(LauncherModel* m,
             std::snprintf(m->netplay_status, sizeof(m->netplay_status),
                           "Starting match…");
     }
+    return rc == 0;
 }
 
 static void np_lobby_leave(LauncherModel* m,
@@ -12169,12 +12170,12 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
         if (!room.is_host) return -1;
         if (!np_lobby_can_start(room)) return 0;
         const int rtt = np_lobby_max_peer_rtt_ms(m, np);
-        np_lobby_start(m, np);
+        const bool accepted = np_lobby_start(m, np);
         std::fprintf(stderr, "[dbg] netplay-start rtt_ms=%d auto=%d delay=%d backend_delay=%d rollback=%d\n",
                      rtt, !m->netplay_manual_input_delay, m->netplay_lobby_input_delay,
                      np->input_delay_get ? np->input_delay_get(np->ctx) : -1,
                      m->netplay_rollback);
-        return m->netplay_status[0] ? -1 : 1;
+        return accepted ? 1 : -1;
     }
     if (!std::strcmp(command, "wait-start")) return 0;
     return -1;
