@@ -3760,6 +3760,7 @@ static void draw_cartridge_library(LauncherModel* m, bool netplay) {
                     });
             }
             ImGui::TextWrapped("Cartridge saves are updated only when you disconnect.");
+            if(library->room_notice)ImGui::TextWrapped("%s",library->room_notice);
         }
         ImGui::EndDisabled();
         if (!locked && library->recover && ImGui::Button("Recover pending saves")) library->recover(library->ctx);
@@ -12092,6 +12093,11 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
     const auto* np = np_cb(m);
     if (!np || !command) return -1;
     if (np->pump) np->pump(np->ctx);
+    if (!std::strcmp(command, "leave")) {
+        if (!np_lobby_seated(m, np)) return -1;
+        np_lobby_leave(m, np);
+        return 1;
+    }
     if (!std::strncmp(command, "host=", 5)) {
         if (!np->create || !launcher_model_netplay_disc_ok(m)) return -1;
         char endpoint[96];
@@ -12125,6 +12131,13 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
         m->netplay_lobby_max_slots = np_game_max_players(m, true);
         std::snprintf(m->netplay_host_endpoint, sizeof(m->netplay_host_endpoint), "%s", room + 4);
         return 1;
+    }
+    if (!std::strncmp(command, "wait-players=", 13)) {
+        char* end = nullptr;
+        const long count = std::strtol(command + 13, &end, 10);
+        if (!end || *end || end == command + 13 || count < 2 || count > 4) return -1;
+        return np_lobby_seated(m, np) && np->member_count &&
+               np->member_count(np->ctx) == count ? 1 : 0;
     }
     if (std::strncmp(command, "wait-rtt=", 9) &&
         std::strcmp(command, "play") && std::strcmp(command, "wait-start")) return -1;

@@ -21,8 +21,10 @@
 //   netplay:host=IP:PORT                 create a private LAN room
 //   netplay:join=IP:PORT,BINDIP:PORT      join a real LAN host
 //   netplay:wait-rtt=MS                  wait for a seated peer's measured RTT
+//   netplay:wait-players=N               wait for the exact seated player count
 //   netplay:play                         use the normal host Play action/gate
 //   netplay:wait-start                   await the host's normal launch
+//   netplay:leave                        leave through the normal room action
 //   size:WxH                             resize the window (tests live reflow)
 //   click:X,Y[,BUTTON]                   synthetic SDL click (default left)
 //   key:escape                           synthetic key press
@@ -58,7 +60,8 @@ extern "C" {
 // True when LNG_SCRIPT is set (script mode active).
 bool launcher_debug_active(void);
 
-// Parse LNG_SCRIPT. Safe to call when unset (script mode simply stays off).
+// Parse LNG_SCRIPT, or continue the existing script after a game launch returns.
+// Safe to call when unset (script mode simply stays off).
 void launcher_debug_init(void);
 /* Same driver for an app's loading surface; commands never borrow a model. */
 void launcher_debug_init_script(const char* script);

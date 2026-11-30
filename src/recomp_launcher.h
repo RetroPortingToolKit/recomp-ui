@@ -1765,6 +1765,7 @@ typedef struct RecompLauncherCCartridgeLibrary {
     const char *(*status)(void *ctx);
     int (*locked)(void *ctx);
     int (*recover)(void *ctx);
+    const char *room_notice;
 } RecompLauncherCCartridgeLibrary;
 
 typedef struct RecompLauncherCTpak {

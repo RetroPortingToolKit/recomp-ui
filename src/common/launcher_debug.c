@@ -25,6 +25,7 @@ static int   g_cmd_count = 0;
 static int   g_cmd_index = 0;
 static int   g_wait_frames = 0;
 static bool  g_active = false;
+static bool  g_resume_after_launch = false;
 static int (*g_netplay_handler)(LauncherModel*, const char*);
 
 void launcher_debug_set_netplay_handler(int (*handler)(LauncherModel*, const char*)) {
@@ -34,6 +35,7 @@ void launcher_debug_set_netplay_handler(int (*handler)(LauncherModel*, const cha
 bool launcher_debug_active(void) { return g_active; }
 
 void launcher_debug_init_script(const char* s) {
+    g_resume_after_launch = false;
     g_cmd_count = 0;
     g_cmd_index = 0;
     g_wait_frames = 0;
@@ -52,7 +54,10 @@ void launcher_debug_init_script(const char* s) {
     if (g_active) fprintf(stderr, "[dbg] script: %d commands\n", g_cmd_count);
 }
 
-void launcher_debug_init(void) { launcher_debug_init_script(SDL_getenv("LNG_SCRIPT")); }
+void launcher_debug_init(void) {
+    if (g_resume_after_launch) { g_resume_after_launch = false; return; }
+    launcher_debug_init_script(SDL_getenv("LNG_SCRIPT"));
+}
 
 bool launcher_capture_png(const char* path, int w, int h) {
     if (w <= 0 || h <= 0) return false;
@@ -367,6 +372,7 @@ void launcher_debug_step(LauncherPlatform* p, LauncherModel* m) {
     if (g_active && m->action == LNG_ACTION_LAUNCH && g_cmd_index < g_cmd_count &&
         strcmp(g_cmds[g_cmd_index], "netplay:wait-start") == 0)
         ++g_cmd_index;
+    if (g_active && m->action == LNG_ACTION_LAUNCH) g_resume_after_launch = true;
 }
 
 bool launcher_debug_step_pending(LauncherPlatform* p) {
