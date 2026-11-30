@@ -1766,6 +1766,9 @@ typedef struct RecompLauncherCCartridgeLibrary {
     int (*locked)(void *ctx);
     int (*recover)(void *ctx);
     const char *room_notice;
+    /* Optional title layout: share the room's side panel between Cartridges
+     * (initially selected) and Chat. Other titles keep the ordinary layout. */
+    int tabbed_room;
 } RecompLauncherCCartridgeLibrary;
 
 typedef struct RecompLauncherCTpak {

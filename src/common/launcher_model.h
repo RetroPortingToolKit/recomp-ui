@@ -799,6 +799,8 @@ typedef struct {
      * chat panel has scrolled to (so a new line scrolls the list once). */
     char      netplay_chat_edit[256];
     uint32_t  netplay_chat_seen_seq;
+    uint32_t  netplay_chat_latest_seq; /* detects a cleared/restarted room log */
+    int       netplay_room_tab;       /* 0 cartridges, 1 chat; title opt-in */
     bool      netplay_chat_focus; /* refocus the input after Enter sends */
     /* Server chat (per-game, on the lobby browser page): same three. */
     char      netplay_schat_edit[256];

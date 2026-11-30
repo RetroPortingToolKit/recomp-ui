@@ -42,6 +42,9 @@ struct Page {
     float   width = 640.0f;
     bool    list_open = false; // a popup over the page
     bool    field = false;     // a text field that holds the keyboard
+    bool    room_tabs = false;
+    bool    chat_unread = false;
+    int     lit_vertices = 0;
     int     per_row = 0;       // tabs in one row of the player strip, as drawn
     ImVec2  origin;            // of the player strip
     ImVec2  card_origin;       // of the card strip
@@ -77,7 +80,17 @@ static void frame(Page& pg) {
     bool assigned[8] = { true };
     pg.per_row = rui_tabs_per_row(pg.count, kRuiPlayerTabsRow, pg.width, kLook.gap,
                                   rui_tab_label_width("Player 8"));
-    pg.open = rui_player_tabs(pg.count, pg.open, assigned, pg.width, kLook, "Player");
+    if (pg.room_tabs) {
+        const char* labels[] = {"Cartridges", "Chat"};
+        const bool unread[] = {false, pg.chat_unread};
+        const RuiTabIcon icons[] = {RuiTabIcon::None, RuiTabIcon::Controller};
+        auto look=kLook;look.dot_on=IM_COL32(64,144,255,255);
+        pg.per_row=rui_tabs_per_row(2,2,pg.width,look.gap,rui_tab_label_width(labels[0],icons[0]));
+        pg.open=rui_tab_rows("player_tabs",2,pg.open,labels,unread,pg.width,look,2,0,icons);
+        pg.lit_vertices=0;
+        for(const auto& vertex:ImGui::GetWindowDrawList()->VtxBuffer)
+            if(vertex.col==look.dot_on)++pg.lit_vertices;
+    } else pg.open = rui_player_tabs(pg.count, pg.open, assigned, pg.width, kLook, "Player");
     ImGui::PushID("player_tabs");
     for (int p = 0; p < pg.count; ++p) {
         ImGui::PushID(p);
@@ -423,6 +436,27 @@ static void test_card_tabs() {
     ImGui::DestroyContext();
 }
 
+static void test_room_tabs() {
+    new_context();
+    Page pg;pg.count=2;pg.room_tabs=true;pg.width=380;
+    frames(pg,2);
+    expect(pg.open==0,"room starts on Cartridges");
+    expect(pg.lit_vertices==0,"read Chat controller is unlit");
+    pg.chat_unread=true;frames(pg,2);
+    expect(pg.lit_vertices>0,"unread Chat controller draws blue");
+    click_tab(pg,1);
+    expect(pg.open==1,"click opens Chat");
+    pg.chat_unread=false;frames(pg,2);
+    expect(pg.lit_vertices==0,"acknowledged Chat returns to unlit");
+    click_tab(pg,0);
+    expect(pg.open==0,"click returns to Cartridges");
+    pg.width=140;frames(pg,2);
+    expect(pg.per_row==1,"room labels wrap intact at narrow widths");
+    click_tab(pg,1);
+    expect(pg.open==1,"wrapped Chat remains clickable");
+    ImGui::DestroyContext();
+}
+
 int main() {
     IMGUI_CHECKVERSION();
     test_one_tab_per_player();
@@ -432,6 +466,7 @@ int main() {
     test_shoulder_buttons();
     test_shoulder_buttons_stay_out_of_the_way();
     test_card_tabs();
+    test_room_tabs();
     if (fails) { std::fprintf(stderr, "launcher_player_tabs_strip_test: %d failure(s)\n", fails); return 1; }
     std::printf("launcher_player_tabs_strip_test: all checks passed\n");
     return 0;

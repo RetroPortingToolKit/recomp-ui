@@ -1977,6 +1977,13 @@ bool launcher_model_rom_verified(const LauncherModel* m) {
 
 void launcher_model_set_view(LauncherModel* m, LngView v) {
     if (v < 0 || v >= LNG_VIEW__COUNT) return;
+    if (m->cartridge_library && m->cartridge_library->tabbed_room &&
+        m->netplay && m->netplay->in_lobby &&
+        !m->netplay->in_lobby(m->netplay->ctx)) {
+        m->netplay_room_tab = 0;
+        m->netplay_chat_seen_seq = 0;
+        m->netplay_chat_latest_seq = 0;
+    }
     const bool entering_netplay = v == LNG_VIEW_NETPLAY_MODE ||
         v == LNG_VIEW_NETPLAY_SIGNIN || v == LNG_VIEW_NETPLAY || v == LNG_VIEW_LOBBY;
     if (m->netplay_supported && entering_netplay && !m->netplay_policy_active) {

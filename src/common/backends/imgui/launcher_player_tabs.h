@@ -62,9 +62,30 @@ inline int rui_player_tabs_shoulder_step() {
 }
 
 // Width a tab needs for its dot and `label`.
-inline float rui_tab_label_width(const char* label) {
-    const float dot_r = 5.0f, dot_gap = 6.0f, pad = 8.0f;
-    return dot_r * 2.0f + dot_gap + ImGui::CalcTextSize(label).x + pad * 2.0f;
+enum class RuiTabIcon { StatusDot, None, Controller };
+
+inline float rui_tab_icon_width(RuiTabIcon icon) {
+    return icon == RuiTabIcon::None ? 0.0f : icon == RuiTabIcon::Controller ? 16.0f : 10.0f;
+}
+
+inline void rui_tab_controller_icon(ImDrawList* dl, ImVec2 centre, ImU32 colour) {
+    const ImVec2 pad[] = {
+        {centre.x-5,centre.y-4}, {centre.x+5,centre.y-4},
+        {centre.x+8,centre.y+3}, {centre.x+6,centre.y+5},
+        {centre.x+2,centre.y+2}, {centre.x-2,centre.y+2},
+        {centre.x-6,centre.y+5}, {centre.x-8,centre.y+3},
+    };
+    dl->AddPolyline(pad, 8, colour, ImDrawFlags_Closed, 1.5f);
+    dl->AddLine({centre.x-5.5f,centre.y}, {centre.x-1.5f,centre.y}, colour, 1.3f);
+    dl->AddLine({centre.x-3.5f,centre.y-2}, {centre.x-3.5f,centre.y+2}, colour, 1.3f);
+    dl->AddCircleFilled({centre.x+3,centre.y-1}, 1.1f, colour);
+    dl->AddCircleFilled({centre.x+5,centre.y+1}, 1.1f, colour);
+}
+
+inline float rui_tab_label_width(const char* label, RuiTabIcon icon = RuiTabIcon::StatusDot) {
+    const float dot_gap = 6.0f, pad = 8.0f;
+    return rui_tab_icon_width(icon) + (icon == RuiTabIcon::None ? 0.0f : dot_gap) +
+           ImGui::CalcTextSize(label).x + pad * 2.0f;
 }
 
 // How many tabs stand in one row: `row_len` (or `count`, when that is fewer)
@@ -91,7 +112,7 @@ inline int rui_tabs_per_row(int count, int row_len, float width, float gap,
 inline int rui_tab_rows(const char* id, int count, int selected,
                         const char* const* labels, const bool* dots,
                         float width, const RuiPlayerTabsLook& look, int row_len,
-                        int step) {
+                        int step, const RuiTabIcon* icons = nullptr) {
     if (count < 1) return 0;
     if (count > kRuiTabsMax) count = kRuiTabsMax;
     if (selected < 0) selected = 0;
@@ -102,7 +123,7 @@ inline int rui_tab_rows(const char* id, int count, int selected,
 
     float widest = 0.0f;
     for (int i = 0; i < count; ++i) {
-        const float w = rui_tab_label_width(labels[i]);
+        const float w = rui_tab_label_width(labels[i], icons ? icons[i] : RuiTabIcon::StatusDot);
         if (w > widest) widest = w;
     }
     const int per_row = rui_tabs_per_row(count, row_len, width, look.gap, widest);
@@ -139,11 +160,18 @@ inline int rui_tab_rows(const char* id, int count, int selected,
         }
 
         const float text_w = ImGui::CalcTextSize(labels[i]).x;
-        const float x = mn.x + (tab_w - (dot_r * 2.0f + dot_gap + text_w)) * 0.5f;
-        const ImVec2 dot(x + dot_r, mn.y + look.height * 0.5f);
-        if (dots && dots[i]) dl->AddCircleFilled(dot, dot_r, look.dot_on);
-        else                 dl->AddCircle(dot, dot_r, look.dot_off, 0, 1.5f);
-        dl->AddText(ImVec2(x + dot_r * 2.0f + dot_gap,
+        const auto icon = icons ? icons[i] : RuiTabIcon::StatusDot;
+        const float icon_w = rui_tab_icon_width(icon);
+        const float icon_gap = icon == RuiTabIcon::None ? 0.0f : dot_gap;
+        const float x = mn.x + (tab_w - (icon_w + icon_gap + text_w)) * 0.5f;
+        const ImVec2 dot(x + icon_w * 0.5f, mn.y + look.height * 0.5f);
+        if (icon == RuiTabIcon::Controller)
+            rui_tab_controller_icon(dl, dot, dots && dots[i] ? look.dot_on : look.dot_off);
+        else if (icon == RuiTabIcon::StatusDot) {
+            if (dots && dots[i]) dl->AddCircleFilled(dot, dot_r, look.dot_on);
+            else                 dl->AddCircle(dot, dot_r, look.dot_off, 0, 1.5f);
+        }
+        dl->AddText(ImVec2(x + icon_w + icon_gap,
                            mn.y + (look.height - text_h) * 0.5f),
                     sel ? look.text_selected : look.text, labels[i]);
         ImGui::PopID();
