@@ -11,15 +11,17 @@ static unsigned checks;
 static LauncherModel model;
 static RecompLauncherCSettings settings;
 static RecompLauncherCGameInfo game;
-static void fresh(void) {
+static void fresh_slots(int tpak_slots) {
     memset(&settings, 0, sizeof(settings));
     memset(&game, 0, sizeof(game));
+    game.tpak_slots = tpak_slots;
     game.name = "Accessory fixture";
     game.platform = "NINTENDO 64";
     game.theme = "n64";
     game.num_players = 4;
     launcher_model_init(&model, &settings, &game, "");
 }
+static void fresh(void) { fresh_slots(0); }
 
 int main(void) {
     /* Keep the established host-facing flag values unchanged. */
@@ -28,7 +30,12 @@ int main(void) {
     const int transfer = RECOMP_LAUNCHER_PAK_TRANSFER;
     const int rumble = RECOMP_LAUNCHER_PAK_RUMBLE;
     recomp_launcher_set_n64_pak_options(0, NULL);
+    /* A title that never asked for an accessory is not offered one. */
     fresh();
+    EXPECT(launcher_model_pak_ports(&model) == 0);
+    EXPECT(launcher_model_n64_pak_kind(&model, 0) == 0);
+    /* The legacy Transfer Pak picker, for a host that declared its slots. */
+    fresh_slots(RECOMP_LAUNCHER_MAX_TPAKS);
     EXPECT(launcher_model_pak_ports(&model) == 4);
     EXPECT(launcher_model_n64_pak_options() == (unsigned)transfer);
     EXPECT(launcher_model_n64_pak_kind(&model, 0) == 0);
@@ -40,6 +47,12 @@ int main(void) {
     EXPECT(launcher_model_n64_pak_kind(&model, 0) == 0);
 
     int choices[RECOMP_LAUNCHER_MAX_TPAKS] = {0};
+    /* Supplied accessories that name none: no accessory control at all. */
+    recomp_launcher_set_n64_pak_options(0, choices);
+    fresh();
+    EXPECT(launcher_model_pak_ports(&model) == 0);
+    launcher_model_set_n64_pak_kind(&model, 0, rumble);
+    EXPECT(choices[0] == 0);
     recomp_launcher_set_n64_pak_options((unsigned)(transfer | rumble), choices);
     fresh();
     EXPECT(launcher_model_n64_pak_options() == (unsigned)(transfer | rumble));
