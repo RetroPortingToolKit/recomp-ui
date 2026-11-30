@@ -3654,6 +3654,16 @@ static void pak_body_transfer(LauncherModel* m, const LauncherTheme& th, int por
         elide_left(trainer, width, elided, sizeof(elided));
         ImGui::TextColored(col(th.text_muted), "%s", elided);
     }
+    // Why the host refused a file just picked (the card kept the previous one),
+    // or why the file already set cannot be played.
+    const char* refusal = m->tpak_refusal[port][0] ? m->tpak_refusal[port]
+        : (m->tpak_inspected[port] && (info.rom_refused || info.save_refused) && info.refusal[0]) ? info.refusal
+        : nullptr;
+    if (refusal) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        ImGui::TextColored(col(th.warn), "%s", refusal);
+        ImGui::PopTextWrapPos();
+    }
     ImGui::PushID("battery-save");
     ImGui::BeginDisabled(!cart_ready);
     if (ImGui::Button(ui_text("Browse"), button_size)) {

@@ -4636,10 +4636,24 @@ int launcher_model_tpak_blocking_port(const LauncherModel* m) {
     const int ports = launcher_model_pak_ports(m);
     for (int port = 0; port < ports; ++port) {
         if (launcher_model_tpak_enabled(m, port) &&
-            (!m->tpak_rom_readable[port] || !m->tpak_save_readable[port]))
+            (!m->tpak_rom_readable[port] || !m->tpak_save_readable[port] ||
+             (m->tpak_inspected[port] && (m->tpak_info[port].rom_refused || m->tpak_info[port].save_refused))))
             return port;
     }
     return -1;
+}
+
+/* The host's verdict on a file the player is about to set: 1 refused (the
+ * slot keeps its file and shows why), 0 taken. */
+static int lm_tpak_refused(LauncherModel* m, int slot, const char* rom, const char* save) {
+    m->tpak_refusal[slot][0] = '\0';
+    if (!m->tpak_inspect_cb || !rom || !rom[0]) return 0;
+    RecompLauncherCTpak out; memset(&out, 0, sizeof(out));
+    if (!m->tpak_inspect_cb(rom, save && save[0] ? save : NULL, &out)) return 0;
+    if (!out.rom_refused && !(save && save[0] && out.save_refused)) return 0;
+    safe_copy(m->tpak_refusal[slot], sizeof(m->tpak_refusal[slot]),
+              out.refusal[0] ? out.refusal : "This file cannot be used here.");
+    return 1;
 }
 
 // How many controller ports on this system carry an accessory (pak) slot.
@@ -4679,6 +4693,7 @@ int launcher_model_pak_ports(const LauncherModel* m) {
 
 void launcher_model_set_tpak_rom(LauncherModel* m, int slot, const char* path) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    if (path && path[0] && lm_tpak_refused(m, slot, path, NULL)) return;
     if (m->require_tpak_files && m->s.tpak_rom_path[slot][0] &&
         strcmp(m->s.tpak_rom_path[slot], path ? path : "") != 0)
         m->s.tpak_save_path[slot][0] = '\0';
@@ -4689,6 +4704,7 @@ void launcher_model_set_tpak_rom(LauncherModel* m, int slot, const char* path) {
 
 void launcher_model_clear_tpak(LauncherModel* m, int slot) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    m->tpak_refusal[slot][0] = '\0';
     m->s.tpak_rom_path[slot][0]  = '\0';
     m->s.tpak_save_path[slot][0] = '\0';
     m->s.tpak_enabled[slot] = 0;
@@ -4697,6 +4713,8 @@ void launcher_model_clear_tpak(LauncherModel* m, int slot) {
 
 void launcher_model_set_tpak_save(LauncherModel* m, int slot, const char* path) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    if (path && path[0] && lm_tpak_refused(m, slot, m->s.tpak_rom_path[slot], path)) return;
+    if (!path || !path[0]) m->tpak_refusal[slot][0] = '\0';
     safe_copy(m->s.tpak_save_path[slot], sizeof(m->s.tpak_save_path[slot]), path ? path : "");
     lm_inspect_tpak(m, slot);
 }
