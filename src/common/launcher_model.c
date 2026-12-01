@@ -4635,6 +4635,9 @@ int launcher_model_tpak_blocking_port(const LauncherModel* m) {
     if (!m || !m->require_tpak_files || m->in_session) return -1;
     const int ports = launcher_model_pak_ports(m);
     for (int port = 0; port < ports; ++port) {
+        /* With a cartridge library the card offers No Cartridge: a Transfer
+         * Pak with no cartridge is a valid choice, and needs no save. */
+        if (m->cartridge_library && !m->s.tpak_rom_path[port][0]) continue;
         if (launcher_model_tpak_enabled(m, port) &&
             (!m->tpak_rom_readable[port] || !m->tpak_save_readable[port] ||
              (m->tpak_inspected[port] && (m->tpak_info[port].rom_refused || m->tpak_info[port].save_refused))))
