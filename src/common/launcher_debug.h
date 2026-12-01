@@ -7,8 +7,9 @@
 // Driven by the LNG_SCRIPT env var: a ';'-separated command list, executed one
 // command per frame.
 //
-//   view:dashboard|settings|controller|assist_tools|credits
-//                                          switch view (no clicking required)
+//   view:dashboard|settings|controller|mods|custom_content|assist_tools|credits
+//   view:netplay_mode|netplay|lobby        switch view (no clicking required)
+//                                        custom_content requires host opt-in
 //   mod-select:N                          select a provider feature by index
 //   mod-option:ID:VALUE                    set the selected feature's option
 //   resource-import:ID:PATH                import a selected feature resource
@@ -32,6 +33,8 @@
 //   padbutton:BUTTON                     synthetic gamepad button press
 //   padaxis:AXIS,VALUE                   synthetic gamepad axis event
 //   wait:N                               idle N frames (let layout settle)
+//   content-import:TYPE|PATH|TITLE        import through host API, no OS picker
+//   content-submit / content-cancel       confirm or cancel the review
 //   shot:PATH                            write a PNG of the current frame
 //   quit                                 exit the launcher
 //
