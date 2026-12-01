@@ -1767,7 +1767,6 @@ typedef struct RecompLauncherCCartridgeLibrary {
     int (*ready)(void *ctx);
     const char *(*status)(void *ctx);
     int (*locked)(void *ctx);
-    int (*recover)(void *ctx);
     const char *room_notice;
     /* Optional title layout: share the room's side panel between Cartridges
      * (initially selected) and Chat. Other titles keep the ordinary layout. */
