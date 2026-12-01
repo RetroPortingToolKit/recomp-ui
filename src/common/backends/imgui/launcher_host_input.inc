@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Thin PSP device handoff on the shared Controller card/page. Uses the shared
+// Host device handoff on the shared Controller card/page. Uses the shared
 // live SDL list; GUID + device path, never an ephemeral instance ID, is saved.
 static const char* host_pad_path(uint32_t id) {
 #if defined(LNG_SDL3)
@@ -14,6 +14,12 @@ static bool host_input_available() { return s_host_controls && s_host_controls->
 static RecompLauncherCHostInput host_input() {
     RecompLauncherCHostInput value{};
     if(host_input_available()) s_host_controls->get_input(s_host_controls->ctx,&value);
+    // Old automatic/numbered-XInput choices do not identify a physical pad.
+    // Migrate them to Keyboard rather than guess which connected pad they meant.
+    if(host_input_available() && (value.source==0 || value.source==2)) {
+        auto keyboard=value;keyboard.source=1;
+        if(s_host_controls->set_input(s_host_controls->ctx,&keyboard))value=keyboard;
+    }
     return value;
 }
 static bool host_selected_pad_live() {
@@ -27,26 +33,20 @@ static bool host_selected_pad_live() {
 }
 static const char* host_source_label() {
     static RecompLauncherCHostInput value;value=host_input();const auto* h=&value;
-    if(h->source==4)return h->controller_name[0]?h->controller_name:"Selected SDL controller";
+    if(h->source==4)return h->controller_name[0]?h->controller_name:"Selected controller";
     if(h->source==1)return "Keyboard";
     if(h->source==3)return "None";
-    if(h->source==2) {
-        static char label[64];std::snprintf(label,sizeof(label),"XInput controller %d",h->gamepad_index+1);return label;
-    }
-    return s_host_controls->legacy_xinput ? "Automatic (keyboard + XInput)" : "Automatic";
+    return "Keyboard";
 }
-static void host_choose_source(LauncherModel* m,int source,int index=0) {
+static void host_choose_source(LauncherModel* m,int source) {
     auto value=host_input();auto* h=&value;h->source=source;
-    if(source==2)h->gamepad_index=index;
     const int kind=source==3?0:source==1?1:2;
     if(s_host_controls->set_input(s_host_controls->ctx,h)) launcher_model_set_source(m,0,kind,0,nullptr,nullptr);
 }
 static void draw_host_sources(LauncherModel* m) {
     auto value=host_input();auto* h=&value;
-    if(ImGui::Selectable(s_host_controls->legacy_xinput ? "Automatic (keyboard + XInput)" : "Automatic",h->source==0))host_choose_source(m,0);
-    if(ImGui::Selectable("Keyboard",h->source==1))host_choose_source(m,1);
-    if(ImGui::Selectable("None",h->source==3))host_choose_source(m,3);
-    ImGui::Separator();ImGui::TextDisabled("Connected controllers");
+    if(ImGui::Selectable(ui_text("None"),h->source==3))host_choose_source(m,3);
+    if(ImGui::Selectable(ui_text("Keyboard"),h->source==1))host_choose_source(m,1);
     int offered=0;
     for(int i=0;i<g_pad_count;++i) {
         const char* path=host_pad_path(g_pads[i].id);
@@ -62,13 +62,7 @@ static void draw_host_sources(LauncherModel* m) {
         }
         ImGui::PopID();++offered;
     }
-    if(!offered)ImGui::TextDisabled("No SDL controller connected");
-    if(!s_host_controls->legacy_xinput)return;
-    ImGui::Separator();ImGui::TextDisabled("Existing XInput selections");
-    for(int i=0;i<4;++i) {
-        char label[64];std::snprintf(label,sizeof(label),"XInput controller %d",i+1);
-        if(ImGui::Selectable(label,h->source==2 && h->gamepad_index==i))host_choose_source(m,2,i);
-    }
+    if(!offered)ImGui::TextDisabled("%s",ui_text("(no gamepad connected)"));
 }
 static void draw_host_controller(LauncherModel* m,const LauncherTheme& th) {
     if(begin_panel("host_controller",0)) {
@@ -76,7 +70,7 @@ static void draw_host_controller(LauncherModel* m,const LauncherTheme& th) {
         ImGui::SetNextItemWidth(px(320));
         if(ImGui::BeginCombo("##host_controller_source",host_source_label())) {draw_host_sources(m);ImGui::EndCombo();}
         if(host_input().source==4 && !host_selected_pad_live())ImGui::TextWrapped("Selected controller is disconnected. Another controller will not replace it.");
-        ImGui::TextWrapped("Choose a connected controller by name. Only that device controls gameplay. Keyboard and Automatic are separate choices.");
+        ImGui::TextWrapped("Choose None, Keyboard, or a connected controller by name. Only the selected device controls gameplay.");
         if(s_host_controls->input_help)ImGui::TextWrapped("%s",s_host_controls->input_help);
         if(m->profile && m->profile->id && !std::strcmp(m->profile->id,"psp")) {
             // Authored PSP button glyphs; no third-party controller artwork.
