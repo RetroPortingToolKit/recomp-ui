@@ -717,6 +717,108 @@ static void case_four_seat_launcher_gate(void)
     ck(r4_gate_ready==-1 && !r4_start_configuration,"leave resets gate and pending intent");
 }
 
+/* ---- a guest adopting the host's mod set in a LAN / Direct IP room -------
+ *
+ * A runtime whose effective set is canonical text ("<line>\n" per feature)
+ * and whose check / adopt compare it byte for byte, as nesrecomp's does. What
+ * was broken: the LAN host published the set with a trailing ';', the guest
+ * turned that into "...\n\n", so no guest whose selection differed could ever
+ * adopt the host's (mod_set_mismatch, the match never started). */
+
+#define AD_HOST "a.pkg@1.0.0/coop players=2 view=shared\nnesrecomp.widescreen@1.0.0/widescreen aspect=16-9\n"
+static char ad_local[256];
+static char ad_adopted[256];
+static int ad_adopts;
+
+static int ad_host_effective(void *ctx, char *out, uint32_t cap)
+{
+    (void)ctx;
+    return snprintf(out, cap, "%s", AD_HOST);
+}
+static int ad_check(void *ctx, const char *want, char *reason, uint32_t cap)
+{
+    (void)ctx; (void)reason; (void)cap;
+    return strcmp(want, ad_local) == 0 ? 0 : -1;
+}
+static int ad_adopt(void *ctx, const char *want, char *reason, uint32_t cap)
+{
+    (void)ctx;
+    ad_adopts++;
+    snprintf(ad_adopted, sizeof(ad_adopted), "%s", want);
+    if (strcmp(want, AD_HOST) != 0) {   /* the runtime re-derives its text */
+        snprintf(reason, cap, "the host's mod set could not be reproduced here");
+        return -1;
+    }
+    snprintf(ad_local, sizeof(ad_local), "%s", want);
+    return 0;
+}
+
+static void case_lan_mod_set_adoption(void)
+{
+    RecompNetplayModHooks mods;
+    RNetLobbyMatchCaps caps;
+    char text[64];
+    printf("  LAN guest adopts the host's mod set\n");
+    hooks_with(RECOMP_NETPLAY_SLOTS_SEAT, 2);
+    memset(&mods, 0, sizeof(mods));
+    mods.effective_set = ad_host_effective;
+    mods.check_set = ad_check;
+    mods.adopt_set = ad_adopt;
+    g_mods = &mods;
+
+    /* The host: LAN and online publish one wire form. */
+    memset(&g_lan_room, 0, sizeof(g_lan_room));
+    g_hosting_lan = 1;
+    fill_lan_mod_set();
+    ck(!strcmp(g_lan_room.mod_set,
+               "a.pkg@1.0.0/coop players=2 view=shared;nesrecomp.widescreen@1.0.0/widescreen aspect=16-9"),
+       "the LAN room carries the set without a trailing separator");
+    memset(&caps, 0, sizeof(caps));
+    fill_caps_mods(&caps);
+    ck(!strcmp(caps.mod_set, g_lan_room.mod_set), "online caps carry the same wire form");
+    g_hosting_lan = 0;
+
+    /* The guest (Direct IP), its own selection different. */
+    g_joined_lan = g_joined_direct = 1;
+    snprintf(ad_local, sizeof(ad_local), "a.pkg@1.0.0/coop players=0 view=shared\n");
+    g_adopted_set[0] = '\0'; ad_adopts = 0; g_runtime_error[0] = '\0';
+    mod_set_sync_step();
+    ck(ad_adopts == 1 && !strcmp(ad_adopted, AD_HOST),
+       "the guest adopts exactly the host runtime's text");
+    ck(!strcmp(ad_local, AD_HOST), "and now runs the host's set");
+    ck(room_mods_ready() == 1, "so the launch is not refused");
+    ck(g_runtime_error[0] == '\0', "no mod_set_mismatch");
+    mod_set_sync_step();
+    ck(ad_adopts == 1, "an adopted set is not adopted again");
+
+    /* An older host's trailing (or doubled) separator still adopts. */
+    snprintf(g_lan_room.mod_set, sizeof(g_lan_room.mod_set),
+             "a.pkg@1.0.0/coop players=2 view=shared;;nesrecomp.widescreen@1.0.0/widescreen aspect=16-9;");
+    snprintf(ad_local, sizeof(ad_local), "(none)\n");
+    g_adopted_set[0] = '\0'; ad_adopts = 0;
+    mod_set_sync_step();
+    ck(ad_adopts == 1 && !strcmp(ad_local, AD_HOST), "an older host's separators are tolerated");
+    ck(room_mods_ready() == 1, "and that launch is not refused either");
+
+    /* A guest that cannot reproduce the set is refused, never launched. */
+    snprintf(g_lan_room.mod_set, sizeof(g_lan_room.mod_set), "(plan-too-large)");
+    g_adopted_set[0] = '\0';
+    mod_set_sync_step();
+    ck(room_mods_ready() == 0 && !strcmp(g_runtime_error, "mod_set_mismatch"),
+       "an unreadable plan still refuses the launch");
+
+    /* The helpers themselves: never a prefix. */
+    ck(mod_set_to_wire("abcdef\n", text, 4) == -1 && text[0] == '\0', "to_wire refuses a prefix");
+    ck(mod_set_from_wire("abcdef", text, 6) == -1 && text[0] == '\0', "from_wire refuses a prefix");
+    ck(mod_set_from_wire("x;y", text, sizeof(text)) == 0 && !strcmp(text, "x\ny\n"), "from_wire: one newline per line");
+    ck(mod_set_to_wire("\nx\n\ny\n", text, sizeof(text)) == 0 && !strcmp(text, "x;y"), "to_wire: no empty entries");
+
+    g_joined_lan = g_joined_direct = 0;
+    g_runtime_error[0] = '\0';
+    memset(&g_lan_room, 0, sizeof(g_lan_room));
+    g_mods = NULL;
+}
+
 int main(void)
 {
     case_host_first_standard_and_swapped();
@@ -730,6 +832,7 @@ int main(void)
     case_four_seat_launcher_gate();
     case_lan_rematch_as_host();
     case_lan_rematch_as_guest();
+    case_lan_mod_set_adoption();
 #ifdef RNET_HAS_SESSION_VARIANT
     case_session_variant();
 #endif
