@@ -1767,12 +1767,19 @@ typedef struct RecompLauncherCCartridgeLibrary {
     int (*ready)(void *ctx);
     const char *(*status)(void *ctx);
     int (*locked)(void *ctx);
-    int (*recover)(void *ctx);
     const char *room_notice;
     /* Optional title layout: share the room's side panel between Cartridges
      * (initially selected) and Chat. Other titles keep the ordinary layout. */
     int tabbed_room;
+    /* Optional: the player's game and save for a room are not chosen in the
+     * room but imported from a launcher setting the title names (for example
+     * the Player 1 card's Transfer Pak cartridge and battery save). When set,
+     * the room shows this text where the game and save pickers would be, and
+     * offers neither picker; choice_get/save_get still report what is
+     * imported. NULL keeps the pickers. */
+    const char *(*import_note)(void *ctx);
 } RecompLauncherCCartridgeLibrary;
+#define RECOMP_LAUNCHER_HAS_CARTRIDGE_IMPORT 1
 
 typedef struct RecompLauncherCTpak {
     int  valid;             // recognized GB cartridge
@@ -1782,7 +1789,15 @@ typedef struct RecompLauncherCTpak {
     // Cartridge art tint drawn by the launcher's native cart glyph:
     // 0 unknown/other (gray), 1 red, 2 blue, 3 yellow, 4 green.
     int  cart_kind;
+    // Optional host validation (RECOMP_LAUNCHER_HAS_TPAK_VALIDATION). A
+    // cartridge or battery save the player picks that the host refuses is not
+    // taken: the card keeps the previous file and shows `refusal`. A refused
+    // file already in the profile (saved by an older build) blocks Play.
+    int  rom_refused;
+    int  save_refused;
+    char refusal[192];      // why, for the player (UTF-8)
 } RecompLauncherCTpak;
+#define RECOMP_LAUNCHER_HAS_TPAK_VALIDATION 1
 
 // One image of a multi-image title, as the BUILD knows it. A PSX game built
 // from a 3-disc set publishes three of these, in disc order, and the launcher

@@ -389,6 +389,8 @@ typedef struct {
                            RecompLauncherCTpak* out);
     RecompLauncherCTpak tpak_info[RECOMP_LAUNCHER_MAX_TPAKS];
     bool tpak_inspected[RECOMP_LAUNCHER_MAX_TPAKS];
+    // The last cartridge or save the host refused for this slot (kept file unchanged); "" none.
+    char tpak_refusal[RECOMP_LAUNCHER_MAX_TPAKS][192];
     bool require_tpak_files;
     bool tpak_rom_readable[RECOMP_LAUNCHER_MAX_TPAKS];
     bool tpak_save_readable[RECOMP_LAUNCHER_MAX_TPAKS];

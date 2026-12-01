@@ -3558,7 +3558,6 @@ static int pak_kind_of(const LauncherModel* m, int port) {
 // heading and nothing under it — the panel is simply not in the layout, and
 // draw_dashboard's gap before it goes with it.
 int avail_tpak(const LauncherModel* m) {
-    if (m->cartridge_library) return 1;
     // The pak cards ride the controller panel (draw_controllers_row: the
     // selected player's card on the left, that player's accessory on the right)
     // whenever it draws. Only a locked pad has no controller cards to ride, so
@@ -3590,52 +3589,133 @@ void pak_kind_picker(LauncherModel* m, int port, float w) {
 }
 
 static void pak_body_transfer(LauncherModel* m, const LauncherTheme& th, int port) {
-    if (const auto* library=m->cartridge_library) {
-        if(ImGui::BeginCombo("Library cartridge","Choose a remembered cartridge")) {
-            for(int entry=0;entry<library->count;++entry) {
-                char label[96]{},path[4096]{};int verified=0;
-                if(library->get(library->ctx,entry,label,sizeof(label),path,sizeof(path),&verified)&&verified&&ImGui::Selectable(label))
-                    launcher_model_set_tpak_rom(m,port,path);
-            }
-            ImGui::EndCombo();
-        }
-    }
+    const auto* library = m->cartridge_library;
     const float width = std::min(ImGui::GetContentRegionAvail().x, px(340.0f));
     const float gap = px(th.spacing_sm);
     const float button_width = (width - gap) * 0.5f;
     const ImVec2 button_size(button_width, px(32.0f));
-    const bool has_cart = m->s.tpak_rom_path[port][0] != '\0';
+    bool has_cart = m->s.tpak_rom_path[port][0] != '\0';
     const bool has_save = m->s.tpak_save_path[port][0] != '\0';
     const bool cart_ready = has_cart && (!m->require_tpak_files || m->tpak_rom_readable[port]);
     const auto& info = m->tpak_info[port];
-    const int art = m->tpak_inspected[port] ? std::clamp(info.cart_kind, 0, 4) : 0;
-    image_fit_centered(g_cart[art], 120, 78, width);
-
-    const char* name = !has_cart ? ui_text("No cartridge")
-                       : info.cart_label[0] ? info.cart_label
-                       : rui_basename(m->s.tpak_rom_path[port]);
+    int art = m->tpak_inspected[port] ? std::clamp(info.cart_kind, 0, 4) : 0;
     char elided[160];
-    elide_left(name, width, elided, sizeof(elided));
-    ImGui::TextColored(col(cart_ready ? th.text : th.text_muted), "%s", elided);
+    if (library) {
+        // One dropdown: "No Cartridge", then the title's cartridges. One whose
+        // file the player's cartridge library does not hold yet asks for it;
+        // cancelling, or a file that is not that cartridge, leaves the seat on
+        // No Cartridge (with the reason). Once located it is remembered for
+        // every seat and game. Choosing No Cartridge takes the cartridge out of
+        // this seat only. A seat with no cartridge, or whose cartridge's file
+        // is gone, rests on No Cartridge, with no battery save area.
+        static constexpr const char* NoCartridge = "No Cartridge";
+        char current[96];
+        std::snprintf(current, sizeof(current), "%s", NoCartridge);
+        // The seat's cartridge, when the host recognised it as one of these.
+        bool resolved = false;
+        const bool usable = has_cart && m->tpak_inspected[port] && !info.rom_refused && info.cart_label[0] &&
+                            (!m->require_tpak_files || m->tpak_rom_readable[port]);
+        for (int entry = 0; usable && entry < library->count; ++entry) {
+            char label[96]{}, path[4096]{}; int verified = 0;
+            if (library->get(library->ctx, entry, label, sizeof(label), path, sizeof(path), &verified) &&
+                std::strncmp(label, info.cart_label, std::strlen(info.cart_label)) == 0) {
+                std::snprintf(current, sizeof(current), "%s", info.cart_label);
+                resolved = true;
+            }
+        }
+        auto no_cartridge = [m, port]() {
+            launcher_model_clear_tpak(m, port);
+            launcher_model_set_n64_pak_kind(m, port, PAK_TRANSFER);
+        };
+        // A cartridge whose file is gone, or that is not one of these (a
+        // profile from an older build): the seat rests on No Cartridge.
+        if (has_cart && !resolved) {
+            no_cartridge();
+            has_cart = false;
+        }
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##cartridge", current)) {
+            if (ImGui::Selectable(NoCartridge, !resolved)) no_cartridge();
+            for (int entry = 0; entry < library->count; ++entry) {
+                char label[96]{}, path[4096]{}; int verified = 0;
+                if (!library->get(library->ctx, entry, label, sizeof(label), path, sizeof(path), &verified)) continue;
+                ImGui::PushID(entry);
+                if (ImGui::Selectable(label, resolved && std::strncmp(label, current, std::strlen(current)) == 0)) {
+                    if (verified) {
+                        launcher_model_set_tpak_rom(m, port, path);
+                    } else {
+                        char title[128];
+                        std::snprintf(title, sizeof(title), "Locate %s", label);
+                        ui_pick_file(m, title, {"*.gb", "*.gbc"}, "Game Boy cartridge (.gb .gbc)",
+                                     [m, port, library, entry, no_cartridge](const char* chosen) {
+                                         if (chosen && library->set_path(library->ctx, entry, chosen)) {
+                                             launcher_model_set_tpak_rom(m, port, chosen);
+                                             return;
+                                         }
+                                         // Cancelled or refused: No Cartridge (and why, when refused).
+                                         no_cartridge();
+                                         if (!chosen) return;
+                                         const char* why = library->status ? library->status(library->ctx) : nullptr;
+                                         std::snprintf(m->tpak_refusal[port], sizeof(m->tpak_refusal[port]), "%s",
+                                                       why && *why ? why : "That file is not this cartridge.");
+                                     });
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (!resolved) {
+            // No Cartridge: the grey cartridge, the reason a file was refused,
+            // and nothing else.
+            image_fit_centered(g_cart[0], 120, 78, width);
+            if (m->tpak_refusal[port][0]) {
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+                ImGui::TextColored(col(th.warn), "%s", m->tpak_refusal[port]);
+                ImGui::PopTextWrapPos();
+            }
+            return;
+        }
+        image_fit_centered(g_cart[art], 120, 78, width);
+    } else {
+        image_fit_centered(g_cart[art], 120, 78, width);
+        const char* name = !has_cart ? ui_text("No cartridge")
+                           : info.cart_label[0] ? info.cart_label
+                           : rui_basename(m->s.tpak_rom_path[port]);
+        elide_left(name, width, elided, sizeof(elided));
+        ImGui::TextColored(col(cart_ready ? th.text : th.text_muted), "%s", elided);
+    }
+    // The trainer in the chosen save, just below the cartridge.
+    if (info.trainer_name[0]) {
+        char trainer[96];
+        if (info.trainer_id[0])
+            snprintf(trainer, sizeof(trainer), "%s  \xC2\xB7  ID %s", info.trainer_name, info.trainer_id);
+        else
+            snprintf(trainer, sizeof(trainer), "%s", info.trainer_name);
+        elide_left(trainer, width, elided, sizeof(elided));
+        ImGui::TextColored(col(th.text_muted), "%s", elided);
+    }
     if (has_cart && !cart_ready)
         ImGui::TextColored(col(th.text_muted), "%s", ui_text("Cartridge file unavailable"));
 
-    ImGui::PushID("cartridge");
-    if (ImGui::Button(ui_text("Browse"), button_size)) {
-        ui_pick_file(m, "Select Game Boy cartridge", {"*.gb", "*.gbc"},
-                     "Game Boy cartridge (.gb .gbc)",
-                     [m, port](const char* path) {
-                         if (path) launcher_model_set_tpak_rom(m, port, path);
-                     });
+    if (!library) {
+        ImGui::PushID("cartridge");
+        if (ImGui::Button(ui_text("Browse"), button_size)) {
+            ui_pick_file(m, "Select Game Boy cartridge", {"*.gb", "*.gbc"},
+                         "Game Boy cartridge (.gb .gbc)",
+                         [m, port](const char* path) {
+                             if (path) launcher_model_set_tpak_rom(m, port, path);
+                         });
+        }
+        ImGui::SameLine(0, gap);
+        ImGui::BeginDisabled(!has_cart && !has_save);
+        if (ImGui::Button(ui_text("Clear"), button_size)) {
+            launcher_model_clear_tpak(m, port);
+            launcher_model_set_n64_pak_kind(m, port, PAK_TRANSFER);
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
     }
-    ImGui::SameLine(0, gap);
-    ImGui::BeginDisabled(!has_cart && !has_save);
-    if (ImGui::Button(ui_text("Clear"), button_size)) {
-        launcher_model_clear_tpak(m, port);
-        launcher_model_set_n64_pak_kind(m, port, PAK_TRANSFER);
-    }
-    ImGui::EndDisabled();
-    ImGui::PopID();
 
     ImGui::Dummy(ImVec2(0, px(6.0f)));
     ImGui::TextUnformatted(ui_text("Battery save"));
@@ -3645,14 +3725,15 @@ static void pak_body_transfer(LauncherModel* m, const LauncherTheme& th, int por
     ImGui::TextColored(col(th.text_muted), "%s", elided);
     if (has_save && m->require_tpak_files && !m->tpak_save_readable[port])
         ImGui::TextColored(col(th.text_muted), "%s", ui_text("Battery save file unavailable"));
-    if (info.trainer_name[0]) {
-        char trainer[96];
-        if (info.trainer_id[0])
-            snprintf(trainer, sizeof(trainer), "%s  \xC2\xB7  ID %s", info.trainer_name, info.trainer_id);
-        else
-            snprintf(trainer, sizeof(trainer), "%s", info.trainer_name);
-        elide_left(trainer, width, elided, sizeof(elided));
-        ImGui::TextColored(col(th.text_muted), "%s", elided);
+    // Why the host refused a file just picked (the card kept the previous one),
+    // or why the file already set cannot be played.
+    const char* refusal = m->tpak_refusal[port][0] ? m->tpak_refusal[port]
+        : (m->tpak_inspected[port] && (info.rom_refused || info.save_refused) && info.refusal[0]) ? info.refusal
+        : nullptr;
+    if (refusal) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        ImGui::TextColored(col(th.warn), "%s", refusal);
+        ImGui::PopTextWrapPos();
     }
     ImGui::PushID("battery-save");
     ImGui::BeginDisabled(!cart_ready);
@@ -3738,7 +3819,16 @@ static void draw_cartridge_library(LauncherModel* m, bool netplay, bool tab_cont
                 });
             ImGui::PopID();
         }
-        if (netplay) {
+        if (netplay && library->import_note) {
+            /* The title imports each player's game and save from a launcher
+             * setting; the room says which, and offers no picker. */
+            ImGui::Spacing();
+            ImGui::TextUnformatted("My game and save");
+            const char* note = library->import_note(library->ctx);
+            ImGui::TextWrapped("%s", note ? note : "");
+            ImGui::TextWrapped("Cartridge saves are updated only when you disconnect.");
+            if(library->room_notice)ImGui::TextWrapped("%s",library->room_notice);
+        } else if (netplay) {
             int choice = library->choice_get(library->ctx);
             char preview[96]="No cartridge",unused[4096]{};int verified=0;
             if(choice)library->get(library->ctx,choice-1,preview,sizeof(preview),unused,sizeof(unused),&verified);
@@ -3767,15 +3857,14 @@ static void draw_cartridge_library(LauncherModel* m, bool netplay, bool tab_cont
             if(library->room_notice)ImGui::TextWrapped("%s",library->room_notice);
         }
         ImGui::EndDisabled();
-        if (!locked && library->recover && ImGui::Button("Recover pending saves")) library->recover(library->ctx);
         if (library->status) ImGui::TextWrapped("%s",library->status(library->ctx));
     }
     ImGui::PopID();
 }
 
 void panel_tpak_draw(LauncherModel* m, const LauncherTheme* th) {
-    draw_cartridge_library(m, false);
-    if(m->cartridge_library && !m->lock_device)return;
+    // The Cartridges list is the netplay room's; offline, each Transfer Pak
+    // card's dropdown is the library.
     const int ports = launcher_model_pak_ports(m);
     int active[RECOMP_LAUNCHER_MAX_TPAKS];
     int n = 0;
@@ -17109,7 +17198,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             if (capture_mod_binding(ev)) continue;
             if (ev.type == SDL_EVENT_DROP_FILE && !dropped_file.empty() && m->view == LNG_VIEW_LOBBY && m->cartridge_library &&
-                m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
+                !m->cartridge_library->import_note && m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
                 (!m->cartridge_library->locked || !m->cartridge_library->locked(m->cartridge_library->ctx))) {
                 const std::string& path=dropped_file;
                 if (path.size()>=4 && (SDL_strcasecmp(path.c_str()+path.size()-4,".sav")==0 ||
