@@ -571,6 +571,7 @@ void launcher_model_init(LauncherModel* m,
         m->disc_verify_cb       = game->disc_verify;      // real disc verdict (PSX), or NULL
         m->import_sbi_cb        = game->import_sbi;
         m->card_manager = game->card_manager;
+        m->card_paths = game->card_paths;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->bios_verify_cb       = game->bios_verify;
         m->persist_setup_cb     = game->persist_setup;
@@ -4421,7 +4422,62 @@ uint16_t launcher_model_memcard_blocks_used(const LauncherModel* m, int slot) {
     return (uint16_t)(slot == 0 ? 0x0025u : 0x0009u);
 }
 
+int launcher_model_host_card_slot_count(const LauncherModel* m) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    const RecompLauncherCCardPaths* paths = m ? m->card_paths : NULL;
+    if (!prof || prof->save.kind != SAVE_HOST_MEMCARD || !paths || !paths->slots ||
+        !paths->validate || paths->slot_count < 1 || paths->slot_count > 2) return 0;
+    return paths->slot_count;
+}
+
+int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
+                                    int create) {
+    if (!m || slot < 0 || slot > 1) return 0;
+    char* error = m->card_path_error[slot];
+    const size_t cap = sizeof(m->card_path_error[slot]);
+    error[0] = 0;
+    if (slot >= launcher_model_host_card_slot_count(m)) {
+        safe_copy(error, cap, "Host memory-card paths are unavailable.");
+        return 0;
+    }
+    if (m->in_session) {
+        safe_copy(error, cap, "Close the game before changing memory cards.");
+        return 0;
+    }
+    if (!path) path = "";
+    if (strlen(path) >= sizeof(m->s.memcard_path[slot])) {
+        safe_copy(error, cap, "The memory-card path is too long.");
+        return 0;
+    }
+    const RecompLauncherCCardPaths* paths = m->card_paths;
+    int refused = 0;
+    if (create) {
+        if (!paths->create || !path[0]) {
+            safe_copy(error, cap, "Creating memory cards is unavailable.");
+            return 0;
+        }
+        refused = paths->create(paths->ctx, slot, path, error, cap);
+        error[cap - 1] = 0;
+    }
+    if (!refused) {
+        refused = paths->validate(paths->ctx, slot, path, error, cap);
+        error[cap - 1] = 0;
+    }
+    if (refused) {
+        if (!error[0]) safe_copy(error, cap, "The host rejected this memory card.");
+        return 0;
+    }
+    safe_copy(m->s.memcard_path[slot], sizeof(m->s.memcard_path[slot]), path);
+    error[0] = 0;
+    return 1;
+}
+
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (prof && prof->save.kind == SAVE_HOST_MEMCARD) {
+        (void)launcher_model_select_card_path(m, slot, path, 0);
+        return;
+    }
     if (slot < 0 || slot > 1) return;
     safe_copy(m->s.memcard_path[slot], sizeof(m->s.memcard_path[slot]), path ? path : "");
     // A newly browsed-in card is not known to be blank; only
@@ -4535,6 +4591,8 @@ int launcher_model_dashboard_tabbed(const LauncherModel* m) {
 int launcher_model_card_tabs(const LauncherModel* m) {
     if (!launcher_model_dashboard_tabbed(m)) return 0;
     const SystemProfile* prof = (const SystemProfile*)m->profile;
+    if (prof->save.kind == SAVE_HOST_MEMCARD)
+        return launcher_model_host_card_slot_count(m);
     if (prof->save.kind != SAVE_MEMCARD) return 0;
     return launcher_model_memcard_slot_count(
         m, prof->save.slots > 0 && prof->save.slots <= 2 ? prof->save.slots : 2);
@@ -4586,6 +4644,11 @@ void launcher_model_toggle_virtual_stylus(LauncherModel* m) {
 }
 
 void launcher_model_new_memcard(LauncherModel* m, int slot, const char* path) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (prof && prof->save.kind == SAVE_HOST_MEMCARD) {
+        (void)launcher_model_select_card_path(m, slot, path, 1);
+        return;
+    }
     if (slot < 0 || slot > 1 || !path || !path[0]) return;
     if (recompui_memcard_format_file(path) != 0) return;  // I/O failure: leave as-is
     launcher_model_set_memcard_path(m, slot, path);
@@ -5646,7 +5709,8 @@ static bool psx_map_all_is_pad(const LauncherModel* m) {
 void launcher_model_begin_map_all(LauncherModel* m) {
     if (!m) return;
     const SystemProfile* prof = (const SystemProfile*)m->profile;
-    if (!prof || !prof->id || strcmp(prof->id, "psx") != 0) return;
+    if (!prof || !prof->id || (strcmp(prof->id, "psx") != 0 &&
+        (strcmp(prof->id, "ps2") != 0 || !prof->controller.has_pad_binds))) return;
     m->map_all_active = true;
     m->map_all_wait_release = false;
     m->map_all_step = 0;

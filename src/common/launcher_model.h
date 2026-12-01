@@ -290,6 +290,8 @@ typedef struct {
     int (*disc_verify_cb)(const char* disc_path, RecompLauncherCDiscVerify* out);
     int (*import_sbi_cb)(const char*, const char*, char*, size_t, char*, size_t);
     const RecompCardManager* card_manager;
+    const RecompLauncherCCardPaths* card_paths;
+    char        card_path_error[2][256];
     int (*memcard_inspect_cb)(const char* card_path, RecompLauncherCMemcard* out);
     int (*bios_verify_cb)(const char* bios_path, RecompLauncherCBiosVerify* out);
     /* GameInfo.bios_verify_for_rom: preferred over bios_verify_cb, and also
@@ -1221,6 +1223,11 @@ void launcher_model_clear_sram(LauncherModel* m);
 
 // ---- PSX memory-card slots (SAVE_MEMCARD only; no-op guarded by slot range) ----
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path);
+/* Host-managed path slots, distinct from PS1 inspection/formatting. A rejected
+ * edit leaves Settings unchanged and supplies card_path_error[slot]. */
+int launcher_model_host_card_slot_count(const LauncherModel* m);
+int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
+                                    int create);
 // Block bitmask (bit i = block i occupied) the Save panel paints for one slot:
 // real inspect result, else blank for a freshly formatted card or for any slot
 // on a host that inspects real cards, else the SaveProbeFn / placeholder path.

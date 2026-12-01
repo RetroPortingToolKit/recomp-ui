@@ -1748,6 +1748,33 @@ typedef struct RecompLauncherCMemcard {
     unsigned char block_used[15]; // per-block: 1 = occupied
 } RecompLauncherCMemcard;
 
+/* Host-owned card images, without the PS1 block editor/formatter contract.
+ * SAVE_HOST_MEMCARD uses the existing Settings.memcard_path slots. All strings,
+ * descriptors and callback context are borrowed for the launcher call. */
+typedef struct RecompLauncherCCardPathSlot {
+    const char* label;                 /* e.g. "Card 1" */
+    const char* empty_label;           /* host meaning of an empty path */
+    const char* const* patterns;       /* native/in-app file picker filters */
+    int pattern_count;
+    const char* filter_description;
+} RecompLauncherCCardPathSlot;
+
+typedef struct RecompLauncherCCardPaths {
+    const RecompLauncherCCardPathSlot* slots;
+    int slot_count;                    /* 1..2, the Settings storage capacity */
+    void* ctx;
+    /* Required. 0 accepts; nonzero refuses and fills UTF-8 error. Empty paths
+     * also pass through validation. No dialogs, creation or persistence here. */
+    int (*validate)(void* ctx, int slot, const char* path,
+                    char* error, size_t error_size);
+    /* Optional: enables New. Called only after an explicit destination pick.
+     * 0 succeeds; nonzero preserves the current path and fills error. The host
+     * owns formatting and must refuse overwriting an existing card. The new
+     * file is validated before its path is adopted. No built-in formatting. */
+    int (*create)(void* ctx, int slot, const char* path,
+                  char* error, size_t error_size);
+} RecompLauncherCCardPaths;
+
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
 // callback below). The HOST owns all cartridge knowledge — header sniffing,
 // which Gen-1 charmap decodes the trainer name (ASCII for Stadium US, kana
@@ -2664,7 +2691,12 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional native cartridge-save byte count; zero accepts any nonempty
      * raw save. A host can reject truncated/container exports before copying. */
     size_t native_save_bytes;
+    /* Optional host-managed card path provider for SAVE_HOST_MEMCARD. The
+     * console/host composes the ordinary save panel and opts into card tabs
+     * through ControllerSpec.player_tabs. No PS1 inspector/formatter is used. */
+    const RecompLauncherCCardPaths* card_paths;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
 

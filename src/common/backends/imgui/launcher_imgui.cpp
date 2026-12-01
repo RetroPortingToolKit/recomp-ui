@@ -3358,6 +3358,7 @@ static void draw_memcard_slot_wide(LauncherModel* m, const LauncherTheme& th, in
 int avail_save(const LauncherModel* m) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     const SaveKind kind = prof ? prof->save.kind : SAVE_NONE;
+    if (kind == SAVE_HOST_MEMCARD) return launcher_model_host_card_slot_count(m) > 0;
     if (kind == SAVE_MEMCARD) return 1;
     if (kind == SAVE_SRAM)    return m->saves_supported;
     return 0;
@@ -3388,7 +3389,92 @@ static void draw_quick_mods(LauncherModel* m,const LauncherTheme& th);
 
 #include "card_manager_imgui.hpp"
 
+static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int slot) {
+    const auto& paths = *m->card_paths;
+    const auto& spec = paths.slots[slot];
+    ImGui::PushID(slot);
+    char fallback[32];
+    snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), slot + 1);
+    ImGui::TextUnformatted(spec.label ? spec.label : fallback);
+    char filename[512];
+    memcard_slot_name(m, slot, filename, sizeof(filename));
+    ImGui::TextWrapped("%s", m->s.memcard_path[slot][0] ? filename :
+        spec.empty_label ? spec.empty_label : ui_text("No card"));
+    if (m->s.memcard_path[slot][0] && ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", m->s.memcard_path[slot]);
+    std::vector<std::string> patterns;
+    if (spec.patterns) for (int i = 0; i < spec.pattern_count; ++i)
+        if (spec.patterns[i]) patterns.emplace_back(spec.patterns[i]);
+    ImGui::BeginDisabled(m->in_session);
+    if (ImGui::Button(ui_text("Browse"))) {
+        ui_pick_file(m, spec.label ? spec.label : fallback, patterns,
+                     spec.filter_description, [m, slot](const char* path) {
+            if (path) (void)launcher_model_select_card_path(m, slot, path, 0);
+        });
+    }
+    if (paths.create) {
+        ImGui::SameLine(0, px(th.spacing_sm));
+        if (ImGui::Button(ui_text("New"))) {
+            ui_pick_save_file(m, spec.label ? spec.label : fallback, patterns,
+                             spec.filter_description, [m, slot](const char* path) {
+                if (path) (void)launcher_model_select_card_path(m, slot, path, 1);
+            });
+        }
+    }
+    ImGui::SameLine(0, px(th.spacing_sm));
+    ImGui::BeginDisabled(!m->s.memcard_path[slot][0]);
+    if (ImGui::Button(ui_text("Eject")))
+        (void)launcher_model_select_card_path(m, slot, "", 0);
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    if (m->in_session)
+        ImGui::TextWrapped("%s", ui_text("Close the game before changing memory cards."));
+    if (m->card_path_error[slot][0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->card_path_error[slot]);
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopID();
+}
+
+static void draw_host_card_paths(LauncherModel* m, const LauncherTheme& th) {
+    const int slots = launcher_model_host_card_slot_count(m);
+    const float avail = ImGui::GetContentRegionAvail().x;
+    if (launcher_model_card_tabs(m)) {
+        char fallback[2][32];
+        const char* labels[2];
+        const RuiTabIcon icons[2] = { RuiTabIcon::None, RuiTabIcon::None };
+        for (int slot = 0; slot < slots; ++slot) {
+            snprintf(fallback[slot], sizeof(fallback[slot]), "%s %d", ui_text("Card"), slot + 1);
+            labels[slot] = m->card_paths->slots[slot].label ? m->card_paths->slots[slot].label : fallback[slot];
+        }
+        const int open = rui_tab_rows("host_card_tabs", slots, launcher_model_card_tab(m),
+            labels, nullptr, avail, dash_tabs_look(th), slots, 0, icons);
+        launcher_model_set_card_tab(m, open);
+        begin_container("host_mc_tab", ImVec2(avail, 0), ImGuiChildFlags_AutoResizeY);
+        if (begin_panel("host_mc", 0, false)) draw_host_card_slot(m, th, open);
+        end_panel();
+        end_container();
+        return;
+    }
+    for (int slot = 0; slot < slots; ++slot) {
+        ImGui::PushID(slot);
+        if (slot) ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
+        begin_container("host_mc_slot", ImVec2(avail, 0), ImGuiChildFlags_AutoResizeY);
+        if (begin_panel("host_mc", 0, false)) draw_host_card_slot(m, th, slot);
+        end_panel();
+        end_container();
+        ImGui::PopID();
+    }
+}
+
 void panel_save_draw(LauncherModel* m, const LauncherTheme* th) {
+    const SystemProfile* prof = (const SystemProfile*)m->profile;
+    const SaveKind kind = prof ? prof->save.kind : SAVE_NONE;
+    if (kind == SAVE_HOST_MEMCARD) {
+        draw_host_card_paths(m, *th);
+        return;
+    }
     if (card_manager_ui::available(m)) {
         ImGui::BeginDisabled(m->in_session);
         if (ImGui::Button("Open Memory Card Manager")) card_manager_ui::start(m);
@@ -3397,8 +3483,6 @@ void panel_save_draw(LauncherModel* m, const LauncherTheme* th) {
             ImGui::SetTooltip("Close the game before editing memory cards.");
         ImGui::Spacing();
     }
-    const SystemProfile* prof = (const SystemProfile*)m->profile;
-    const SaveKind kind = prof ? prof->save.kind : SAVE_NONE;
     if (kind == SAVE_MEMCARD) {
         if (const int tabs = launcher_model_card_tabs(m)) {
             // Tabbed dashboard: a strip with one tab per card, and the open
@@ -7539,7 +7623,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     // input.cfg): GameInfo.hide_rebind drops the bindings card entirely and the
     // Controller view is source+deadzone only.
     const auto* controller_profile=(const SystemProfile*)m->profile;
-    if (m->hide_rebind || (controller_profile && !strcmp(controller_profile->id,"ps2") && m->s.player_src[m->cfg_player]==2)) return;
+    if (m->hide_rebind || (controller_profile && !strcmp(controller_profile->id,"ps2") &&
+        !controller_profile->controller.has_pad_binds && m->s.player_src[m->cfg_player]==2)) return;
 
     if (begin_panel("cfg_binds", 0)) {
         if (controller_profile && !strcmp(controller_profile->id,"ps2"))
@@ -7548,7 +7633,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
         // (1..4) instead of one tall column with dead space to the right.
         const SystemProfile* prof = (const SystemProfile*)m->profile;
         const ControllerSpec& spec = prof->controller;
-        const bool is_psx = prof && prof->id && !strcmp(prof->id, "psx");
+        const bool is_psx = prof && prof->id && (!strcmp(prof->id, "psx") ||
+            (!strcmp(prof->id, "ps2") && prof->controller.has_pad_binds));
 
         // ---- PSX: bindings for whatever the player's input SOURCE is -------
         // Column-major layout (top→bottom then next column) matching
