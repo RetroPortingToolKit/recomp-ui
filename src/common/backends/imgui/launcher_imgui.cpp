@@ -17092,6 +17092,13 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             /* Window coordinates -> logical units, before anything reads the
              * event. No-op unless the platform layer synthesized the split. */
             scale_mouse_event(ev, p->input_scale);
+            /* Take a dropped path now: SDL2 leaves it for the caller to free,
+             * and the handlers below may skip the event. */
+            std::string dropped_file;
+            if (ev.type == SDL_EVENT_DROP_FILE) {
+                if (LNG_EVDROPFILE(ev)) dropped_file = LNG_EVDROPFILE(ev);
+                LNG_EVDROPFILE_RELEASE(ev);
+            }
             if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (launch_commit.job.pending()) launch_commit.close_requested = true;
                 else p->should_quit = true;
@@ -17101,10 +17108,10 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                 continue;
             }
             if (capture_mod_binding(ev)) continue;
-            if (ev.type == SDL_EVENT_DROP_FILE && ev.drop.data && m->view == LNG_VIEW_LOBBY && m->cartridge_library &&
+            if (ev.type == SDL_EVENT_DROP_FILE && !dropped_file.empty() && m->view == LNG_VIEW_LOBBY && m->cartridge_library &&
                 m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx) &&
                 (!m->cartridge_library->locked || !m->cartridge_library->locked(m->cartridge_library->ctx))) {
-                const std::string path=ev.drop.data;
+                const std::string& path=dropped_file;
                 if (path.size()>=4 && (SDL_strcasecmp(path.c_str()+path.size()-4,".sav")==0 ||
                                       SDL_strcasecmp(path.c_str()+path.size()-4,".srm")==0)) {
                     m->cartridge_library->save_set(m->cartridge_library->ctx,path.c_str());
