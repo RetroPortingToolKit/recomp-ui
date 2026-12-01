@@ -261,6 +261,9 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             resource[path - (c + 16)] = 0;
             launcher_model_import_mod_resource(m, feature.package_id, feature.id, resource, path + 1);
         }
+    } else if (strncmp(c, "import-save:", 12) == 0) {
+        // The Saves row's Import, without its file dialog.
+        launcher_model_import_sram(m, c + 12);
     } else if (strcmp(c, "wait-ready") == 0) {
         if (m->setup_preparing) --g_cmd_index;
     } else if (strncmp(c, "player:", 7) == 0) {
