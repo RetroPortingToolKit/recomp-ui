@@ -13721,7 +13721,7 @@ static void draw_mod_feature_option(LauncherModel* m,
     if (hovered) mod_option_tooltip(option);
     /* A disabled control cannot report a change, but guard anyway so a future
      * widget that stays interactive can never write through an inert option. */
-    if (changed && !inert &&
+    if (changed && !inert && mods->feature_set_option &&
         !mods->feature_set_option(mods->ctx, feature.package_id, feature.id,
                                   option.id, next)) {
         mod_note_error(m);
