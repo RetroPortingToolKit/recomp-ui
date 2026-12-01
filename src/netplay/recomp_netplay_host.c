@@ -3788,6 +3788,12 @@ static int cb_mod_xfer_progress(void *ctx)
   return rnet_lobby_mod_progress();
 }
 
+static const char *cb_session_variant_title(void *ctx)
+{
+  (void)ctx;
+  return g_h.session_variant_title;
+}
+
 #ifdef RNET_HAS_SESSION_VARIANT
 static int cb_session_variant_count(void *ctx)
 {
@@ -3878,6 +3884,7 @@ static RecompLauncherCNetplayCallbacks g_callbacks = {
     .session_variant_get = cb_session_variant_get,
     .session_variant_set = cb_session_variant_set,
 #endif
+    .session_variant_title = cb_session_variant_title,
     .rollback_set = cb_rollback_set,
     .relay_host_get = cb_relay_host_get,
     .relay_host_set = cb_relay_host_set,
