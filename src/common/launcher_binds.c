@@ -70,6 +70,10 @@ static const int* active_kb_index(const LauncherModel* m, int* out_n) {
         *out_n = LNG_GBA_PAD_BUTTON_COUNT;
         return kGbaKbIndex;
     }
+    if (prof && prof->id && !strcmp(prof->id, "dreamcast")) {
+        *out_n = LNG_DREAMCAST_PAD_BUTTON_COUNT;
+        return kDreamcastKbIndex;
+    }
     *out_n = LNG_SNES_PAD_BUTTON_COUNT;
     return kKbIndexSnes;
 }
@@ -954,6 +958,14 @@ static void format_hotkey(int keycode, int kmod, char* out, size_t cap) {
 void launcher_binds_load(LauncherModel* m, const char* config_path_in, const char* keybinds_path_in) {
     g_launcher_config_path = config_path_in;
     g_launcher_keybinds_path = keybinds_path_in;
+    const SystemProfile* profile = (const SystemProfile*)m->profile;
+    if (profile && launcher_console_is_saturn(profile->id) && (m->settings_bindings || m->lock_device))
+        return; /* The Saturn runtime owns its input settings. */
+    /* The host consumes the settings arrays. Do not generate an unrelated
+     * native keybinds.ini that gameplay would never read. NES also hydrates
+     * its optional Zapper switches below; PSX retains its native store. */
+    if (m && m->settings_bindings && !is_nes_profile(m) && !is_psx_profile(m))
+        goto loaded;
     if (is_psx_profile(m)) {
         rui_psx_binds_init(keybinds_file_path());   // load/generate psx_keybinds.c-format keybinds.ini
         rui_psx_pad_binds_init(psx_input_ini_path()); // gamepad maps (input.ini)
@@ -978,7 +990,7 @@ void launcher_binds_load(LauncherModel* m, const char* config_path_in, const cha
         rui_genesis_binds_init(genesis_binds_file_path());   // overlay settings.ini [input.pN] onto engine defaults
     } else if (is_gb_profile(m)) {
         rui_gb_binds_init(gb_binds_file_path());   // load/generate keybinds.ini [controls] (gb-recompiled format)
-    } else {
+    } else if (!m->settings_bindings) {           // a settings-owning host keeps its own binds
         recompui_keybinds_init(NULL);              // load/generate keybinds.ini (exe-anchored)
     }
 loaded:
@@ -988,6 +1000,7 @@ loaded:
 }
 
 void launcher_binds_refresh(LauncherModel* m) {
+    if (m && m->settings_bindings && !is_psx_profile(m)) return;
     for (int p = 1; p <= LNG_MAX_PLAYERS; ++p)
         reload_player_display(m, p);
 }
@@ -1045,6 +1058,13 @@ void launcher_binds_set_button_slot(LauncherModel* m, int player, int b,
 }
 
 void launcher_binds_set_button(LauncherModel* m, int player, int b, int scancode) {
+    if (m && m->settings_bindings && !is_psx_profile(m)) {
+        if (player < 1 || player > LNG_MAX_PLAYERS || b < 0 ||
+            b >= launcher_model_active_button_count(m, player - 1) ||
+            scancode < 0 || scancode > 517) return;
+        m->s.player_key_bind[player - 1][b] = scancode;
+        return;
+    }
     if (is_n64_profile(m)) {
         // Keyboard capture into the N64 store routes through the field API
         // (slot 0) so there is exactly one write path for that store.
@@ -1080,6 +1100,10 @@ void launcher_binds_set_button(LauncherModel* m, int player, int b, int scancode
     int n = 0;
     const int* kb_index = active_kb_index(m, &n);
     if (b < 0 || b >= n) return;
+    if (m->settings_bindings) {
+        m->s.player_key_bind[player - 1][b] = scancode;
+        return;
+    }
     recompui_keybinds_set_button(player, kb_index[b], (SDL_Scancode)scancode);
     recompui_keybinds_save();
     copy_str(m->binds[player - 1][b], sizeof(m->binds[player - 1][b]),
@@ -1122,6 +1146,18 @@ void launcher_binds_set_pad_button(LauncherModel* m, int player, int b,
         launcher_binds_set_pad_button_slot(m,player,b,0,kind,code,axis_dir);return;
     }
     if (player < 1 || player > LNG_MAX_PLAYERS) return;
+    if (m && m->settings_bindings && !is_psx_profile(m)) {
+        if (b < 0 || b >= launcher_model_active_button_count(m, player - 1)) return;
+        int binding = 0;
+        if (kind == LNG_PADBIND_BUTTON && code >= 0 && code < 32)
+            binding = RECOMP_LAUNCHER_PAD_BUTTON(code);
+        else if (kind == LNG_PADBIND_AXIS && code >= 0 && code < 6 &&
+                 (axis_dir == -1 || axis_dir == 1))
+            binding = RECOMP_LAUNCHER_PAD_AXIS(code, axis_dir > 0);
+        else if (kind != LNG_PADBIND_NONE) return;
+        m->s.player_pad_bind[player - 1][b] = binding;
+        return;
+    }
     if (is_psx_profile(m)) {
         if (b < 0 || b >= LNG_PSX_PAD_BUTTON_COUNT) return;
         const char* guid = psx_player_guid(m, player);
@@ -1780,6 +1816,11 @@ int launcher_binds_psx_name_is_custom(const char* guid) {
 }
 
 void launcher_binds_reset_player(LauncherModel* m, int player) {
+    if (m && m->settings_bindings && !is_psx_profile(m)) {
+        if (player >= 1 && player <= LNG_MAX_PLAYERS)
+            launcher_model_reset_player_bindings(m, player - 1);
+        return;
+    }
     if(is_gba_profile(m) && player==1 && m->s.player_src[0]==2) {
         rui_pad_binds_reset(&kRuiGbaPadSpec,gba_input_ini_path(),m->s.player_gamepad_guid[0]);
         launcher_binds_refresh(m);return;
@@ -1829,6 +1870,10 @@ void launcher_binds_reset_player(LauncherModel* m, int player) {
         if (player != 1) return;
         rui_gb_binds_reset(gb_binds_file_path());
         reload_player_display(m, player);
+        return;
+    }
+    if (m->settings_bindings) {
+        launcher_model_reset_player_bindings(m, player - 1);
         return;
     }
     if (is_snes_profile(m)) {

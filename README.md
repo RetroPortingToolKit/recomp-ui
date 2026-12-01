@@ -137,11 +137,17 @@ sets `RECOMP_UI_SDL3=ON` or supplies the ecosystem-level
 and the definitions produced on the target.
 
 `CONSOLE` is required and selects the runtime asset manifest for that target:
-`psx`, `snes`, `n64`, `nes`, `gba`, `genesis`, `gb`, or `gbc`. Common fonts
+`psx`, `snes`, `n64`, `nes`, `gba`, `genesis`, `gb`, `gbc`, `nds`, or `wii`. Common fonts
 and launcher chrome are always included; controller, brand, memory-card, and
 cartridge art comes only from the selected console family. `CONSOLE all` is
 reserved for targets that intentionally switch between multiple console
 profiles, such as recomp-ui's standalone preview.
+
+The Wii profile provides the sideways Wii Remote button set and the shared
+host binding settings. Hosts supply verified title paths and own their NAND
+saves; the profile omits SRAM, memory-card and BIOS controls. Video enhancements
+remain per-title capabilities. `CONSOLE wii` stages common fonts and chrome;
+remote art at `assets/consoles/wii/img/pad_wii.tga` is optional.
 
 The schema-driven Mods view is developer opt-in. Configure the consuming build
 with `-DRECOMP_UI_ENABLE_MODS=ON`, then provide a non-null
@@ -621,6 +627,18 @@ When `RecompLauncherCGameInfo.default_settings` is non-NULL, the Settings
 footer also exposes a confirmed **Restore Defaults** action. The snapshot is
 copied at launcher initialization; resetting never changes the separately
 owned ROM selection or deletes save files.
+
+Hosts can set `GameInfo.import_dlc` to add a compact optional DLC-pack picker
+under the main game browser. Supply `dlc_patterns`, `num_dlc_patterns` and
+`dlc_filter_desc` for the pack format, plus persisted `dlc_path`/`dlc_status`
+for the initial row. The worker calls `import_dlc(dlc_ctx, path, error, cap)`;
+return 1 after a validated installation and persistence, or 0 with an error.
+The host owns content identity, tickets/licenses, saves and path persistence.
+Successful imports update the DLC row without changing the selected ROM or
+disc; errors retain the last installed path. Leaving the callback NULL keeps
+existing launchers unchanged. `RECOMP_LAUNCHER_HAS_DLC_PICKER` identifies this
+capability. Hidden QA can use `LNG_SCRIPT="dlc:/path/to/pack;wait:120;quit"`
+to exercise the same import route without opening a native file dialog.
 
 `RecompLauncherCGameInfo.has_assist_tools` adds an Assist Tools page and
 persists its checkbox through `RecompLauncherCSettings.assist_tools`.

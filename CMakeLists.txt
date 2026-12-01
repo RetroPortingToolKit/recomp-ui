@@ -163,7 +163,7 @@ if(BUILD_TESTING)
     target_include_directories(recomp-ui-launcher-debug-pending-test PRIVATE src src/common)
     target_compile_definitions(recomp-ui-launcher-debug-pending-test PRIVATE ${RUI_SDL_DEFS})
     target_link_libraries(recomp-ui-launcher-debug-pending-test PRIVATE ${RUI_SDL_TARGET} ${RUI_GL_LIBS})
-    foreach(_rui_pending_case wait model launch netplay netplay-refused netplay-unavailable netplay-launched netplay-sync-launch)
+    foreach(_rui_pending_case wait model launch netplay netplay-refused netplay-unavailable netplay-launched netplay-sync-launch dlc media peripheral)
         add_test(NAME recomp-ui-launcher-debug-pending-${_rui_pending_case}
             COMMAND $<TARGET_FILE:recomp-ui-launcher-debug-pending-test> ${_rui_pending_case})
     endforeach()
@@ -316,26 +316,25 @@ if(BUILD_TESTING)
             "-DRECOMP_UI_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/setup_toolchain_platform_copy_test.cmake)
 
-    add_executable(recomp-ui-psx-asset-stage-probe
-        tests/asset_stage_probe.c)
-    set_target_properties(
-        recomp-ui-psx-asset-stage-probe
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-            "${CMAKE_CURRENT_BINARY_DIR}/asset-stage-psx")
-    add_custom_command(TARGET recomp-ui-psx-asset-stage-probe PRE_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-                "$<TARGET_FILE_DIR:recomp-ui-psx-asset-stage-probe>/assets/img"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${RUI_ASSETS}/consoles/n64/img/cart_red.tga"
-                "$<TARGET_FILE_DIR:recomp-ui-psx-asset-stage-probe>/assets/img/"
-        VERBATIM)
-    _recomp_ui_stage_assets(recomp-ui-psx-asset-stage-probe psx)
-    add_test(
-        NAME recomp-ui-psx-asset-staging
-        COMMAND ${CMAKE_COMMAND}
-            "-DASSET_DIR=$<TARGET_FILE_DIR:recomp-ui-psx-asset-stage-probe>/assets"
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/asset_staging_test.cmake)
+    foreach(_stage_console psx wii)
+        set(_stage_probe recomp-ui-${_stage_console}-asset-stage-probe)
+        add_executable(${_stage_probe} tests/asset_stage_probe.c)
+        set_target_properties(${_stage_probe} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/asset-stage-${_stage_console}")
+        add_custom_command(TARGET ${_stage_probe} PRE_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                    "$<TARGET_FILE_DIR:${_stage_probe}>/assets/img"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${RUI_ASSETS}/consoles/n64/img/cart_red.tga"
+                    "$<TARGET_FILE_DIR:${_stage_probe}>/assets/img/"
+            VERBATIM)
+        _recomp_ui_stage_assets(${_stage_probe} ${_stage_console})
+        add_test(NAME recomp-ui-${_stage_console}-asset-staging
+            COMMAND ${CMAKE_COMMAND}
+                "-DASSET_DIR=$<TARGET_FILE_DIR:${_stage_probe}>/assets"
+                "-DCONSOLE=${_stage_console}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/asset_staging_test.cmake)
+    endforeach()
 
     # Compile the exact SDL_Renderer2 adapter through its public integration
     # helper. Calling the helper twice also guards its no-duplicate contract.
@@ -654,6 +653,16 @@ if(BUILD_TESTING)
         NAME recomp-ui-launcher-setup-bios
         COMMAND $<TARGET_FILE:recomp-ui-launcher-setup-bios-test>
                 "${CMAKE_CURRENT_BINARY_DIR}")
+
+    # First-run wizard: Confirm disc / Continue records the pick immediately
+    add_executable(recomp-ui-launcher-peripherals-test
+        tests/launcher_peripherals_test.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-peripherals-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-peripherals-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(NAME recomp-ui-launcher-peripherals
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-peripherals-test>)
 
     # First-run wizard: Confirm disc / Continue records the pick immediately
     # (sidecars + host persist_setup), so the next start does not ask again.
@@ -986,10 +995,22 @@ if(BUILD_TESTING)
     target_include_directories(recomp-ui-gb-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-gb-profile COMMAND $<TARGET_FILE:recomp-ui-gb-profile-test>)
 
+    add_executable(recomp-ui-smsgg-profile-test tests/smsgg_profile_test.c)
+    target_include_directories(recomp-ui-smsgg-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-smsgg-profile COMMAND $<TARGET_FILE:recomp-ui-smsgg-profile-test>)
+
     add_executable(recomp-ui-3do-profile-test tests/3do_profile_test.c)
     target_include_directories(recomp-ui-3do-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-3do-profile COMMAND $<TARGET_FILE:recomp-ui-3do-profile-test>)
     set_tests_properties(recomp-ui-3do-profile PROPERTIES TIMEOUT 0)
+    add_executable(recomp-ui-dreamcast-profile-test tests/dreamcast_profile_test.c)
+    target_include_directories(recomp-ui-dreamcast-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-dreamcast-profile COMMAND $<TARGET_FILE:recomp-ui-dreamcast-profile-test>)
+
+    add_executable(recomp-ui-wii-profile-test tests/wii_profile_test.c)
+    target_include_directories(recomp-ui-wii-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-wii-profile
+        COMMAND $<TARGET_FILE:recomp-ui-wii-profile-test>)
 
     add_executable(recomp-ui-assist-pad-capture-test
         tests/launcher_assist_pad_capture_test.c
@@ -1049,6 +1070,17 @@ if(BUILD_TESTING)
         src/common/sha256.c
         src/common/ips_patch.c
         src/consoles/psx/memcard_format.c)
+    add_executable(recomp-ui-launcher-dlc-import-test
+        tests/launcher_dlc_import_test.cpp src/common/launcher_model.c
+        src/common/crc32.c src/common/sha1.c src/common/sha256.c
+        src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-dlc-import-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-dlc-import-test PRIVATE Threads::Threads)
+    add_test(NAME recomp-ui-launcher-dlc-import
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-dlc-import-test>
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_dlc_import_test.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/common/launcher_model.c")
     add_executable(recomp-ui-netplay-view-test
         tests/netplay_view_test.c src/common/launcher_model.c
         src/common/crc32.c src/common/sha1.c src/common/sha256.c

@@ -93,18 +93,20 @@ bool launcher_capture_png(const char* path, int w, int h) {
     return ok != 0;
 }
 
-// Synthesize a click at logical window coords: warp the cursor (so backends
-// that sample SDL_GetMouseState see it) and push button events (so backends
-// that consume the event queue see it). Covers both ImGui and Clay.
+// Synthesize window-local events. Visible windows also update SDL's mouse
+// position for backends that sample it; hidden tests use queued events only.
 static void synth_click(LauncherPlatform* p, float x, float y, int button) {
+    /* Hidden tests deliver events only to their own window. Warping a hidden
+     * window's mouse can still move the owner's desktop pointer. */
+    const bool hidden = (SDL_GetWindowFlags(p->window) & SDL_WINDOW_HIDDEN) != 0;
 #if defined(LNG_SDL3)
-    SDL_WarpMouseInWindow(p->window, x, y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, x, y);
 #else
     // SDL2 stores mouse coordinates as integers. Make its existing truncation
     // behavior explicit while preserving SDL3's subpixel coordinates.
     const int event_x = (int)x;
     const int event_y = (int)y;
-    SDL_WarpMouseInWindow(p->window, event_x, event_y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, event_x, event_y);
 #endif
 
     SDL_Event e;
@@ -211,7 +213,24 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         return false;
     g_cmd_index++;
 
-    if (strncmp(c, "view:", 5) == 0) {
+    if (strncmp(c, "media:", 6) == 0) {
+        /* Script an owned import without opening a desktop file picker. */
+        if(m->system_media_title)launcher_model_start_prepare_disc(m,c+6);
+    } else if (strncmp(c, "peripheral:", 11) == 0) {
+        int slot=-1,kind=-1,ro=-1,offset=0;
+        if(sscanf(c+11,"%d,%d,%d,%n",&slot,&kind,&ro,&offset)==3 && offset>0 &&
+           slot>=0 && slot<m->num_peripherals && m->peripherals) {
+            RecompLauncherCPeripheralConfig config={0};
+            const char* path=c+11+offset;
+            if(strlen(path)<sizeof config.image_path && (ro==0 || ro==1)) {
+                config.kind=kind;config.read_only=ro;strcpy(config.image_path,path);
+                if(!launcher_model_set_peripheral(m,slot,&config))
+                    fprintf(stderr,"[dbg] peripheral: %s\n",m->peripherals[slot].error);
+            }
+        }
+    } else if (strncmp(c, "dlc:", 4) == 0) {
+        launcher_model_import_dlc(m, c + 4);
+    } else if (strncmp(c, "view:", 5) == 0) {
         const char* v = c + 5;
         if      (strcmp(v, "dashboard")  == 0) launcher_model_set_view(m, LNG_VIEW_DASHBOARD);
         else if (strcmp(v, "settings")   == 0) launcher_model_set_view(m, LNG_VIEW_SETTINGS);
@@ -324,6 +343,13 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             SDL_SetWindowSize(p->window, w, h);
             launcher_platform_refresh_metrics(p);
         }
+    } else if (strncmp(c, "position:", 9) == 0) {
+        int x = 0, y = 0;
+        if (sscanf(c + 9, "%d,%d", &x, &y) == 2)
+            SDL_SetWindowPosition(p->window, x, y);
+    } else if (strcmp(c, "interactive") == 0) {
+        /* End scripted setup while leaving the normal UI for human review. */
+        g_active = false;
     } else if (strncmp(c, "click:", 6) == 0) {
         float x = 0, y = 0;
         int button = SDL_BUTTON_LEFT;

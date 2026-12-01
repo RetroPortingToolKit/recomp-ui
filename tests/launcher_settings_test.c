@@ -6,6 +6,7 @@
 #include "launcher_profile.h"
 #include "launcher_settings.h"
 #include "launcher_ini.h"
+#include "launcher_input.h"
 #include "../src/common/launcher_ini.inc"
 
 #include <stdio.h>
@@ -20,6 +21,7 @@
 
 static int window_available = 1, edit = 0, toggle_tf = 0;
 static int cycle_interpolation = 0;
+static int edit_bindings;
 static LngAction action = LNG_ACTION_QUIT;
 static RecompLauncherCSettings observed;
 static int opened_width, opened_height, resized_width, resized_height;
@@ -51,6 +53,11 @@ LngAction launcher_backend_run(LauncherPlatform* p, LauncherModel* m,
     observed = m->s;
     if (toggle_tf) launcher_model_toggle_texture_filter(m);
     if (cycle_interpolation) launcher_model_cycle_interp_fps(m);
+    if (edit_bindings) {
+        m->s.player_key_bind[0][4] = 9;
+        m->s.player_key_bind[0][5] = 0;
+        m->s.player_pad_bind[0][4] = RECOMP_LAUNCHER_PAD_AXIS(0, 0);
+    }
     if (edit) {
         launcher_model_set_scale(m, 4); /* windowed-only: set before fullscreen */
         launcher_model_set_fullscreen(m, edit);
@@ -166,6 +173,33 @@ int main(int argc, char** argv) {
     require(strcmp(result, untouched) == 0, "unavailable never writes");
     window_available = 1;
 
+    /* Wii explicitly uses this INI schema too, with capability gates intact. */
+    game.platform = "NINTENDO WII";
+    s = defaults(); edit = 0;
+    run(&game, &s);
+    require(observed.fullscreen == 2 && observed.volume == 37,
+            "Wii reloads its display and audio settings");
+    edit = 1; s = defaults(); run(&game, &s);
+    edit = 0; s = defaults(); run(&game, &s);
+    require(observed.fullscreen == 1 && observed.volume == 37,
+            "Wii persists edits through the shared launcher");
+    game.settings_bindings = 1;
+    edit = 0; edit_bindings = 1; s = defaults();
+    s.player_key_bind[0][5] = 27;
+    run(&game, &s);
+    edit_bindings = 0; s = defaults(); s.player_key_bind[0][5] = 27;
+    run(&game, &s);
+    require(observed.player_key_bind[0][4] == 9 &&
+            observed.player_key_bind[0][5] == 0 &&
+            observed.player_pad_bind[0][4] == RECOMP_LAUNCHER_PAD_AXIS(0, 0),
+            "host-owned key/axis remaps and explicit unbind survive Quit/restart");
+    game.settings_bindings = 0;
+    s = defaults(); s.player_key_bind[0][5] = 27;
+    run(&game, &s);
+    require(observed.player_key_bind[0][4] == 0 && observed.player_key_bind[0][5] == 27,
+            "binding persistence is opt-in for hosts that consume these arrays");
+    read_text(game.config_path, untouched, sizeof(untouched));
+
     /* A PSX host owns TOML; an unknown profile must not be guessed as SNES. */
     const char* platforms[] = {"PLAYSTATION", "SOMETHING ELSE", NULL};
     for (size_t i = 0; i < 3; ++i) {
@@ -222,6 +256,113 @@ int main(int argc, char** argv) {
         s = defaults(); launcher_settings_load(&s, &game);
         require(s.aspect_index == i % 3, "SNES aspect aliases match runtime config");
     }
+
+    /* A Wii title's custom views retain explicit stock mode, including zero,
+     * while a fresh profile keeps the host's adaptive default. */
+    RecompLauncherCGameInfo wii = {0};
+    launcher_profile_apply("wii", &wii);
+    static const char* const views[] = {"Original 4:3", "16:9", "21:9", "Fit to screen"};
+    wii.aspect_labels = views; wii.num_aspect_labels = 4;
+    wii.config_path = "wii-view.ini";
+    write_text(wii.config_path, "[Graphics]\nDisplayAspect = 8:7\n[Unknown]\nKeep = yes\n");
+    edit = 0; action = LNG_ACTION_QUIT;
+    s = defaults(); s.aspect_index = 3;
+    run(&wii, &s);
+    require(observed.aspect_index == 3, "fresh Wii settings keep Fit to screen");
+    RecompLauncherCSettings before = s;
+    s.aspect_index = 0;
+    launcher_settings_save(&s, &before, &wii);
+    s = defaults(); s.aspect_index = 3;
+    run(&wii, &s);
+    require(observed.aspect_index == 0, "explicit original view survives restart");
+    read_text(wii.config_path, result, sizeof(result));
+    require(strstr(result, "ViewMode = 0") && strstr(result, "DisplayAspect = 8:7") &&
+            strstr(result, "Keep = yes"), "custom view preserves other settings");
+    const char* const invalid_views[] = {"-1", "4", "99999999999999999999999", "fit", "2x"};
+    for (size_t i = 0; i < sizeof(invalid_views) / sizeof(invalid_views[0]); ++i) {
+        snprintf(result, sizeof(result), "[Graphics]\nViewMode=%s\n", invalid_views[i]);
+        write_text(wii.config_path, result);
+        s = defaults(); s.aspect_index = 3;
+        launcher_settings_load(&s, &wii);
+        require(s.aspect_index == 3, "invalid custom view keeps default");
+    }
+    write_text(wii.config_path, "[Graphics]\nViewMode=2\n");
+    wii.num_aspect_labels = 2; s.aspect_index = 1;
+    launcher_settings_load(&s, &wii);
+    require(s.aspect_index == 1, "custom view bounded by available choices");
+    before = s; s.aspect_index = 2;
+    launcher_settings_save(&s, &before, &wii);
+    read_text(wii.config_path, result, sizeof(result));
+    require(!strcmp(result, "[Graphics]\nViewMode=2\n"), "invalid view never rewritten");
+    game.has_snes_display_aspect = 1;
+    write_text(game.config_path, "[Graphics]\nDisplayAspect=8:7\nViewMode=2\n");
+    s = defaults(); launcher_settings_load(&s, &game);
+    require(s.aspect_index == 1, "custom view key cannot override SNES pixel aspect");
+
+    static const char* const resolutions[] = {"Original", "2x", "4x"};
+    static const int resolution_values[] = {1, 960, 1920};
+    wii.has_supersampling = 1;
+    wii.internal_resolution_labels = resolutions;
+    wii.internal_resolution_values = resolution_values;
+    wii.num_internal_resolutions = 3;
+    write_text(wii.config_path, "[Graphics]\nInternalResolution=960\n[Unknown]\nKeep=yes\n");
+    s = defaults(); s.internal_resolution = 1;
+    launcher_settings_load(&s, &wii);
+    require(s.internal_resolution == 960, "offered internal resolution survives direct boot");
+    before = s; s.internal_resolution = 1920;
+    launcher_settings_save(&s, &before, &wii);
+    s.internal_resolution = 1; launcher_settings_load(&s, &wii);
+    require(s.internal_resolution == 1920, "internal resolution survives settings save and restart");
+    read_text(wii.config_path, result, sizeof(result));
+    require(strstr(result, "Keep=yes") != NULL, "internal resolution edit preserves unknown settings");
+    write_text(wii.config_path, "[Graphics]\nInternalResolution=1440\n");
+    s.internal_resolution = 1; launcher_settings_load(&s, &wii);
+    require(s.internal_resolution == 1, "unoffered internal resolution keeps host default");
+    before = s; s.internal_resolution = 1440;
+    launcher_settings_save(&s, &before, &wii);
+    read_text(wii.config_path, result, sizeof(result));
+    require(!strcmp(result, "[Graphics]\nInternalResolution=1440\n"), "invalid resolution never rewritten");
+
+    /* Host game actions keep source, remaps and explicit unbinds on disk. */
+    wii.assist_binding_count = 2;
+    write_text(wii.config_path, "[HostShortcuts]\nKey0=20\nPad0=10\nKey1=8\nPad1=11\n[Unknown]\nKeep=yes\n");
+    s = defaults(); launcher_settings_load(&s, &wii);
+    require(s.assist_key_bind[0] == 20 && s.assist_pad_bind[1] == 11,
+            "host shortcuts load independently of native pad bindings");
+    before = s; s.assist_key_bind[0] = 0; s.assist_pad_bind[1] = 0;
+    launcher_settings_save(&s, &before, &wii);
+    s.assist_key_bind[0] = 20; s.assist_pad_bind[1] = 11;
+    launcher_settings_load(&s, &wii);
+    require(!s.assist_key_bind[0] && !s.assist_pad_bind[1], "host shortcut explicit unbind survives restart");
+    read_text(wii.config_path, result, sizeof result);
+    require(strstr(result, "Keep=yes") != NULL, "host shortcut edits preserve unrelated settings");
+
+    /* Physical controller assignments survive restart without persisting SDL IDs. */
+    static LauncherModel devices;devices.player_count=4;devices.s=defaults();
+    LauncherPad pads[4]={0};
+    for(int n=0;n<4;++n) {
+        pads[n].id=100+n;snprintf(pads[n].guid,sizeof pads[n].guid,"same-model");
+        snprintf(pads[n].name,sizeof pads[n].name,"Identical Controller");
+        snprintf(pads[n].identity,sizeof pads[n].identity,"%064d",n+1);
+        launcher_model_set_physical_source(&devices,n,&pads[n]);devices.s.deadzone[n]=21+n;
+    }
+    launcher_model_sync_physical_sources(&devices,pads,4);
+    require(!strcmp(devices.player_pad_name[2],"Identical Controller (3)"),"identical models remain friendly distinct choices");
+    before=defaults();s=devices.s;launcher_settings_save(&s,&before,&wii);
+    s=defaults();launcher_settings_load(&s,&wii);
+    for(int n=0;n<4;++n) require(s.player_src[n]==2 && s.deadzone[n]==21+n &&
+        !strcmp(s.player_gamepad_guid[n],"same-model") && !strcmp(s.player_gamepad_identity[n],pads[n].identity) &&
+        !strcmp(s.player_gamepad_name[n],"Identical Controller") && !s.player_gamepad_instance[n],"four source/identity/name/deadzone round trips; live ID does not");
+    read_text(wii.config_path,result,sizeof result);require(!strstr(result,"Instance"),"ephemeral SDL IDs never serialized");
+    devices.s=s;for(int n=0;n<4;++n)pads[n].id=200+n;
+    launcher_model_sync_physical_sources(&devices,pads,4);
+    for(int n=0;n<4;++n)require(devices.player_pad_id[n]==200u+n,"restart resolves stable identity instead of old instance");
+    launcher_model_sync_physical_sources(&devices,pads,2);
+    require(!devices.player_pad_id[2] && !devices.player_pad_id[3] && devices.player_pad_id[0]==200,"offline assignments do not steal another identical device");
+    pads[0].identity[0]=0;launcher_model_set_physical_source(&devices,0,&pads[0]);
+    require(!strcmp(devices.s.player_gamepad_identity[0],"manual"),"missing OS identity records manual choice, never a live ID");
+    devices.s.player_gamepad_instance[0]=0;launcher_model_sync_physical_sources(&devices,pads,1);
+    require(!devices.player_pad_id[0],"ambiguous restart requires explicit choice even when another same-model pad remains");
 
     /* Fresh install, default path, and no-op open/close. */
     require(remove("config.ini") == 0, "remove default-path sentinel");

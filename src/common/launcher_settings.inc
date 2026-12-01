@@ -1,4 +1,4 @@
-/* Settings edited by the SNES launcher belong to the launcher, including
+/* Settings edited by the SNES and Wii launchers belong to the launcher, including
  * when an older host returns immediately on Quit. Use the runtime's existing
  * INI keys so direct-ROM / SkipLauncher boots see the same saved preferences.
  * Do not serialize the ABI struct: it also contains transient netplay state
@@ -9,12 +9,13 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef enum { NUMBER, BOOLEAN, TEXT, OUTPUT, VSYNC, SNES_ASPECT } ValueKind;
+typedef enum { NUMBER, BOOLEAN, TEXT, OUTPUT, VSYNC, SNES_ASPECT, VIEW_MODE, RESOLUTION } ValueKind;
 typedef struct {
     const char* section;
     const char* key;
@@ -33,8 +34,29 @@ typedef struct {
     FIELD(section, key, field, BOOLEAN, 0, 1, ALWAYS)
 #define OPTIONAL(section, key, field, kind, lo, hi, cap) \
     FIELD(section, key, field, kind, lo, hi, offsetof(RecompLauncherCGameInfo, cap))
+#define BIND(p, b) \
+    OPTIONAL("BindingsP" #p, "Key" #b, player_key_bind[p-1][b], NUMBER, 0, 517, settings_bindings), \
+    OPTIONAL("BindingsP" #p, "Pad" #b, player_pad_bind[p-1][b], NUMBER, 0, INT_MAX, settings_bindings)
+#define BINDS(p) \
+    BIND(p,0), BIND(p,1), BIND(p,2), BIND(p,3), BIND(p,4), BIND(p,5), \
+    BIND(p,6), BIND(p,7), BIND(p,8), BIND(p,9), BIND(p,10), BIND(p,11), \
+    BIND(p,12), BIND(p,13), BIND(p,14), BIND(p,15), BIND(p,16), BIND(p,17), \
+    BIND(p,18), BIND(p,19), BIND(p,20), BIND(p,21), BIND(p,22), BIND(p,23)
+#define PHYSICAL(p) \
+    FIELD("Controller", "IdentityP" #p, player_gamepad_identity[p-1], TEXT, 0, 0, ALWAYS), \
+    FIELD("Controller", "NameP" #p, player_gamepad_name[p-1], TEXT, 0, 0, ALWAYS)
+#define PLAYER(p) \
+    INT("Controller", "SourceP" #p, player_src[p-1], 0, 2), \
+    INT("GamepadMap", "DeadzoneP" #p, deadzone[p-1], 0, 100), \
+    FIELD("Controller", "GuidP" #p, player_gamepad_guid[p-1], TEXT, 0, 0, ALWAYS)
 
 static const Setting kSettings[] = {
+    /* Host-owned arrays only. Zero is a persisted unbind, not a default. */
+    BINDS(1), BINDS(2), BINDS(3), BINDS(4), BINDS(5), BINDS(6), BINDS(7), BINDS(8),
+    OPTIONAL("HostShortcuts", "Key0", assist_key_bind[0], NUMBER, 0, 517, assist_binding_count),
+    OPTIONAL("HostShortcuts", "Pad0", assist_pad_bind[0], NUMBER, 0, INT_MAX, assist_binding_count),
+    OPTIONAL("HostShortcuts", "Key1", assist_key_bind[1], NUMBER, 0, 517, assist_binding_count),
+    OPTIONAL("HostShortcuts", "Pad1", assist_pad_bind[1], NUMBER, 0, INT_MAX, assist_binding_count),
     INT("Graphics", "WindowScale", window_scale, 1, 8),
     INT("Graphics", "Fullscreen", fullscreen, 0, 2),
     BOOL("Graphics", "IgnoreAspectRatio", ignore_aspect),
@@ -43,6 +65,10 @@ static const Setting kSettings[] = {
     OPTIONAL("Graphics", "Shader", shader_path, TEXT, 0, 0, has_shader),
     OPTIONAL("Graphics", "DisplayAspect", aspect_index, SNES_ASPECT, 0, 2,
              has_snes_display_aspect),
+    OPTIONAL("Graphics", "ViewMode", aspect_index, VIEW_MODE, 0, INT_MAX,
+             num_aspect_labels),
+    OPTIONAL("Graphics", "InternalResolution", internal_resolution, RESOLUTION, -1, INT_MAX,
+             num_internal_resolutions),
     OPTIONAL("Graphics", "FrameBlend", frame_blend, BOOLEAN, 0, 1, has_frame_blend),
     OPTIONAL("Graphics", "VSync", vsync, VSYNC, 1, 3, has_vsync),
     OPTIONAL("Graphics", "Renderer", renderer_id, TEXT, 0, 0, has_renderer),
@@ -63,9 +89,16 @@ static const Setting kSettings[] = {
     INT("GamepadMap", "DeadzoneP2", deadzone[1], 0, 100),
     FIELD("Controller", "GuidP1", player_gamepad_guid[0], TEXT, 0, 0, ALWAYS),
     FIELD("Controller", "GuidP2", player_gamepad_guid[1], TEXT, 0, 0, ALWAYS),
+    PLAYER(3), PLAYER(4), PLAYER(5), PLAYER(6), PLAYER(7), PLAYER(8),
+    PHYSICAL(1), PHYSICAL(2), PHYSICAL(3), PHYSICAL(4),
+    PHYSICAL(5), PHYSICAL(6), PHYSICAL(7), PHYSICAL(8),
 };
 
 #undef OPTIONAL
+#undef BINDS
+#undef BIND
+#undef PHYSICAL
+#undef PLAYER
 #undef BOOL
 #undef INT
 #undef FIELD
@@ -80,12 +113,25 @@ static int equal(const char* a, const char* b) {
 int launcher_settings_supported(const RecompLauncherCGameInfo* game) {
     /* Require the actual profile identity. A capability heuristic must never
      * decide that an unknown console's settings.toml is a SNES INI file. */
-    return game && game->platform && equal(game->platform, "SUPER NINTENDO");
+    return game && game->platform &&
+        (equal(game->platform, "SUPER NINTENDO") ||
+         equal(game->platform, "NINTENDO WII"));
 }
 
 static int offered(const Setting* setting, const RecompLauncherCGameInfo* game) {
+    /* The SNES pixel-aspect vocabulary owns the same field. Custom game views
+     * have their own key, bounded by the choices this build actually offers. */
+    if (setting->kind == VIEW_MODE)
+        return !game->has_snes_display_aspect && game->num_aspect_labels > 0;
+    if (setting->kind == RESOLUTION)
+        return game->has_supersampling && game->num_internal_resolutions > 0 &&
+            game->internal_resolution_values && game->internal_resolution_labels;
     return setting->capability == ALWAYS ||
         *(const int*)((const char*)game + setting->capability) != 0;
+}
+
+static int maximum(const Setting* setting, const RecompLauncherCGameInfo* game) {
+    return setting->kind == VIEW_MODE ? game->num_aspect_labels - 1 : setting->maximum;
 }
 
 static const char* config_path(const RecompLauncherCGameInfo* game) {
@@ -100,7 +146,8 @@ static char* trim(char* text) {
 }
 
 static void read_value(const Setting* setting, char* value,
-                       RecompLauncherCSettings* settings) {
+                       RecompLauncherCSettings* settings,
+                       const RecompLauncherCGameInfo* game) {
     char* field = (char*)settings + setting->offset;
     if (setting->kind == TEXT) {
         /* Empty paths clear the choice; oversize/multiline paths are invalid. */
@@ -130,8 +177,14 @@ static void read_value(const Setting* setting, char* value,
         errno = 0;
         long number = strtol(value, &end, 10);
         if (errno || end == value || *end || number < setting->minimum ||
-            number > setting->maximum) return;
+            number > maximum(setting, game)) return;
         parsed = (int)number;
+    }
+    if (setting->kind == RESOLUTION) {
+        int found = 0;
+        for (int i = 0; i < game->num_internal_resolutions; ++i)
+            if (game->internal_resolution_values[i] == parsed) { found = 1; break; }
+        if (!found) return;
     }
     memcpy(field, &parsed, sizeof(parsed));
 }
@@ -174,7 +227,7 @@ void launcher_settings_load(RecompLauncherCSettings* settings,
                 if (comment) *comment = 0;
                 value = trim(value);
             }
-            read_value(setting, value, settings);
+            read_value(setting, value, settings, game);
             break;
         }
     }
@@ -200,7 +253,13 @@ void launcher_settings_save(const RecompLauncherCSettings* settings,
             memcpy(&current, value, sizeof(current));
             memcpy(&previous, old, sizeof(previous));
             if (current == previous || current < setting->minimum ||
-                current > setting->maximum) continue;
+                current > maximum(setting, game)) continue;
+            if (setting->kind == RESOLUTION) {
+                int found = 0;
+                for (int j = 0; j < game->num_internal_resolutions; ++j)
+                    if (game->internal_resolution_values[j] == current) { found = 1; break; }
+                if (!found) continue;
+            }
             if (setting->kind == OUTPUT) {
                 static const char* const names[] = {"SDL", "SDL-Software", "OpenGL"};
                 value = names[current];

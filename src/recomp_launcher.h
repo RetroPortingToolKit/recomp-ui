@@ -1659,7 +1659,15 @@ struct RecompLauncherCSettings {
      * left on by accident. 0 = off (the default, and what a zero-initialized
      * host predating this field gets). Appended for ABI stability. */
     int  record_replay;
+    /* Stable OS device identity (SHA-256 of model + path/serial), never an
+     * SDL instance number. "manual" requires a fresh explicit selection when
+     * no stable physical identity is available. Empty keeps legacy GUID lookup.
+     * Friendly names remain useful while a saved device is disconnected.
+     * Tail-only extension: existing settings offsets remain unchanged. */
+    char player_gamepad_identity[RECOMP_LAUNCHER_MAX_PLAYERS][65];
+    char player_gamepad_name[RECOMP_LAUNCHER_MAX_PLAYERS][64];
 };
+#define RECOMP_LAUNCHER_HAS_PLAYER_GAMEPAD_IDENTITY 1
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1
 
 /* Largest run-ahead depth the launcher will offer for
@@ -1743,9 +1751,13 @@ typedef void (*RecompLauncherCPrepareProgressFn)(void* ctx, float pct,
                                                  const char* message);
 
 typedef struct RecompLauncherCMemcard {
-    int           valid;          // 128 KB + "MC" magic present
-    int           used_blocks;    // 0..15
+    int           valid;          // host inspection accepted the image
+    int           used_blocks;    // allocation count; legacy PS1 capacity is 15
     unsigned char block_used[15]; // per-block: 1 = occupied
+    /* Zero retains the PS1 layout above. Larger media use used_blocks as an
+     * allocation count and display capacity rather than the PS1 block grid. */
+    int total_blocks;
+    char status[160];
 } RecompLauncherCMemcard;
 
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
@@ -1847,6 +1859,28 @@ typedef struct RecompLauncherCFixedController {
     int* input_gain_db;      // optional host-owned input boost, 0..30 dB
 } RecompLauncherCFixedController;
 
+/* Optional host-backed peripherals. The host owns persistence and device I/O;
+ * the launcher commits a selection only after apply returns success. All
+ * borrowed storage must outlive run_window. A zero-initialized host has no UI. */
+typedef struct {
+    const char* label;
+    int needs_image;
+} RecompLauncherCPeripheralKind;
+typedef struct {
+    int kind;
+    int read_only;
+    char image_path[1024];
+} RecompLauncherCPeripheralConfig;
+typedef struct {
+    const char* label;
+    const RecompLauncherCPeripheralKind* kinds;
+    int num_kinds;
+    RecompLauncherCPeripheralConfig config;
+    int ready; /* host validated; unavailable saved images block Launch */
+    char status[160];
+    char error[256];
+} RecompLauncherCPeripheral;
+
 typedef struct RecompLauncherCGameInfo {
     const char*    name;
     const char*    region;
@@ -1877,8 +1911,8 @@ typedef struct RecompLauncherCGameInfo {
                                           "SUPER NINTENDO". NULL => no subtitle. */
     const char*    theme;              /* built-in theme name: "psx" for the PlayStation look,
                                           NULL/other => default CRT-console theme. */
-    /* config.ini path for hotkeys and SNES launcher settings (surgical edits).
-     * NULL => "config.ini" in cwd (exe-anchored by main). SNES settings are
+    /* config.ini path for hotkeys and SNES/Wii launcher settings (surgical edits).
+     * NULL => "config.ini" in cwd (exe-anchored by main). These settings are
      * loaded and edited keys saved by recomp_launcher_run_window itself on
      * Play, Quit, and Relaunch, even if the host does not write the result.
      * Games pass their --config override here so all edits follow it.
@@ -2580,6 +2614,58 @@ typedef struct RecompLauncherCGameInfo {
      * (callers that predate the field) keeps the profile's count. Appended for
      * ABI stability. */
     int                memcard_slots;
+    /* Optional host-owned card format. Required hosts never use the PS1
+     * formatter. create must refuse existing destinations and return 1 only
+     * after a complete new card was written. All strings/patterns are borrowed. */
+    int                memcard_requires_host;
+    int                memcard_blocks;
+    const char*        memcard_name;
+    const char* const* memcard_patterns;
+    int                memcard_pattern_count;
+    const char*        memcard_description;
+    int (*memcard_create)(const char* path, char* error, size_t error_size);
+
+    /* Optional additional-content pack beside the main game picker. A NULL
+     * callback hides the entire row, including for legacy/multi-disc hosts.
+     * import_dlc runs on the existing prepare worker: return 1 only after
+     * validation/install/persistence succeeds, or 0 and an error message.
+     * The host owns pack identity, native saves, licenses and path persistence;
+     * the launcher never substitutes the DLC path for the boot image. The
+     * callback/context and borrowed filter strings must outlive run_window.
+     * dlc_path/status seed the row from the host's persisted installed state.
+     * NULL patterns use an all-files filter. Zero-init keeps old behavior. */
+    int (*import_dlc)(void* ctx, const char* path, char* error, size_t error_cap);
+    void* dlc_ctx;
+    const char* dlc_path;
+    const char* dlc_status;
+    const char* const* dlc_patterns;
+    int num_dlc_patterns;
+    const char* dlc_filter_desc;
+    /* System-media dashboard: friendly installed identity replaces the raw
+     * boot filename. Browse/import uses the existing prepare worker, without
+     * replacing a working boot path until import succeeds. Folder sources are
+     * optional. This capability does not enable code generation or a wizard. */
+    const char* system_media_title;
+    const char* system_media_status;
+    const char* system_media_note;
+    /* Called on the UI owner, after the prepare worker joins and before the
+     * returned boot image is verified. Safe place to refresh host identity. */
+    void (*system_media_imported)(const char* boot_path);
+    int system_media_folders;
+    /* Optional user-supplied console-key backup path for encrypted NAND
+     * sources without embedded keys. The host owns this mutable buffer. */
+    char* system_media_keys_path;
+    size_t system_media_keys_capacity;
+    /* Code-native channel-grid artwork, for a system launcher rather than a
+     * boxed game. Zero retains the existing per-game boxart behavior. */
+    int channel_grid_art;
+    const char* peripherals_title;
+    RecompLauncherCPeripheral* peripherals;
+    int num_peripherals;
+    int (*peripheral_apply)(void* ctx, int slot,
+                           const RecompLauncherCPeripheralConfig* config,
+                           char* error, size_t error_cap);
+    void* peripheral_ctx;
     /* Optional current native-save target, queried for the selected ROM and
      * staged mod choices before display/import/clear. Borrowed UTF-8 result
      * valid until the next query; null disables save operations. Never opens
@@ -2684,6 +2770,7 @@ void recomp_launcher_set_n64_pak_options(unsigned options, int* choices);
  * are gone with the fields they announced; hosts that tested them simply
  * stop compiling that code.) */
 #define RECOMP_LAUNCHER_HAS_RENDER_PIPELINE 1
+#define RECOMP_LAUNCHER_HAS_DLC_PICKER 1
 #define RECOMP_LAUNCHER_HAS_NETPLAY_MODE_POLICY 1
 #define RECOMP_LAUNCHER_HAS_SNES_DISPLAY_ASPECT 1
 #define RECOMP_LAUNCHER_HAS_IN_SESSION 1
