@@ -1149,6 +1149,19 @@ typedef struct RecompLauncherCModResource {
 static inline int recomp_mod_resource_is_managed(const RecompLauncherCModResource* resource) {
     return resource && strcmp(resource->format, "managed") == 0;
 }
+/* Optional host-defined settings recipes. IDs are stable; empty current ID
+ * means Custom. Apply only the settings owned by the recipe. */
+typedef struct RecompLauncherCModPreset {
+    char id[64];
+    char name[96];
+    char description[512];
+    int editable; /* Nonzero for a user-owned preset. */
+} RecompLauncherCModPreset;
+
+typedef struct RecompLauncherCMsuPack {
+    const char* id;
+    const char* name;
+} RecompLauncherCMsuPack;
 
 typedef struct RecompLauncherCModProvider {
     void* ctx;
@@ -1284,6 +1297,20 @@ typedef struct RecompLauncherCModProvider {
                                    const char* path, const char* image_path,
                                    void (*progress)(void*, float, const char*),
                                    void* progress_user, char* error, size_t error_size);
+    /* Opt-in: all four callbacks and a positive count are required to show
+     * the picker. Existing hosts get no presets or UI by default. Apply is
+     * transactional on failure; normal provider commit persists mod changes. */
+    int (*preset_count)(void* ctx);
+    int (*preset_get)(void* ctx, int index, RecompLauncherCModPreset* out);
+    const char* (*preset_current)(void* ctx, const RecompLauncherCSettings* settings);
+    int (*preset_apply)(void* ctx, const char* id, RecompLauncherCSettings* settings);
+    /* Optional persistent user presets. A NULL id creates a preset from the
+     * supplied name and settings. With an existing id, NULL name preserves
+     * the name and NULL settings preserve the stored mod choices. Failed
+     * operations leave the library and the currently applied mods intact. */
+    int (*preset_store)(void* ctx, const char* id, const char* name,
+                        const RecompLauncherCSettings* settings);
+    int (*preset_delete)(void* ctx, const char* id);
 } RecompLauncherCModProvider;
 #define RECOMP_LAUNCHER_HAS_QUICK_MODS 1
 /* RecompLauncherCModFeature carries forces_vsync_off. */
@@ -1291,6 +1318,145 @@ typedef struct RecompLauncherCModProvider {
 #define RECOMP_LAUNCHER_HAS_WORKER_MOD_COMMIT 1
 #define RECOMP_LAUNCHER_HAS_PREPARED_MOD_COMMIT 1
 #define RECOMP_LAUNCHER_HAS_MOD_PREPARATION_PROGRESS 1
+
+/* ---- opt-in custom content ----------------------------------------------
+ * Games own content formats, conversion, installation and paths. This surface
+ * presents their cached catalog and asynchronous importer; it is independent
+ * of the schema-driven Mods view and never assumes a package format. */
+#define RECOMP_LAUNCHER_HAS_CUSTOM_CONTENT 1
+#define RECOMP_LAUNCHER_CONTENT_ID_MAX 96
+#define RECOMP_LAUNCHER_CONTENT_PATH_MAX 1024
+#define RECOMP_LAUNCHER_HAS_CUSTOM_CONTENT_REVIEW 1
+#define RECOMP_LAUNCHER_CONTENT_REVIEW_MAX_FIELDS 256
+
+typedef struct RecompLauncherCCustomContentType {
+    char id[RECOMP_LAUNCHER_CONTENT_ID_MAX];
+    char label[128];
+    char description[512];
+    /* Comma-separated picker patterns, e.g. "*.json,*.zip". Advisory only:
+     * the host must validate selected input, including folder contents. */
+    char file_patterns[128];
+    char file_description[128];
+    int directory; /* 1 selects a folder; 0 selects a file. */
+} RecompLauncherCCustomContentType;
+
+typedef struct RecompLauncherCCustomContentEntry {
+    char id[RECOMP_LAUNCHER_CONTENT_ID_MAX];
+    char name[128];
+    char kind[96];
+    char description[512];
+    char path[RECOMP_LAUNCHER_CONTENT_PATH_MAX];
+    char status[256];
+    int has_error;
+    /* Optional informational notice; independent of a pack validation error. */
+    char notice[128];
+    char notice_tooltip[1024];
+    int removable;
+} RecompLauncherCCustomContentEntry;
+
+typedef enum RecompLauncherCCustomContentState {
+    RECOMP_CONTENT_IDLE = 0,
+    RECOMP_CONTENT_BUSY = 1,
+    RECOMP_CONTENT_SUCCEEDED = 2,
+    RECOMP_CONTENT_FAILED = 3,
+    RECOMP_CONTENT_NEEDS_INPUT = 4,
+} RecompLauncherCCustomContentState;
+
+typedef struct RecompLauncherCCustomContentStatus {
+    int state; /* RecompLauncherCCustomContentState */
+    int progress; /* -1 indeterminate, otherwise 0..100. */
+    char message[256];
+    char detail[1024];
+} RecompLauncherCCustomContentStatus;
+
+typedef enum RecompLauncherCCustomContentFieldType {
+    RECOMP_CONTENT_FIELD_TEXT = 0,
+    RECOMP_CONTENT_FIELD_CHOICE = 1,
+} RecompLauncherCCustomContentFieldType;
+
+typedef struct RecompLauncherCCustomContentField {
+    char id[RECOMP_LAUNCHER_CONTENT_ID_MAX];
+    char label[128];
+    char description[512];
+    char value[256];
+    int type; /* RecompLauncherCCustomContentFieldType */
+    int option_count; /* CHOICE only; review_option_get copies each option. */
+} RecompLauncherCCustomContentField;
+
+typedef struct RecompLauncherCCustomContentOption {
+    char value[256];
+    char label[256];
+} RecompLauncherCCustomContentOption;
+
+typedef struct RecompLauncherCCustomContentValue {
+    char id[RECOMP_LAUNCHER_CONTENT_ID_MAX];
+    char value[256];
+} RecompLauncherCCustomContentValue;
+
+typedef struct RecompLauncherCCustomContentProvider {
+    void* ctx;
+    const char* description;
+    int (*type_count)(void* ctx);
+    int (*type_get)(void* ctx, int index, RecompLauncherCCustomContentType* out);
+    int (*entry_count)(void* ctx);
+    int (*entry_get)(void* ctx, int index, RecompLauncherCCustomContentEntry* out);
+    /* Return 1 once queued, 0 on rejection (last_error explains why).
+     * Called on the UI thread: copy arguments and start a host-owned worker;
+     * never parse, convert or copy content here. image_path is the launcher's
+     * selected base image, possibly empty, for host identity/conversion gates.
+     * display_name is the user's title only, never a destination path. The
+     * host validates it and uses an independent safe installation identifier.
+     * One job at a time; reject a second start while BUSY or NEEDS_INPUT. */
+    int (*import_start)(void* ctx, const char* type_id, const char* source_path,
+                        const char* image_path, const char* display_name);
+    /* Copy a cached, synchronized snapshot; return 1 on success. Queries and
+     * count/get above run on the UI thread and must remain cheap while a worker
+     * runs. Successful imports update the host's cached installed catalog.
+     * BUSY and NEEDS_INPUT prevent PLAY. Host keeps ctx alive and joins workers before
+     * destroying the provider, including when the launcher window is closed. */
+    int (*import_status)(void* ctx, RecompLauncherCCustomContentStatus* out);
+    /* Optional. Empty entry_id opens the content root; otherwise open the
+     * containing folder for that stable catalog id. Return 1 on success, 0
+     * with last_error on failure. The host owns platform/path decisions. */
+    int (*open_folder)(void* ctx, const char* entry_id);
+    const char* (*last_error)(void* ctx);
+    /* Optional interactive review. Count/get copy cached snapshots and stay
+     * cheap on the UI thread. Publish at most REVIEW_MAX_FIELDS fields before
+     * entering NEEDS_INPUT; keep their identities/schema stable until review
+     * exits. UI copies defaults once and preserves edits during polling and
+     * validation failures. This group is invisible when callbacks are NULL.
+     * CHOICE fields additionally require review_option_get. */
+    int (*review_field_count)(void* ctx);
+    int (*review_field_get)(void* ctx, int index, RecompLauncherCCustomContentField* out);
+    int (*review_option_get)(void* ctx, const char* field_id, int index,
+                             RecompLauncherCCustomContentOption* out);
+    /* Return 1 after copying values and queueing work (set BUSY before return).
+     * Return 0 on validation failure, retain NEEDS_INPUT, and explain through
+     * last_error. Never run conversion or installation on the UI thread. */
+    int (*review_submit)(void* ctx, const RecompLauncherCCustomContentValue* values,
+                         int count);
+    /* Return 1 after cancelling review (publish IDLE before return), 0 with
+     * last_error on failure. Closing the launcher still uses host lifecycle. */
+    int (*review_cancel)(void* ctx);
+    /* Explicit user removal; host protects bundled content and validates paths. */
+    int (*remove_entry)(void* ctx, const char* entry_id);
+} RecompLauncherCCustomContentProvider;
+
+/* Copy live choices so import refreshes never invalidate UI-owned strings. */
+typedef struct RecompLauncherCMusicChoice {
+    char id[96];
+    char name[128];
+} RecompLauncherCMusicChoice;
+typedef struct RecompLauncherCMusicProvider {
+    void* ctx;
+    int (*choice_count)(void* ctx);
+    int (*choice_get)(void* ctx, int index, RecompLauncherCMusicChoice* out);
+    const char* (*selected)(void* ctx);
+    int (*select)(void* ctx, const char* id);
+    const char* description;
+    const char* import_type_id;
+    const char* folder_type_id;
+} RecompLauncherCMusicProvider;
 
 // Plain-C mirror of the launcher's internal settings (bools as int).
 struct RecompLauncherCSettings {
@@ -1659,6 +1825,9 @@ struct RecompLauncherCSettings {
      * left on by accident. 0 = off (the default, and what a zero-initialized
      * host predating this field gets). Appended for ABI stability. */
     int  record_replay;
+    /* Host-defined bundled MSU pack ID; empty means the custom path above.
+     * Only used by hosts supplying GameInfo.msu1_packs. */
+    char msu1_pack[64];
 };
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1
 
@@ -2661,6 +2830,19 @@ typedef struct RecompLauncherCGameInfo {
     /* Named shortcut rows whose keyboard editor is owned elsewhere. */
     unsigned assist_key_disabled_mask;
     const RecompLauncherCCartridgeLibrary *cartridge_library;
+    /* Optional bundled soundtracks. NULL/0 retains the folder-only MSU UI.
+     * Hosts own defaults, persistence, paths and music adapters. Custom is
+     * appended by the UI and preserves Settings.msu1_dir when switching. */
+    const RecompLauncherCMsuPack* msu1_packs;
+    int num_msu1_packs;
+    /* Opt-in host-managed discovery. The host resolves installed music; an
+     * optional managed_music provider adds live choices and import shortcuts.
+     * Without it show only the checkbox/note. Zero keeps the legacy picker. */
+    int msu1_managed;
+    /* NULL hides Custom Content. Opt-in is per game, independent of Mods;
+     * all provider strings and ctx must outlive the launcher call. */
+    const RecompLauncherCCustomContentProvider* custom_content;
+    const RecompLauncherCMusicProvider* managed_music;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
 
