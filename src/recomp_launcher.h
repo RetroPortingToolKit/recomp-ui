@@ -2646,7 +2646,11 @@ typedef struct RecompLauncherCGameInfo {
     /* Named shortcut rows whose keyboard editor is owned elsewhere. */
     unsigned assist_key_disabled_mask;
     const RecompLauncherCCartridgeLibrary *cartridge_library;
+    /* Optional native cartridge-save byte count; zero accepts any nonempty
+     * raw save. A host can reject truncated/container exports before copying. */
+    size_t native_save_bytes;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
 
 enum {
