@@ -991,6 +991,18 @@ if(BUILD_TESTING)
     add_test(NAME recomp-ui-3do-profile COMMAND $<TARGET_FILE:recomp-ui-3do-profile-test>)
     set_tests_properties(recomp-ui-3do-profile PROPERTIES TIMEOUT 0)
 
+    add_executable(recomp-ui-pad-binds-clear-test
+        tests/pad_binds_explicit_clear_test.c src/common/launcher_input.c
+        src/common/pad_binds.c)
+    target_include_directories(recomp-ui-pad-binds-clear-test PRIVATE src src/common)
+    target_compile_definitions(recomp-ui-pad-binds-clear-test PRIVATE ${RUI_SDL_DEFS})
+    target_link_libraries(recomp-ui-pad-binds-clear-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(NAME recomp-ui-pad-binds-clear
+             COMMAND $<TARGET_FILE:recomp-ui-pad-binds-clear-test>
+                     "${CMAKE_CURRENT_BINARY_DIR}/pad-binds-clear-input.ini")
+    set_tests_properties(recomp-ui-pad-binds-clear PROPERTIES ENVIRONMENT
+        "SDL_JOYSTICK_HIDAPI=0;SDL_JOYSTICK_RAWINPUT=0;SDL_JOYSTICK_WGI=0;SDL_XINPUT_ENABLED=0;SDL_DIRECTINPUT_ENABLED=0")
+
     add_executable(recomp-ui-assist-pad-capture-test
         tests/launcher_assist_pad_capture_test.c
         src/common/launcher_model.c
