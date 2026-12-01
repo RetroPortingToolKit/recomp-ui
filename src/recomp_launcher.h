@@ -2851,7 +2851,7 @@ typedef struct RecompLauncherCHostControls {
     const char *(*field_changed)(void *ctx, int field_index);
     int (*get_input)(void *ctx, RecompLauncherCHostInput *out);
     int (*set_input)(void *ctx, const RecompLauncherCHostInput *selection);
-    int legacy_xinput;
+    int legacy_xinput; /* Reserved for ABI compatibility; numbered slots are no longer offered. */
     int show_audio_enable;
     int hide_skip_launcher;
 } RecompLauncherCHostControls;
