@@ -462,6 +462,7 @@ void launcher_model_init(LauncherModel* m,
         m->sram_path            = game->sram_path;
         m->native_save_path_cb  = game->native_save_path;
         m->native_save_path_ctx = game->native_save_path_ctx;
+        m->native_save_bytes    = game->native_save_bytes;
         m->has_solar_sensor     = game->has_solar_sensor != 0;
     m->in_session           = game->in_session != 0;
     m->has_mouse_button_binds = game->has_mouse_button_binds != 0;
@@ -874,10 +875,19 @@ void launcher_model_init(LauncherModel* m,
     // ---- infer the SystemProfile this game belongs to (panel composition +
     // per-system specs) from the ABI caps launcher_profile_apply() already set ----
     m->profile = launcher_system_infer(game);
+    if (game && m->settings_bindings && game->virtual_button_labels &&
+        game->virtual_button_count > 0 && m->profile &&
+        !m->profile->controller.mode_count) {
+        m->virtual_button_labels = game->virtual_button_labels;
+        m->virtual_button_count = clampi(game->virtual_button_count, 0,
+            LNG_MAX_BUTTONS - m->profile->controller.button_count);
+    }
     m->has_start_from = m->profile && ((const SystemProfile*)m->profile)->start_from;
     m->start_count = 0;
     m->start_selected = -1;
-    if (m->profile && m->profile->controller.max_players > 0) {
+    if (game && game->native_player_count > 0) {
+        m->player_count = clampi(game->native_player_count, 1, LNG_MAX_PLAYERS);
+    } else if (m->profile && m->profile->controller.max_players > 0) {
         /* num_players is a per-game capability, while max_players is the
          * console ceiling. Raising the ABI storage width must never make a
          * two-player game/system expose extra controller or lobby seats. */
@@ -1245,7 +1255,7 @@ void launcher_model_init(LauncherModel* m,
     // gets a placeholder — kP1Defaults only names the SNES-shaped first 12.
     {
         const SystemProfile* prof = (const SystemProfile*)m->profile;
-        int bc = prof ? prof->controller.button_count : LNG_BTN_COUNT;
+        int bc = (prof ? prof->controller.button_count : LNG_BTN_COUNT) + m->virtual_button_count;
         if (bc > LNG_MAX_BUTTONS) bc = LNG_MAX_BUTTONS;
         for (int b = 0; b < bc; ++b) {
             safe_copy(m->binds[0][b], sizeof(m->binds[0][b]),
@@ -4879,8 +4889,31 @@ const char* launcher_model_native_save_path(const LauncherModel* m) {
 void launcher_model_import_sram(LauncherModel* m, const char* src) {
     const char* path = launcher_model_native_save_path(m);
     if (!path || !path[0] || !src || !src[0]) return;
-    if (!strcmp(src, path)) return;
-    if (!lm_import_file_atomic(src, path)) return;
+    if (!strcmp(src, path)) {
+        safe_copy(m->sram_status, sizeof(m->sram_status), "That file is already the current save.");
+        return;
+    }
+    // A host that knows its native save size refuses truncated saves and
+    // emulator containers before anything is staged or backed up.
+    const long length = launcher_native_save_size(src);
+    if (length <= 0 || (m->native_save_bytes && (size_t)length != m->native_save_bytes)) {
+        if (m->native_save_bytes)
+            snprintf(m->sram_status, sizeof(m->sram_status),
+                     "Save import rejected: %ld bytes; expected %zu native save bytes.",
+                     length, m->native_save_bytes);
+        else
+            safe_copy(m->sram_status, sizeof(m->sram_status), "Save import rejected: the file is empty or unreadable.");
+        fprintf(stderr, "[launcher:save-import] rejected source=\"%s\" target=\"%s\" bytes=%ld expected=%zu\n",
+                src, path, length, m->native_save_bytes);
+        return;
+    }
+    if (!lm_import_file_atomic(src, path)) {
+        safe_copy(m->sram_status, sizeof(m->sram_status), "Could not import the save; the existing save was kept.");
+        fprintf(stderr, "[launcher:save-import] failed source=\"%s\" target=\"%s\"\n", src, path);
+        return;
+    }
+    snprintf(m->sram_status, sizeof(m->sram_status), "Imported %ld native save bytes.", length);
+    fprintf(stderr, "[launcher:save-import] imported source=\"%s\" target=\"%s\" bytes=%ld\n", src, path, length);
 }
 
 void launcher_model_clear_sram(LauncherModel* m) {
@@ -5370,9 +5403,19 @@ int launcher_model_active_button_count(const LauncherModel* m, int player) {
                 break;
             }
     }
+    bc += m->virtual_button_count;
     if (bc > LNG_MAX_BUTTONS) bc = LNG_MAX_BUTTONS;
     if (bc < 0) bc = 0;
     return bc;
+}
+const char* launcher_model_button_label(const LauncherModel* m, int button) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (!prof || button < 0) return "?";
+    int base = prof->controller.button_count;
+    if (button < base) return prof->controller.buttons[button].label;
+    button -= base;
+    return button < m->virtual_button_count && m->virtual_button_labels[button]
+        ? m->virtual_button_labels[button] : "?";
 }
 
 int launcher_model_mouse_source_available(const LauncherModel* m) {
@@ -5571,7 +5614,7 @@ void launcher_model_begin_capture(LauncherModel* m, int b) {
 }
 void launcher_model_begin_capture_slot(LauncherModel* m, int b, int slot) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
-    int bc = prof ? prof->controller.button_count : LNG_BTN_COUNT;
+    int bc = (prof ? prof->controller.button_count : LNG_BTN_COUNT) + m->virtual_button_count;
     if (bc > LNG_MAX_BUTTONS) bc = LNG_MAX_BUTTONS;
     if (b < 0 || b >= bc) return;
     m->hk_capturing  = false;
