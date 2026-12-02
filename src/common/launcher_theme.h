@@ -45,7 +45,7 @@ typedef struct {
     float row_height;
     float font_body, font_title, font_small;
     float focus_ring_width;
-    int   background_style; // 0=plain,1=original procedural PS2 towers
+    int   background_style; // 0=plain,1=original procedural PS2 towers,2=PSP waves,3=Dreamcast spiral
     int   scanlines;      // 1 = draw the CRT scanline overlay, 0 = flat (e.g. PSX)
 } LauncherTheme;
 
@@ -369,6 +369,30 @@ static inline LauncherTheme launcher_theme_saturn(void) {
     return t;
 }
 
+// Dreamcast: smoked silver, warm orange and translucent cards. Keep readable
+// text and semantic status colors while the background carries the identity.
+static inline LauncherTheme launcher_theme_dreamcast(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(.055f, .064f, .080f, 1);
+    t.background2     = lng_rgba(.145f, .155f, .180f, 1);
+    t.panel           = lng_rgba(.115f, .130f, .155f, .91f);
+    t.panel_hovered   = lng_rgba(.190f, .210f, .245f, .96f);
+    t.control         = lng_rgba(.195f, .215f, .250f, .95f);
+    t.control_hovered = lng_rgba(.265f, .285f, .325f, 1);
+    t.border          = lng_rgba(.520f, .555f, .610f, .43f);
+    t.accent          = lng_rgba(1.0f, .365f, .145f, 1);
+    t.accent_dim      = lng_rgba(.900f, .290f, .080f, 1);
+    t.accent_text     = lng_rgba(.075f, .025f, .015f, 1);
+    t.accent2         = lng_rgba(1.0f, .690f, .480f, 1);
+    t.text            = lng_rgba(.960f, .965f, .980f, 1);
+    t.text_muted      = lng_rgba(.680f, .720f, .785f, 1);
+    t.focus_ring      = lng_rgba(.500f, .800f, 1.0f, 1);
+    t.scanlines = 0;
+    t.background_style = 3;   // quiet animated spiral behind the cards
+    t.radius_lg = 16;
+    return t;
+}
+
 static inline LauncherTheme launcher_theme_by_name(const char* name) {
     if (name && strcmp(name, "saturn") == 0)
         return launcher_theme_saturn();
@@ -380,6 +404,9 @@ static inline LauncherTheme launcher_theme_by_name(const char* name) {
         return launcher_theme_cdi();
 
     if(name && name[0]=='p' && name[1]=='s' && name[2]=='2' && !name[3]) return launcher_theme_ps2();
+    if (name && (!strcmp(name, "dreamcast") || !strcmp(name, "DREAMCAST") ||
+                 !strcmp(name, "dc")))
+        return launcher_theme_dreamcast();
     if (name && (name[0] == 'p' || name[0] == 'P') &&
         (name[1] == 's' || name[1] == 'S'))
         return launcher_theme_psx();

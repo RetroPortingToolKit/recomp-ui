@@ -39,6 +39,7 @@
 #include "consoles/gb/gb_profile.h"
 #include "consoles/nds/nds_profile.h"
 #include "consoles/3ds/3ds_profile.h"
+#include "consoles/dreamcast/dreamcast_profile.h"
 #include "consoles/vb/vb_profile.h"
 #include "consoles/cdi/cdi_profile.h"
 #include "consoles/3do/3do_profile.h"
@@ -77,6 +78,7 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_psp(name)) return &kSystemProfilePsp;
     if (launcher_console_is_saturn(name)) return &kSystemProfileSaturn;
     if (launcher_console_is_ps2(name)) return &kSystemProfilePs2;
+    if (lps_streq_ci(name, "dreamcast-bios")) return &kSystemProfileDreamcastBios;
     if (launcher_console_is_psx(name))  return &kSystemProfilePsx;
     if (launcher_console_is_snes(name)) return &kSystemProfileSnes;
     if (launcher_console_is_gba(name))  return &kSystemProfileGba;
@@ -89,6 +91,7 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_3ds(name))  return &kSystemProfile3ds;
     if (launcher_console_is_cdi(name))  return &kSystemProfileCdi;
     if (launcher_console_is_3do(name))  return &kSystemProfile3do;
+    if (launcher_console_is_dreamcast(name)) return &kSystemProfileDreamcast;
     if (lps_streq_ci(name, "smsgg") || lps_streq_ci(name, "sms") || lps_streq_ci(name, "gg"))
         return &kSystemProfile_smsgg;
     if (lps_streq_ci(name, "vb") || lps_streq_ci(name, "virtualboy")) return &kSystemProfile_vb;
@@ -109,6 +112,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform, "PLAYSTATION VITA")) return &kSystemProfileVita;
         if (lps_streq_ci(gi->platform, "PSP")) return &kSystemProfilePsp;
         if (lps_streq_ci(gi->platform, "PLAYSTATION 2")) return &kSystemProfilePs2;
+        if (lps_streq_ci(gi->platform, "DREAMCAST BIOS")) return &kSystemProfileDreamcastBios;
         if (lps_streq_ci(gi->platform, "PLAYSTATION"))       return &kSystemProfilePsx;
         if (lps_streq_ci(gi->platform, "SUPER NINTENDO"))    return &kSystemProfileSnes;
         if (lps_streq_ci(gi->platform, "NINTENDO 64"))       return &kSystemProfileN64;
@@ -135,6 +139,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform, "3DO"))               return &kSystemProfile3do;
         if (lps_streq_ci(gi->platform, "MASTER SYSTEM") ||
             lps_streq_ci(gi->platform, "GAME GEAR"))         return &kSystemProfile_smsgg;
+        if (lps_streq_ci(gi->platform, "SEGA DREAMCAST"))    return &kSystemProfileDreamcast;
         if (lps_streq_ci(gi->platform, "VIRTUAL BOY"))       return &kSystemProfile_vb;
     }
     if (gi && (gi->pad_mode_supported || gi->has_window_size || gi->has_renderer ||

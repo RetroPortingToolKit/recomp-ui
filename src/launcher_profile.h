@@ -42,6 +42,7 @@
 #include "consoles/3do/3do_profile.h"
 #include "consoles/vb/vb_profile.h"
 #include "consoles/saturn/saturn_profile.h"
+#include "consoles/dreamcast/dreamcast_profile.h"
 #include <string.h>
 
 #ifdef __cplusplus
@@ -88,6 +89,7 @@ static inline int launcher_profile_apply(const char* name, RecompLauncherCGameIn
     if (launcher_console_is_nds(name))  { launcher_profile_apply_nds(gi);  return 1; }
     if (launcher_console_is_3ds(name))  { launcher_profile_apply_3ds(gi);  return 1; }
     if (launcher_console_is_3do(name))  { launcher_profile_apply_3do(gi);  return 1; }
+    if (launcher_console_is_dreamcast(name)) { launcher_profile_apply_dreamcast(gi); return 1; }
 
     // --- other systems: identity now, capabilities refined as each is built --
     if (lpr_is(name, "smsgg") || lpr_is(name, "sms") || lpr_is(name, "gg")) {
