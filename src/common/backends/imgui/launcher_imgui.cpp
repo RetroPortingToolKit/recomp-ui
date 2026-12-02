@@ -3417,24 +3417,21 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
     char fallback[32];
     snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), slot + 1);
     // The optional members (RecompLauncherCCardPaths.enable_switch, inspect)
-    // add what the PlayStation card screen has: the Enabled switch before
-    // the card's name, the name in the accent colour while enabled, the used
-    // count beside it, and the rest of the slot dimmed while disabled (still
-    // usable, so a slot can be set up while off); then the usage bar and the
-    // host's status line. A host without them draws exactly as before.
+    // A switched slot gets the same section heading as the player panel.
+    // Enabled sits below it and disconnects the card without forgetting its
+    // path. The dimmed contents remain editable while off. Hosts without the
+    // optional switch retain their path-only presentation and Eject action.
     const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
     const bool enabled = launcher_model_host_card_enabled(m, slot) != 0;
     const bool inspected = m->host_card_inspected[slot];
     const RecompLauncherCCardInfo& info = m->host_card_info[slot];
     if (has_switch) {
+        eyebrow(spec.label ? spec.label : fallback);
         ImGui::BeginDisabled(m->in_session);
         bool enabled_box = enabled;
         if (ImGui::Checkbox(ui_text("Enabled"), &enabled_box))
             launcher_model_toggle_host_card(m, slot);
         ImGui::EndDisabled();
-        ImGui::SameLine(0, px(16.0f));
-        ImGui::TextColored(col(enabled ? th.accent : th.text_muted), "%s",
-                           spec.label ? spec.label : fallback);
     } else {
         ImGui::TextUnformatted(spec.label ? spec.label : fallback);
     }
@@ -3484,11 +3481,13 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
             });
         }
     }
-    ImGui::SameLine(0, px(th.spacing_sm));
-    ImGui::BeginDisabled(!m->s.memcard_path[slot][0]);
-    if (ImGui::Button(ui_text("Eject")))
-        (void)launcher_model_select_card_path(m, slot, "", 0);
-    ImGui::EndDisabled();
+    if (!has_switch) {
+        ImGui::SameLine(0, px(th.spacing_sm));
+        ImGui::BeginDisabled(!m->s.memcard_path[slot][0]);
+        if (ImGui::Button(ui_text("Eject")))
+            (void)launcher_model_select_card_path(m, slot, "", 0);
+        ImGui::EndDisabled();
+    }
     ImGui::EndDisabled();
     if (has_switch) ImGui::PopStyleVar();
     if (m->in_session)

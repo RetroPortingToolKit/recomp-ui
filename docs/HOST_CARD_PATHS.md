@@ -30,16 +30,20 @@ does not manufacture blank bytes, infer capacity, or modify a card itself.
 Two appended members bring the PlayStation card screen's meanings to this mode.
 A host that leaves both zero gets exactly the behaviour above.
 
-- `enable_switch` (nonzero): each slot shows the Enabled switch before its name.
+- `enable_switch` (nonzero): each slot has a section heading matching the player
+  panel, with the Enabled switch underneath.
   The state is `Settings.memcard_enabled[slot]` with that field's encoding (in:
   1 on, -1 off, 0 unset = on; read it back as `> 0`). Three states, as on the
   PlayStation screen: enabled with a card (the guest sees the card); disabled
   (the path is kept, the slot is dimmed but still editable, the host presents no
-  card to the guest); empty (no path: the host's `empty_label` meaning). Eject
-  clears the path and leaves the switch alone. The switch is locked in session.
+  card to the guest); empty (no path: the host's `empty_label` meaning). The
+  switch disconnects the card in place of an Eject button. Browse and New remain
+  usable while off. Hosts without a switch retain Eject to clear the path.
+  The switch is locked in session.
 - `inspect`: reads the card at a non-empty path and fills `RecompLauncherCCardInfo`
   (`valid`, `capacity`, `used`, `status`). Return 0 when filled; nonzero when the
-  host has nothing to report. The slot draws `used / capacity` beside its name, a
+  host has nothing to report. The slot draws `used / capacity` beside its switch
+  (or its name when there is no switch), a
   usage bar and the status line (in the warning colour when invalid). An enabled
   slot whose card is invalid disables PLAY, and PLAY's tooltip gives the status.
   A disabled or empty slot never blocks. It runs at launcher start, after each
