@@ -14,6 +14,10 @@ static unsigned r4_start_configuration;
 static unsigned long long r4_start_deadline;
 static RecompLauncherCNetplayChatMessage r4_chat[64];
 static unsigned r4_chat_head,r4_chat_count,r4_chat_sequence;
+/* room4_mod_sync: the set the host last published, the set a guest last took. */
+static char r4_host_set[RNET_LAN_LOBBY_MOD_SET_MAX];
+static char r4_adopted_set[RNET_LAN_LOBBY_MOD_SET_MAX];
+static int r4_adopt_failed;
 static int room4_active(void){return r4_active;}
 static int room4_host_role(void){return r4_host;}
 static const RNetLanRoom* room4_state(void){return r4_peer?rnet_lan_room_state(r4_peer):&r4_last;}
@@ -66,6 +70,7 @@ static int room4_leave(void) {
   r4_gate_configuration=0;r4_gate_ready=-1;
   r4_start_configuration=0;r4_start_deadline=0;
   r4_chat_head=r4_chat_count=r4_chat_sequence=0;
+  r4_host_set[0]=r4_adopted_set[0]=0;r4_adopt_failed=0;
   memset(r4_password,0,sizeof(r4_password));return 0;
 }
 static int room4_open(int report) {
@@ -113,6 +118,41 @@ static int room4_join(void* ctx,const char* id,const char* password,char* bind) 
   if(room4_open(1)){room4_leave();return -1;}
   snprintf(g_resume_endpoint,sizeof(g_resume_endpoint),"%s",r4_endpoint);return 0;
 }
+/* Mods in a three- or four-player LAN room, the same model as every other
+ * room (mod_set_sync_step): the host says which mods are on, each guest takes
+ * that set for the session, and the only failure is a dependency a guest
+ * lacks (an imported ROM or patch), which keeps that guest not ready.
+ *   host:  republish whenever its effective set changes, so the room never
+ *          carries the set it was created with after the host has moved on;
+ *   guest: adopt the room's set once per distinct set (adopt_set is a
+ *          temporary session selection; the player's own returns afterwards).
+ * room4_launch_gate then readies a guest only when its set matches. */
+static void room4_mod_sync(void) {
+  const RNetLanRoom* room=room4_state();char text[1024],wire[RNET_LAN_LOBBY_MOD_SET_MAX],want[1024],reason[160];int need;
+  if(!r4_peer || !g_mods || room->starting)return;
+  if(r4_host) {
+    if(!g_mods->effective_set)return;
+    need=g_mods->effective_set(g_mods->ctx,text,(uint32_t)sizeof(text));
+    if(need<=0 || need>=(int)sizeof(text) || mod_set_to_wire(text,wire,sizeof(wire))!=0)return;
+    if(!strcmp(wire,room->mod_set) || !strcmp(wire,r4_host_set))return;
+    snprintf(r4_host_set,sizeof(r4_host_set),"%s",wire);
+    if(rnet_lan_room_set_caps(r4_peer,room->input_delay,room->rollback,room->input_prediction,room->session_variant,wire)==0)
+      fprintf(stderr,"netplay: mod configuration changed - republishing to the LAN room\n");
+    else r4_host_set[0]=0;
+    return;
+  }
+  if(!room->mod_set[0] || !strcmp(r4_adopted_set,room->mod_set))return;
+  snprintf(r4_adopted_set,sizeof(r4_adopted_set),"%s",room->mod_set);r4_adopt_failed=0;
+  if(mod_set_from_wire(room->mod_set,want,sizeof(want))!=0){r4_adopt_failed=1;return;}
+  reason[0]=0;
+  if(g_mods->check_set && g_mods->check_set(g_mods->ctx,want,reason,(uint32_t)sizeof(reason))==0)return;
+  if(g_mods->adopt_set && g_mods->adopt_set(g_mods->ctx,want,reason,(uint32_t)sizeof(reason))==0) {
+    fprintf(stderr,"netplay: matched the host's mod configuration:\n%s",want);
+  } else {
+    r4_adopt_failed=1;
+    fprintf(stderr,"netplay: cannot match the host's mod set: %s\n",reason[0]?reason:"(no reason given)");
+  }
+}
 static void room4_pump(void* ctx) {
   int status;cb_pump(ctx);if(!r4_active)return;
   if(r4_reopen && !r4_peer) {
@@ -124,7 +164,7 @@ static void room4_pump(void* ctx) {
   }
   if(!r4_peer)return;status=rnet_lan_room_pump(r4_peer);
   if(status<0){room4_error(status);return;}
-  r4_last=*rnet_lan_room_state(r4_peer);room4_publish();
+  r4_last=*rnet_lan_room_state(r4_peer);room4_publish();room4_mod_sync();
   if(r4_start_configuration) {
     if(r4_last.configuration!=r4_start_configuration || host_now_ms()>=r4_start_deadline) {
       r4_start_configuration=0;
@@ -194,6 +234,8 @@ static void room4_launch_gate(void* ctx,int can_launch) {
   else if(mod_set_from_wire(room->mod_set,want,sizeof(want))!=0)ready=0;
   if(g_mods && g_mods->check_set)ready=ready && g_mods->check_set(g_mods->ctx,want,reason,sizeof(reason))==0;
   else if(room->mod_set[0])ready=0;
+  /* The host's set could not be taken (a dependency this peer lacks): say so. */
+  if(!ready && r4_adopt_failed && !r4_host)snprintf(g_runtime_error,sizeof(g_runtime_error),"mod_set_mismatch");
   /* One reliable request per policy/configuration change: repeated frames
    * must not replace a pending seat-move request or flood the room. */
   if(ready!=r4_gate_ready || room->configuration!=r4_gate_configuration) {
