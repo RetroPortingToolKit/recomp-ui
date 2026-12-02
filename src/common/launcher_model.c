@@ -462,6 +462,7 @@ void launcher_model_init(LauncherModel* m,
         m->sram_path            = game->sram_path;
         m->native_save_path_cb  = game->native_save_path;
         m->native_save_path_ctx = game->native_save_path_ctx;
+        m->native_save_bytes    = game->native_save_bytes;
         m->has_solar_sensor     = game->has_solar_sensor != 0;
     m->in_session           = game->in_session != 0;
     m->has_mouse_button_binds = game->has_mouse_button_binds != 0;
@@ -570,6 +571,7 @@ void launcher_model_init(LauncherModel* m,
         m->disc_verify_cb       = game->disc_verify;      // real disc verdict (PSX), or NULL
         m->import_sbi_cb        = game->import_sbi;
         m->card_manager = game->card_manager;
+        m->card_paths = game->card_paths;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->bios_verify_cb       = game->bios_verify;
         m->persist_setup_cb     = game->persist_setup;
@@ -4420,7 +4422,62 @@ uint16_t launcher_model_memcard_blocks_used(const LauncherModel* m, int slot) {
     return (uint16_t)(slot == 0 ? 0x0025u : 0x0009u);
 }
 
+int launcher_model_host_card_slot_count(const LauncherModel* m) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    const RecompLauncherCCardPaths* paths = m ? m->card_paths : NULL;
+    if (!prof || prof->save.kind != SAVE_HOST_MEMCARD || !paths || !paths->slots ||
+        !paths->validate || paths->slot_count < 1 || paths->slot_count > 2) return 0;
+    return paths->slot_count;
+}
+
+int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
+                                    int create) {
+    if (!m || slot < 0 || slot > 1) return 0;
+    char* error = m->card_path_error[slot];
+    const size_t cap = sizeof(m->card_path_error[slot]);
+    error[0] = 0;
+    if (slot >= launcher_model_host_card_slot_count(m)) {
+        safe_copy(error, cap, "Host memory-card paths are unavailable.");
+        return 0;
+    }
+    if (m->in_session) {
+        safe_copy(error, cap, "Close the game before changing memory cards.");
+        return 0;
+    }
+    if (!path) path = "";
+    if (strlen(path) >= sizeof(m->s.memcard_path[slot])) {
+        safe_copy(error, cap, "The memory-card path is too long.");
+        return 0;
+    }
+    const RecompLauncherCCardPaths* paths = m->card_paths;
+    int refused = 0;
+    if (create) {
+        if (!paths->create || !path[0]) {
+            safe_copy(error, cap, "Creating memory cards is unavailable.");
+            return 0;
+        }
+        refused = paths->create(paths->ctx, slot, path, error, cap);
+        error[cap - 1] = 0;
+    }
+    if (!refused) {
+        refused = paths->validate(paths->ctx, slot, path, error, cap);
+        error[cap - 1] = 0;
+    }
+    if (refused) {
+        if (!error[0]) safe_copy(error, cap, "The host rejected this memory card.");
+        return 0;
+    }
+    safe_copy(m->s.memcard_path[slot], sizeof(m->s.memcard_path[slot]), path);
+    error[0] = 0;
+    return 1;
+}
+
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (prof && prof->save.kind == SAVE_HOST_MEMCARD) {
+        (void)launcher_model_select_card_path(m, slot, path, 0);
+        return;
+    }
     if (slot < 0 || slot > 1) return;
     safe_copy(m->s.memcard_path[slot], sizeof(m->s.memcard_path[slot]), path ? path : "");
     // A newly browsed-in card is not known to be blank; only
@@ -4534,6 +4591,8 @@ int launcher_model_dashboard_tabbed(const LauncherModel* m) {
 int launcher_model_card_tabs(const LauncherModel* m) {
     if (!launcher_model_dashboard_tabbed(m)) return 0;
     const SystemProfile* prof = (const SystemProfile*)m->profile;
+    if (prof->save.kind == SAVE_HOST_MEMCARD)
+        return launcher_model_host_card_slot_count(m);
     if (prof->save.kind != SAVE_MEMCARD) return 0;
     return launcher_model_memcard_slot_count(
         m, prof->save.slots > 0 && prof->save.slots <= 2 ? prof->save.slots : 2);
@@ -4585,6 +4644,11 @@ void launcher_model_toggle_virtual_stylus(LauncherModel* m) {
 }
 
 void launcher_model_new_memcard(LauncherModel* m, int slot, const char* path) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (prof && prof->save.kind == SAVE_HOST_MEMCARD) {
+        (void)launcher_model_select_card_path(m, slot, path, 1);
+        return;
+    }
     if (slot < 0 || slot > 1 || !path || !path[0]) return;
     if (recompui_memcard_format_file(path) != 0) return;  // I/O failure: leave as-is
     launcher_model_set_memcard_path(m, slot, path);
@@ -4635,11 +4699,28 @@ int launcher_model_tpak_blocking_port(const LauncherModel* m) {
     if (!m || !m->require_tpak_files || m->in_session) return -1;
     const int ports = launcher_model_pak_ports(m);
     for (int port = 0; port < ports; ++port) {
+        /* With a cartridge library the card offers No Cartridge: a Transfer
+         * Pak with no cartridge is a valid choice, and needs no save. */
+        if (m->cartridge_library && !m->s.tpak_rom_path[port][0]) continue;
         if (launcher_model_tpak_enabled(m, port) &&
-            (!m->tpak_rom_readable[port] || !m->tpak_save_readable[port]))
+            (!m->tpak_rom_readable[port] || !m->tpak_save_readable[port] ||
+             (m->tpak_inspected[port] && (m->tpak_info[port].rom_refused || m->tpak_info[port].save_refused))))
             return port;
     }
     return -1;
+}
+
+/* The host's verdict on a file the player is about to set: 1 refused (the
+ * slot keeps its file and shows why), 0 taken. */
+static int lm_tpak_refused(LauncherModel* m, int slot, const char* rom, const char* save) {
+    m->tpak_refusal[slot][0] = '\0';
+    if (!m->tpak_inspect_cb || !rom || !rom[0]) return 0;
+    RecompLauncherCTpak out; memset(&out, 0, sizeof(out));
+    if (!m->tpak_inspect_cb(rom, save && save[0] ? save : NULL, &out)) return 0;
+    if (!out.rom_refused && !(save && save[0] && out.save_refused)) return 0;
+    safe_copy(m->tpak_refusal[slot], sizeof(m->tpak_refusal[slot]),
+              out.refusal[0] ? out.refusal : "This file cannot be used here.");
+    return 1;
 }
 
 // How many controller ports on this system carry an accessory (pak) slot.
@@ -4679,6 +4760,7 @@ int launcher_model_pak_ports(const LauncherModel* m) {
 
 void launcher_model_set_tpak_rom(LauncherModel* m, int slot, const char* path) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    if (path && path[0] && lm_tpak_refused(m, slot, path, NULL)) return;
     if (m->require_tpak_files && m->s.tpak_rom_path[slot][0] &&
         strcmp(m->s.tpak_rom_path[slot], path ? path : "") != 0)
         m->s.tpak_save_path[slot][0] = '\0';
@@ -4689,6 +4771,7 @@ void launcher_model_set_tpak_rom(LauncherModel* m, int slot, const char* path) {
 
 void launcher_model_clear_tpak(LauncherModel* m, int slot) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    m->tpak_refusal[slot][0] = '\0';
     m->s.tpak_rom_path[slot][0]  = '\0';
     m->s.tpak_save_path[slot][0] = '\0';
     m->s.tpak_enabled[slot] = 0;
@@ -4697,6 +4780,8 @@ void launcher_model_clear_tpak(LauncherModel* m, int slot) {
 
 void launcher_model_set_tpak_save(LauncherModel* m, int slot, const char* path) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    if (path && path[0] && lm_tpak_refused(m, slot, m->s.tpak_rom_path[slot], path)) return;
+    if (!path || !path[0]) m->tpak_refusal[slot][0] = '\0';
     safe_copy(m->s.tpak_save_path[slot], sizeof(m->s.tpak_save_path[slot]), path ? path : "");
     lm_inspect_tpak(m, slot);
 }
@@ -4879,8 +4964,31 @@ const char* launcher_model_native_save_path(const LauncherModel* m) {
 void launcher_model_import_sram(LauncherModel* m, const char* src) {
     const char* path = launcher_model_native_save_path(m);
     if (!path || !path[0] || !src || !src[0]) return;
-    if (!strcmp(src, path)) return;
-    if (!lm_import_file_atomic(src, path)) return;
+    if (!strcmp(src, path)) {
+        safe_copy(m->sram_status, sizeof(m->sram_status), "That file is already the current save.");
+        return;
+    }
+    // A host that knows its native save size refuses truncated saves and
+    // emulator containers before anything is staged or backed up.
+    const long length = launcher_native_save_size(src);
+    if (length <= 0 || (m->native_save_bytes && (size_t)length != m->native_save_bytes)) {
+        if (m->native_save_bytes)
+            snprintf(m->sram_status, sizeof(m->sram_status),
+                     "Save import rejected: %ld bytes; expected %zu native save bytes.",
+                     length, m->native_save_bytes);
+        else
+            safe_copy(m->sram_status, sizeof(m->sram_status), "Save import rejected: the file is empty or unreadable.");
+        fprintf(stderr, "[launcher:save-import] rejected source=\"%s\" target=\"%s\" bytes=%ld expected=%zu\n",
+                src, path, length, m->native_save_bytes);
+        return;
+    }
+    if (!lm_import_file_atomic(src, path)) {
+        safe_copy(m->sram_status, sizeof(m->sram_status), "Could not import the save; the existing save was kept.");
+        fprintf(stderr, "[launcher:save-import] failed source=\"%s\" target=\"%s\"\n", src, path);
+        return;
+    }
+    snprintf(m->sram_status, sizeof(m->sram_status), "Imported %ld native save bytes.", length);
+    fprintf(stderr, "[launcher:save-import] imported source=\"%s\" target=\"%s\" bytes=%ld\n", src, path, length);
 }
 
 void launcher_model_clear_sram(LauncherModel* m) {
@@ -5601,7 +5709,8 @@ static bool psx_map_all_is_pad(const LauncherModel* m) {
 void launcher_model_begin_map_all(LauncherModel* m) {
     if (!m) return;
     const SystemProfile* prof = (const SystemProfile*)m->profile;
-    if (!prof || !prof->id || strcmp(prof->id, "psx") != 0) return;
+    if (!prof || !prof->id || (strcmp(prof->id, "psx") != 0 &&
+        (strcmp(prof->id, "ps2") != 0 || !prof->controller.has_pad_binds))) return;
     m->map_all_active = true;
     m->map_all_wait_release = false;
     m->map_all_step = 0;

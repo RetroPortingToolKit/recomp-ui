@@ -261,6 +261,9 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             resource[path - (c + 16)] = 0;
             launcher_model_import_mod_resource(m, feature.package_id, feature.id, resource, path + 1);
         }
+    } else if (strncmp(c, "import-save:", 12) == 0) {
+        // The Saves row's Import, without its file dialog.
+        launcher_model_import_sram(m, c + 12);
     } else if (strcmp(c, "wait-ready") == 0) {
         if (m->setup_preparing) --g_cmd_index;
     } else if (strncmp(c, "player:", 7) == 0) {
@@ -286,7 +289,11 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     } else if (strncmp(c, "capbtn:", 7) == 0) {
         launcher_model_begin_capture(m, atoi(c + 7));   // rebind a player button (generic spec index)
     } else if (strncmp(c, "cappad:", 7) == 0) {
-        launcher_model_begin_pad_capture(m, atoi(c + 7));
+        int button = 0, slot = 0;
+        if (sscanf(c + 7, "%d,%d", &button, &slot) >= 1) {
+            launcher_model_begin_pad_capture(m, button);
+            m->capture_slot = slot == 1 ? 1 : 0;
+        }
     } else if (strncmp(c, "padbutton:", 10) == 0) {
         synth_pad_button(atoi(c + 10));
     } else if (strncmp(c, "padaxis:", 8) == 0) {
