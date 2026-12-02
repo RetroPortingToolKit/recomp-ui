@@ -21,6 +21,7 @@
 
 #include "launcher_model.h"
 #include "launcher_system.h"
+#include "launcher_input.h"
 
 #include "crc32.h"
 #include "consoles/psx/memcard_format.h"   // PSX-specific; used only under SAVE_MEMCARD
@@ -591,6 +592,26 @@ void launcher_model_init(LauncherModel* m,
         m->import_sbi_cb        = game->import_sbi;
         m->card_manager = game->card_manager;
         m->card_paths = game->card_paths;
+        m->import_dlc_cb        = game->import_dlc;
+        m->dlc_ctx              = game->dlc_ctx;
+        m->dlc_patterns         = game->dlc_patterns;
+        m->num_dlc_patterns     = game->num_dlc_patterns;
+        m->dlc_filter_desc      = game->dlc_filter_desc;
+        m->system_media_title = game->system_media_title;
+        m->system_media_status = game->system_media_status;
+        m->system_media_note = game->system_media_note;
+        m->system_media_imported = game->system_media_imported;
+        m->system_media_folders = game->system_media_folders != 0;
+        m->system_media_keys_path = game->system_media_keys_path;
+        m->system_media_keys_capacity = game->system_media_keys_capacity;
+        m->channel_grid_art = game->channel_grid_art != 0;
+        m->peripherals_title = game->peripherals_title;
+        m->peripherals = game->peripherals;
+        m->num_peripherals = game->num_peripherals;
+        m->peripheral_apply_cb = game->peripheral_apply;
+        m->peripheral_ctx = game->peripheral_ctx;
+        safe_copy(m->dlc_path, sizeof(m->dlc_path), game->dlc_path);
+        safe_copy(m->dlc_status, sizeof(m->dlc_status), game->dlc_status);
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->bios_verify_cb       = game->bios_verify;
         m->persist_setup_cb     = game->persist_setup;
@@ -600,7 +621,7 @@ void launcher_model_init(LauncherModel* m,
          * ignore prepare/rebuild/toolchain even if a host filled them — keeps
          * unadvertised platforms from surfacing in-development UI. */
         m->setup_wizard_supported = game->setup_wizard_supported != 0;
-        if (m->setup_wizard_supported) {
+        if (m->setup_wizard_supported || m->system_media_title) {
             m->prepare_disc_cb      = game->prepare_disc;
             m->prepare_with_progress_cb = game->prepare_with_progress;
             m->bios_prepare_with_progress_cb = game->bios_prepare_with_progress;
@@ -3678,6 +3699,8 @@ bool launcher_model_can_launch(const LauncherModel* m) {
         if (m->cartridge_library->ready && !m->cartridge_library->ready(m->cartridge_library->ctx)) return false;
     } else if (launcher_model_tpak_blocking_port(m) >= 0) return false;
     if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
+    for (int i=0;m->peripherals && i<m->num_peripherals;++i)
+        if (!m->peripherals[i].ready) return false;
     return true;
 }
 
@@ -3752,7 +3775,8 @@ enum {
     PREP_JOB_PGO = 3,
     PREP_JOB_FMV_TIMING = 4,
     PREP_JOB_BIOS = 5,
-    PREP_JOB_MOD_RESOURCE = 6
+    PREP_JOB_MOD_RESOURCE = 6,
+    PREP_JOB_DLC = 7
 };
 
 typedef struct {
@@ -3894,6 +3918,15 @@ static void* prep_thread_main(void* arg) {
                 safe_copy(j->out_path, sizeof(j->out_path), "ok");
         } else {
             safe_copy(j->err, sizeof(j->err), "No BIOS prepare callback.");
+        }
+    } else if (j->kind == PREP_JOB_DLC) {
+        if (j->m && j->m->import_dlc_cb) {
+            j->result = j->m->import_dlc_cb(j->m->dlc_ctx, j->source,
+                                           j->err, sizeof(j->err)) ? 1 : 0;
+            if (j->result)
+                safe_copy(j->out_path, sizeof(j->out_path), j->source);
+        } else {
+            safe_copy(j->err, sizeof(j->err), "No DLC import callback.");
         }
     } else if (j->kind == PREP_JOB_FMV_TIMING) {
         if (j->m && j->m->fmv_timing_optimize_with_progress_cb) {
@@ -4144,11 +4177,15 @@ void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path
     if (!m || m->setup_preparing) return;
     if (!m->prepare_with_progress_cb && !m->prepare_disc_cb) return;
     if (!source_path || !source_path[0]) return;
+    if(strlen(source_path)>=sizeof(g_prep_job.source)) {
+        safe_copy(m->setup_error,sizeof(m->setup_error),"The system source path is too long.");
+        return;
+    }
     /* Persist ROM/BIOS for codegen hosts (project root + exe dirs + cwd). */
-    if (source_path && source_path[0] &&
+    if (!m->system_media_title && source_path && source_path[0] &&
         (!m->rom_full[0] || strcmp(m->rom_full, source_path) != 0))
         launcher_model_set_rom(m, source_path);
-    lm_persist_setup_sidecars(m);
+    if (!m->system_media_title) lm_persist_setup_sidecars(m);
     memset(&g_prep_job, 0, sizeof(g_prep_job));
     g_prep_job.m = m;
     g_prep_job.kind = PREP_JOB_PREPARE;
@@ -4286,6 +4323,23 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
                          : (err[0] ? err : "Content import failed; previous selection retained."));
         return;
     }
+    if (kind == PREP_JOB_DLC) {
+        m->dlc_importing = false;
+        m->dlc_failed = !result;
+        m->setup_progress_title[0] = '\0';
+        m->setup_error[0] = '\0';
+        m->setup_status[0] = '\0';
+        if (result) {
+            safe_copy(m->dlc_path, sizeof(m->dlc_path), out_path);
+            safe_copy(m->dlc_status, sizeof(m->dlc_status),
+                      m->in_session ? "DLC installed. Restart the game to use it."
+                                    : "DLC installed.");
+        } else {
+            safe_copy(m->dlc_status, sizeof(m->dlc_status),
+                      err[0] ? err : "DLC import failed.");
+        }
+        return;
+    }
 
     if (kind == PREP_JOB_TOOLCHAIN) {
         m->setup_progress_title[0] = '\0';
@@ -4382,6 +4436,7 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     }
 
     if (result && out_path[0]) {
+        if(m->system_media_imported)m->system_media_imported(out_path);
         launcher_model_set_rom(m, out_path);
         m->setup_error[0] = '\0';
         if (m->rebuild_after_prepare && m->rebuild_with_progress_cb) {
@@ -4481,7 +4536,15 @@ int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path
     }
     const RecompLauncherCCardPaths* paths = m->card_paths;
     int refused = 0;
-    if (create) {
+    char imported[sizeof(m->s.memcard_path[slot])] = {0};
+    if (create==2 && path[0] && paths->import_file) {
+        refused=paths->import_file(paths->ctx,slot,path,imported,sizeof(imported),error,cap);
+        imported[sizeof(imported)-1]=0;
+        error[cap-1]=0;
+        if (!refused && !imported[0]) refused=1;
+        if (!refused) path=imported;
+    }
+    if (create && create!=2) {
         if (!paths->create || !path[0]) {
             safe_copy(error, cap, "Creating memory cards is unavailable.");
             return 0;
@@ -4501,6 +4564,11 @@ int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path
     error[0] = 0;
     lm_inspect_host_card(m, slot);
     return 1;
+}
+
+// Resolve an opted-in enabled empty slot, then cache the host's inspection.
+int launcher_model_import_card_path(LauncherModel* m,int slot,const char* source) {
+    return launcher_model_select_card_path(m,slot,source,2);
 }
 
 // Resolve an opted-in enabled empty slot, then cache the host's inspection.
@@ -5633,6 +5701,9 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
         kind = 0;
     kind = clampi(kind, 0, RECOMP_LAUNCHER_SRC_GUNCON);
     m->s.player_src[player] = kind;
+    m->s.player_gamepad_identity[player][0]=0;
+    safe_copy(m->s.player_gamepad_name[player],sizeof m->s.player_gamepad_name[player],
+              kind==2 && pad_name?pad_name:"");
     if (kind == 2) {
         /* A deliberate SNES picker move transfers this physical controller.
          * Same-model pads have separate instances and remain independent. */
@@ -5976,6 +6047,9 @@ const char* launcher_model_player_src_label(const LauncherModel* m, int player) 
         if (m->player_pad_name[player][0] &&
             strcmp(m->player_pad_name[player], "Gamepad") != 0)
             return m->player_pad_name[player];
+        const SystemProfile* profile=(const SystemProfile*)m->profile;
+        if(profile && profile->id && !strcmp(profile->id,"wii"))
+            return m->s.player_gamepad_name[player][0]?m->s.player_gamepad_name[player]:"Gamepad (choose device)";
         if (m->s.player_gamepad_guid[player][0])
             return m->s.player_gamepad_guid[player];
     }
@@ -6025,4 +6099,83 @@ const char* launcher_model_relay_error_text(const char* err, bool ice_mode) {
                "port forwarding/UPnP and remove any spectators.";
     }
     return NULL;
+}
+
+bool launcher_model_set_peripheral(LauncherModel* m, int slot,
+                                  const RecompLauncherCPeripheralConfig* config) {
+    if (!m || !m->peripherals || !m->peripheral_apply_cb || !config ||
+        slot < 0 || slot >= m->num_peripherals) return false;
+    RecompLauncherCPeripheral* p = &m->peripherals[slot];
+    if (!p->kinds || config->kind < 0 || config->kind >= p->num_kinds ||
+        !memchr(config->image_path, 0, sizeof(config->image_path)) ||
+        (p->kinds[config->kind].needs_image && !config->image_path[0])) {
+        safe_copy(p->error, sizeof(p->error), "Select a valid device and image first.");
+        return false;
+    }
+    p->error[0] = 0;
+    if (!m->peripheral_apply_cb(m->peripheral_ctx, slot, config,
+                                p->error, sizeof(p->error))) {
+        if (!p->error[0]) safe_copy(p->error, sizeof(p->error), "The device could not be attached.");
+        return false;
+    }
+    p->config = *config;
+    p->ready = 1;
+    return true;
+}
+
+void launcher_model_import_dlc(LauncherModel* m, const char* path) {
+    if (!m || !m->import_dlc_cb || m->setup_preparing || !path || !path[0]) return;
+    if (strlen(path) >= sizeof(g_prep_job.source)) {
+        m->dlc_failed = true;
+        safe_copy(m->dlc_status, sizeof(m->dlc_status), "DLC path is too long.");
+        return;
+    }
+    memset(&g_prep_job, 0, sizeof(g_prep_job));
+    g_prep_job.m = m;
+    g_prep_job.kind = PREP_JOB_DLC;
+    g_prep_job.progress_pct = -1.0f;
+    safe_copy(g_prep_job.source, sizeof(g_prep_job.source), path);
+    m->dlc_importing = true;
+    m->dlc_failed = false;
+    m->setup_preparing = true;
+    m->setup_prepare_pulse = 0.0f;
+    m->setup_prepare_fraction = -1.0f;
+    m->setup_error[0] = '\0';
+    safe_copy(m->setup_progress_title, sizeof(m->setup_progress_title), "Importing DLC");
+    safe_copy(m->setup_status, sizeof(m->setup_status), "Checking and installing the DLC pack...");
+    if (!prep_spawn_thread(m)) {
+        m->dlc_importing = false;
+        m->dlc_failed = true;
+        safe_copy(m->dlc_status, sizeof(m->dlc_status), m->setup_error);
+    }
+}
+
+void launcher_model_set_physical_source(LauncherModel* m,int player,const LauncherPad* pad) {
+    if(!m || !pad || player<0 || player>=LNG_MAX_PLAYERS)return;
+    launcher_model_set_source(m,player,2,pad->id,pad->name,pad->guid);
+    safe_copy(m->s.player_gamepad_identity[player],sizeof m->s.player_gamepad_identity[player],
+              pad->identity[0]?pad->identity:"manual");
+}
+
+void launcher_model_sync_physical_sources(LauncherModel* m,const LauncherPad* pads,int count) {
+    if(!m || !pads || count<0 || count>LNG_MAX_PADS)return;
+    int players=launcher_model_visible_player_count(m);
+    if(players>LNG_MAX_PLAYERS)players=LNG_MAX_PLAYERS;
+    for(int p=0;p<players;++p) {
+        m->player_pad_id[p]=0;
+        if(m->s.player_src[p]!=2)continue;
+        const char* guid=m->s.player_gamepad_guid[p];
+        const char* identity=m->s.player_gamepad_identity[p];
+        int index=launcher_input_resolve(pads,count,guid,identity,m->s.player_gamepad_instance[p]);
+        if(!*identity && !m->s.player_gamepad_instance[p])
+            for(int q=0;q<players;++q)if(q!=p && m->s.player_src[q]==2 && !strcmp(guid,m->s.player_gamepad_guid[q]))index=-1;
+        for(int q=0;index>=0 && q<p;++q)if(m->s.player_src[q]==2 && m->player_pad_id[q]==pads[index].id)index=-1;
+        if(index>=0) {
+            m->player_pad_id[p]=pads[index].id;m->s.player_gamepad_instance[p]=pads[index].id+1;
+            if(!*identity)safe_copy(m->s.player_gamepad_identity[p],sizeof m->s.player_gamepad_identity[p],pads[index].identity[0]?pads[index].identity:"manual");
+            safe_copy(m->s.player_gamepad_name[p],sizeof m->s.player_gamepad_name[p],pads[index].name);
+            launcher_input_pad_label(pads,count,index,m->player_pad_name[p],sizeof m->player_pad_name[p]);
+        } else safe_copy(m->player_pad_name[p],sizeof m->player_pad_name[p],
+                         m->s.player_gamepad_name[p][0]?m->s.player_gamepad_name[p]:"Gamepad (choose device)");
+    }
 }

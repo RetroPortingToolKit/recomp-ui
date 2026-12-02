@@ -43,7 +43,6 @@ void launcher_debug_init_script(const char* s) {
     if (!s || !s[0]) return;
 
     snprintf(g_script, sizeof(g_script), "%s", s);
-    g_cmd_count = 0;
     char* tok = strtok(g_script, ";");
     while (tok && g_cmd_count < LNG_MAX_CMDS) {
         while (*tok == ' ') ++tok;          // trim leading spaces
@@ -97,14 +96,15 @@ bool launcher_capture_png(const char* path, int w, int h) {
 // that sample SDL_GetMouseState see it) and push button events (so backends
 // that consume the event queue see it). Covers both ImGui and Clay.
 static void synth_click(LauncherPlatform* p, float x, float y, int button) {
+    const bool hidden=(SDL_GetWindowFlags(p->window)&SDL_WINDOW_HIDDEN)!=0;
 #if defined(LNG_SDL3)
-    SDL_WarpMouseInWindow(p->window, x, y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, x, y);
 #else
     // SDL2 stores mouse coordinates as integers. Make its existing truncation
     // behavior explicit while preserving SDL3's subpixel coordinates.
     const int event_x = (int)x;
     const int event_y = (int)y;
-    SDL_WarpMouseInWindow(p->window, event_x, event_y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, event_x, event_y);
 #endif
 
     SDL_Event e;
@@ -149,6 +149,7 @@ static void synth_key(LauncherPlatform* p, SDL_Keycode key) {
         );
     SDL_Event e;
     SDL_zero(e);
+    e.key.windowID = SDL_GetWindowID(p->window);
     e.type = SDL_EVENT_KEY_DOWN;
 #if defined(LNG_SDL3)
     /* ImGui's SDL3 backend drops key events for no known window. */
@@ -211,7 +212,24 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         return false;
     g_cmd_index++;
 
-    if (strncmp(c, "view:", 5) == 0) {
+    if (strncmp(c, "media:", 6) == 0) {
+        /* Script an owned import without opening a desktop file picker. */
+        if(m->system_media_title)launcher_model_start_prepare_disc(m,c+6);
+    } else if (strncmp(c, "peripheral:", 11) == 0) {
+        int slot=-1,kind=-1,ro=-1,offset=0;
+        if(sscanf(c+11,"%d,%d,%d,%n",&slot,&kind,&ro,&offset)==3 && offset>0 &&
+           slot>=0 && slot<m->num_peripherals && m->peripherals) {
+            RecompLauncherCPeripheralConfig config={0};
+            const char* path=c+11+offset;
+            if(strlen(path)<sizeof config.image_path && (ro==0 || ro==1)) {
+                config.kind=kind;config.read_only=ro;strcpy(config.image_path,path);
+                if(!launcher_model_set_peripheral(m,slot,&config))
+                    fprintf(stderr,"[dbg] peripheral: %s\n",m->peripherals[slot].error);
+            }
+        }
+    } else if (strncmp(c, "dlc:", 4) == 0) {
+        launcher_model_import_dlc(m, c + 4);
+    } else if (strncmp(c, "view:", 5) == 0) {
         const char* v = c + 5;
         if      (strcmp(v, "dashboard")  == 0) launcher_model_set_view(m, LNG_VIEW_DASHBOARD);
         else if (strcmp(v, "settings")   == 0) launcher_model_set_view(m, LNG_VIEW_SETTINGS);

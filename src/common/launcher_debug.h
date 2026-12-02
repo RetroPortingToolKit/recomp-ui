@@ -26,6 +26,7 @@
 //   netplay:play                         use the normal host Play action/gate
 //   netplay:wait-start                   await the host's normal launch
 //   netplay:leave                        leave through the normal room action
+//   dlc:PATH                             import a prefilled optional DLC pack
 //   size:WxH                             resize the window (tests live reflow)
 //   click:X,Y[,BUTTON]                   synthetic SDL click (default left)
 //   key:escape                           synthetic key press

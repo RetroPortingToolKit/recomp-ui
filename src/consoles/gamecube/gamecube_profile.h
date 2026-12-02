@@ -17,7 +17,7 @@ static const char* const kGameCubeImages[] = {"*.iso", "*.gcm"};
 static const SystemProfile kSystemProfileGameCube = {
     "gamecube", "NINTENDO GAMECUBE", "gamecube", "disc image",
     {kGameCubeButtons, sizeof(kGameCubeButtons) / sizeof(kGameCubeButtons[0]),
-     NULL, NULL, NULL, 4, 0},
+     "", NULL, NULL, 4, 0},
     {SAVE_HOST_MEMCARD, 2, NULL},
     {0},
     {1, NULL, 1},

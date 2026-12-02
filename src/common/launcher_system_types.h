@@ -46,7 +46,7 @@ typedef struct { int mode; const char* label; int button_count; } PadModeDef;
 
 typedef struct {
     const ButtonDef* buttons; int button_count;   // per-system base set (rebind page)
-    const char* image;                             // base pad art (fallback / no pad-mode)
+    const char* image;                             // base pad art; NULL legacy fallback, empty hides
     const char* image_analog, *image_digital;       // optional mode-swap pair (PSX-style)
     int  max_players;                              // 1..RECOMP_LAUNCHER_MAX_PLAYERS
     int  has_pad_mode;                              // analog/digital selector offered
@@ -112,6 +112,7 @@ typedef struct {
     // appended additively (older positional initializers zero-fill):
     int widescreen_cells;   // Genesis-ish: "extra cells per side" stepper shown while widescreen is on
     int fmv_filter;         // PSX-ish: how a decoded low-res movie is scaled to the window
+    int hide_legacy_filter; // host has no final-image filtering control
 } VideoSpec;
 
 // ---- Verify module --------------------------------------------------------------
