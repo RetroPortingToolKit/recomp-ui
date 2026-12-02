@@ -69,6 +69,10 @@ labels. That file also tracks, per console, the rows still waiting to move.
 - **Spec (shared, kind-switched):** `SaveSpec { kind, slots, probe_cb }`.
   - `SAVE_SRAM`   → one picker (Import / Clear).
   - `SAVE_MEMCARD`→ `slots` pickers (PSX = 2), each Browse / New + a block grid.
+  - `SAVE_HOST_MEMCARD` → host-managed image paths with declared labels and
+    filters, host validation and optional creation. Uses the ordinary card tabs
+    when enabled, without the PS1 block grid, inspector or formatter. See
+    [Host-managed card paths](HOST_CARD_PATHS.md).
   - `SAVE_NONE`   → panel not composed.
   One base widget, two subtypes — not two copy-pasted panels.
 
@@ -145,7 +149,7 @@ typedef struct {
   int  has_pad_binds;                            // rebind page adds a GAMEPAD bind column
 } ControllerSpec;
 
-typedef enum { SAVE_NONE, SAVE_SRAM, SAVE_MEMCARD } SaveKind;
+typedef enum { SAVE_NONE, SAVE_SRAM, SAVE_MEMCARD, SAVE_HOST_MEMCARD } SaveKind;
 typedef struct { SaveKind kind; int slots; SaveProbeFn probe; } SaveSpec;
 
 typedef struct {                                 // capability flags for the video panel

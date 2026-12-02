@@ -41,6 +41,11 @@
 #define SDL_EVENT_GAMEPAD_AXIS_MOTION   SDL_CONTROLLERAXISMOTION
 #define SDL_EVENT_JOYSTICK_BUTTON_DOWN  SDL_JOYBUTTONDOWN
 #define SDL_EVENT_JOYSTICK_AXIS_MOTION  SDL_JOYAXISMOTION
+/* File drops. SDL2 names the path ev.drop.file and hands it to the caller to
+ * SDL_free; SDL3 names it ev.drop.data and owns it. */
+#define SDL_EVENT_DROP_FILE             SDL_DROPFILE
+#define LNG_EVDROPFILE(ev)              ((ev).drop.file)
+#define LNG_EVDROPFILE_RELEASE(ev)     do { if ((ev).type == SDL_DROPFILE && (ev).drop.file) { SDL_free((ev).drop.file); (ev).drop.file = NULL; } } while (0)
 
 // key event fields: SDL3 ev.key.{key,scancode,mod} == SDL2 ev.key.keysym.{sym,scancode,mod}
 #define LNG_EVKEY(ev)    ((ev).key.keysym.sym)
@@ -91,6 +96,8 @@ typedef SDL_GameControllerAxis    LNG_GamepadAxis;
 #define LNG_EVJAXIS(ev)     ((ev).jaxis.axis)
 #define LNG_EVJAXISVAL(ev)  ((ev).jaxis.value)
 #define LNG_EVJAXISWHICH(ev) ((ev).jaxis.which)
+#define LNG_EVDROPFILE(ev)          ((ev).drop.data)
+#define LNG_EVDROPFILE_RELEASE(ev)  ((void)0)
 typedef SDL_GamepadButton  LNG_GamepadButton;
 typedef SDL_GamepadAxis    LNG_GamepadAxis;
 #endif

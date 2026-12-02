@@ -183,16 +183,15 @@ static int room4_local_ready(void* ctx) {
 static int room4_all_ready(void* ctx){return r4_active?rnet_lan_room_all_ready(r4_peer):cb_all_ready(ctx);}
 static int room4_ready(void* ctx,int ready){return r4_active?rnet_lan_room_set_ready(r4_peer,ready):cb_set_ready(ctx,ready);}
 static void room4_launch_gate(void* ctx,int can_launch) {
-  const RNetLanRoom* room;char want[sizeof(r4_last.mod_set)+2],reason[160];size_t i;int ready;
+  const RNetLanRoom* room;char want[1024],reason[160];int ready;
   if(!r4_active){cb_local_launch_gate_set(ctx,can_launch);return;}
   if(!r4_peer || rnet_lan_room_local_slot(r4_peer)<0)return;
   room=room4_state();if(room->starting)return;
   ready=can_launch!=0;
   /* The real launcher supplies its verified-ROM gate. LAN rooms must also
    * match the host's plan; online's launch-blocked flag cannot ready LAN. */
-  for(i=0;room->mod_set[i];++i)want[i]=room->mod_set[i]==';'?'\n':room->mod_set[i];
-  if(i==0){memcpy(want,"(none)\n",7);i=7;}
-  else if(want[i-1]!='\n')want[i++]='\n';want[i]=0;
+  if(!room->mod_set[0])snprintf(want,sizeof(want),"(none)\n");
+  else if(mod_set_from_wire(room->mod_set,want,sizeof(want))!=0)ready=0;
   if(g_mods && g_mods->check_set)ready=ready && g_mods->check_set(g_mods->ctx,want,reason,sizeof(reason))==0;
   else if(room->mod_set[0])ready=0;
   /* One reliable request per policy/configuration change: repeated frames

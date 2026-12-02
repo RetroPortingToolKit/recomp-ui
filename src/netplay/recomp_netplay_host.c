@@ -447,6 +447,66 @@ static void cb_push_match_caps(void *ctx);
 static void host_caps_watch_step(void);
 
 /*
+ * A room's mod set on the wire, and back.
+ *
+ * The runtime speaks its effective set as canonical text: one line per enabled
+ * feature, each ending in '\n' ("<pkg>@<ver>/<feature> <opt>=<val> ...\n").
+ * check_set and adopt_set compare that text byte for byte. Rooms carry it on
+ * one line, so every room (online match caps and LAN / Direct IP alike) uses
+ * the same form: the lines joined by ';', no empty entries, no trailing ';'.
+ * The receiver restores exactly one '\n' per line, so the text it checks and
+ * adopts is the text the host's runtime wrote. It also tolerates a doubled or
+ * trailing ';' from an older host.
+ *
+ * Both return 0, or -1 when `out` cannot hold the whole set: a prefix of a
+ * set must never be published or adopted as if it were the set.
+ */
+static int mod_set_to_wire(const char *text, char *out, size_t cap)
+{
+  size_t o = 0;
+  size_t k;
+  if (!out || cap == 0) return -1;
+  out[0] = '\0';
+  if (!text) return 0;
+  for (k = 0; text[k]; ++k) {
+    char c = text[k];
+    if (c == '\n') {
+      if (o == 0 || out[o - 1] == ';') continue;
+      c = ';';
+    }
+    if (o + 1 >= cap) {
+      out[0] = '\0';
+      return -1;
+    }
+    out[o++] = c;
+  }
+  if (o && out[o - 1] == ';') --o;
+  out[o] = '\0';
+  return 0;
+}
+
+static int mod_set_from_wire(const char *wire, char *out, size_t cap)
+{
+  size_t o = 0;
+  size_t k;
+  if (!out || cap == 0) return -1;
+  out[0] = '\0';
+  if (!wire) return 0;
+  for (k = 0; wire[k]; ++k) {
+    const char c = wire[k] == ';' ? '\n' : wire[k];
+    if (c == '\n' && (o == 0 || out[o - 1] == '\n')) continue;
+    if (o + 2 >= cap) {
+      out[0] = '\0';
+      return -1;
+    }
+    out[o++] = c;
+  }
+  if (o && out[o - 1] != '\n') out[o++] = '\n';
+  out[o] = '\0';
+  return 0;
+}
+
+/*
  * The host's required mod plan, carried in match caps.
  *
  * Filled here rather than only in push_match_caps so EVERY caps push carries
@@ -505,19 +565,7 @@ static void fill_caps_mods(RNetLobbyMatchCaps *caps)
     const int need = g_mods->effective_set(g_mods->ctx, text,
                                            (uint32_t)sizeof(text));
     if (need > 0 && need < (int)sizeof(text) && strcmp(text, "(none)\n") != 0) {
-      size_t o = 0;
-      size_t k;
-      for (k = 0; text[k] && o + 1 < sizeof(caps->mod_set); ++k) {
-        char c = text[k];
-        if (c == '\n') {
-          if (o == 0 || caps->mod_set[o - 1] == ';') continue;
-          c = ';';
-        }
-        caps->mod_set[o++] = c;
-      }
-      caps->mod_set[o] = '\0';
-      if (o && caps->mod_set[o - 1] == ';') caps->mod_set[o - 1] = '\0';
-      if (text[k] != '\0') {
+      if (mod_set_to_wire(text, caps->mod_set, sizeof(caps->mod_set)) != 0) {
         /* Publishing a PREFIX would be worse than publishing nothing: a guest
          * would adopt a partial configuration and believe it matched. */
         caps->mod_set[0] = '\0';
@@ -691,27 +739,23 @@ static int read_lan(RNetLanLobby *state)
          RNET_LAN_LOBBY_OK;
 }
 
-/* LAN carries the same canonical selections as an online room. No paths,
- * ROMs or cosmetic exemption grants are carried by the direct room. */
+/* LAN carries the same canonical selections as an online room, in the same
+ * wire form (mod_set_to_wire). No paths, ROMs or cosmetic exemption grants
+ * are carried by the direct room. */
 static void fill_lan_mod_set(void)
 {
 #ifdef RNET_LAN_LOBBY_HAS_MOD_SET
-  char text[RNET_LAN_LOBBY_MOD_SET_MAX];
+  char text[1024];
   int n = 0;
-  size_t i;
   mods_set_cosmetic_allow(NULL);
   g_lan_room.mod_set[0] = '\0';
   if (g_mods && g_mods->effective_set)
     n = g_mods->effective_set(g_mods->ctx, text, sizeof(text));
-  if (n < 0 || n >= (int)sizeof(text)) {
+  if (n < 0 || n >= (int)sizeof(text) ||
+      (n > 0 && mod_set_to_wire(text, g_lan_room.mod_set, sizeof(g_lan_room.mod_set)) != 0)) {
     /* Never advertise a valid-looking prefix of an oversized plan. */
     snprintf(g_lan_room.mod_set, sizeof(g_lan_room.mod_set), "(plan-too-large)");
     return;
-  }
-  if (n > 0) {
-    for (i = 0; text[i]; ++i)
-      g_lan_room.mod_set[i] = text[i] == '\n' ? ';' : text[i];
-    g_lan_room.mod_set[i] = '\0';
   }
 #endif
 }
@@ -3344,8 +3388,6 @@ static void mod_set_sync_step(void)
   const RNetLobbyMatchCaps *caps;
   char want[1024];
   char reason[160];
-  size_t i;
-  size_t o = 0;
 
   if (!g_mods)
     return;
@@ -3373,10 +3415,8 @@ static void mod_set_sync_step(void)
     return;                      /* already tried this exact set */
 
   /* Back to the canonical newline form the runtime speaks. */
-  for (i = 0; caps->mod_set[i] && o + 2 < sizeof(want); ++i)
-    want[o++] = caps->mod_set[i] == ';' ? '\n' : caps->mod_set[i];
-  want[o++] = '\n';
-  want[o] = '\0';
+  if (mod_set_from_wire(caps->mod_set, want, sizeof(want)) != 0)
+    return;                      /* room_mods_ready refuses it */
 
   reason[0] = '\0';
   if (g_mods->check_set &&
@@ -3401,18 +3441,14 @@ static int room_mods_ready(void)
 {
   const RNetLobbyMatchCaps *caps = room_caps();
   char want[1024], reason[160] = {0};
-  size_t i = 0;
   if (!caps || !caps->valid || !caps->mod_set[0]) return 1;
   if (!g_mods || !g_mods->check_set) {
     if (!caps_require_mods(caps)) return 1;
     snprintf(g_runtime_error, sizeof(g_runtime_error), "mods_unsupported");
     return 0;
   }
-  for (; caps->mod_set[i] && i + 2 < sizeof(want); ++i)
-    want[i] = caps->mod_set[i] == ';' ? '\n' : caps->mod_set[i];
-  if (i == 0 || want[i-1] != '\n') want[i++] = '\n';
-  want[i] = '\0';
-  if (g_mods->check_set(g_mods->ctx, want, reason, sizeof(reason)) == 0) return 1;
+  if (mod_set_from_wire(caps->mod_set, want, sizeof(want)) == 0 &&
+      g_mods->check_set(g_mods->ctx, want, reason, sizeof(reason)) == 0) return 1;
   snprintf(g_runtime_error, sizeof(g_runtime_error), "mod_set_mismatch");
   return 0;
 }
