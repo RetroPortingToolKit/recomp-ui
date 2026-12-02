@@ -4469,8 +4469,11 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
         const float btnh = px(32);
         if (ImGui::Button(ui_text("Configure"), ImVec2(half, btnh))) launcher_model_open_config(m, p);
         ImGui::SameLine(0, gap);
-        const bool on = p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0;
-        const char* st = ui_text(on ? "connected" : "not assigned");
+        const bool missing_pad = m->profile && launcher_console_is_saturn(m->profile->id) &&
+                                 m->s.player_src[p] == 2 && !m->player_pad_id[p];
+        const bool on = !missing_pad &&
+            (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
+        const char* st = ui_text(on ? "connected" : missing_pad ? "disconnected" : "not assigned");
         const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
         // center the dot+label within the right half, vertically on the button
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (half - sw) * 0.5f);
@@ -13506,9 +13509,7 @@ static void draw_mod_packages(LauncherModel* m, const LauncherTheme& th) {
     const auto* mods = m ? m->mods : nullptr;
     if (!mods || !mods->package_count || !mods->package_get) return;
     const bool feature_provider =
-        mods->feature_count && mods->feature_get &&
-        mods->feature_option_get && mods->feature_enable &&
-        mods->feature_set_option;
+        mods->feature_count && mods->feature_get && mods->feature_enable;
 
     const char* archive_extension =
         mods->archive_extension && mods->archive_extension[0]
@@ -13900,7 +13901,7 @@ static void draw_mod_feature_option(LauncherModel* m,
     if (hovered) mod_option_tooltip(option);
     /* A disabled control cannot report a change, but guard anyway so a future
      * widget that stays interactive can never write through an inert option. */
-    if (changed && !inert &&
+    if (changed && !inert && mods->feature_set_option &&
         !mods->feature_set_option(mods->ctx, feature.package_id, feature.id,
                                   option.id, next)) {
         mod_note_error(m);
@@ -14097,12 +14098,11 @@ static void draw_mod_catalog_diagnostics(LauncherModel* m,
 
 static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
     if (!m || m->setup_preparing) return;
-    const auto* mods = m ? m->mods : nullptr;
-    if (!mods || !mods->feature_count || !mods->feature_get ||
-        !mods->feature_option_get || !mods->feature_enable ||
-        !mods->feature_set_option) {
+    const auto* mods = m->mods;
+    // Option callbacks are optional: a provider without them still lists,
+    // enables and disables its features.
+    if (!mods || !mods->feature_count || !mods->feature_get || !mods->feature_enable)
         return;
-    }
 
     const int feature_count = mods->feature_count(mods->ctx);
     const char* archive_extension =
@@ -14340,12 +14340,14 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
 
             // The list-row checkbox is the single enable/disable control.
             // The detail pane owns configuration values only.
-            if (feature.option_count > 0) {
+            const int option_count = mods->feature_option_get && mods->feature_set_option
+                ? feature.option_count : 0;
+            if (option_count > 0) {
                 ImGui::Spacing();
                 ImGui::Separator();
             }
             std::string last_group;
-            for (int index = 0; index < feature.option_count; ++index) {
+            for (int index = 0; index < option_count; ++index) {
                 RecompLauncherCModOption option{};
                 if (!mods->feature_option_get(
                         mods->ctx, feature.package_id, feature.id,
@@ -14587,9 +14589,7 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
     draw_mod_catalog_diagnostics(m, th);
 
     const bool feature_provider =
-        mods->feature_count && mods->feature_get &&
-        mods->feature_option_get && mods->feature_enable &&
-        mods->feature_set_option;
+        mods->feature_count && mods->feature_get && mods->feature_enable;
     if (!feature_provider) m->mod_show_packages = true;
 
     if (feature_provider && is_ps2_host(m)) m->mod_show_packages=false;
@@ -17362,6 +17362,21 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             // SNES: same purpose, from this console's own profile store. Run every
             // frame so a pad plugged in after start-up picks up its label too.
             launcher_binds_hydrate_snes_pad_names(m, g_pads, g_pad_count);
+
+            if (m->profile && launcher_console_is_saturn(m->profile->id)) {
+                for (int seat = 0; seat < m->player_count; ++seat) {
+                    if (m->s.player_src[seat] != 2) continue;
+                    const uint32_t instance = m->s.player_gamepad_instance[seat];
+                    const LauncherPad* begin = g_pads;
+                    const LauncherPad* end = begin + g_pad_count;
+                    const LauncherPad* pad = std::find_if(begin, end, [instance](const LauncherPad& device) {
+                        return device.id + 1 == instance;
+                    });
+                    m->player_pad_id[seat] = pad == end ? 0 : pad->id;
+                    std::snprintf(m->player_pad_name[seat], sizeof(m->player_pad_name[seat]),
+                                  "%s", pad == end ? ui_text("Gamepad disconnected") : pad->name);
+                }
+            }
 
             // Pad capture release-gate: clear once the selected pad is fully at
             // rest (covers the case where SDL stops sending AXIS_MOTION at rest).

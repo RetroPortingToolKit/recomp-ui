@@ -82,7 +82,9 @@ set(_RUI_CONSOLE_ASSETS_psp)
 set(_RUI_CONSOLE_OPTIONAL_ASSETS_psp
     "${RUI_ASSETS}/consoles/psp/img/boxart.jpg"
     "${RUI_ASSETS}/consoles/psp/img/BOXART-NOTICE.md")
-set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 3do psvita 3ds smsgg)
+set(_RUI_CONSOLE_ASSETS_saturn
+    "${RUI_ASSETS}/consoles/saturn/img/pad_saturn.jpg")
+set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 3do psvita 3ds smsgg saturn)
 set(_RUI_ACCEPTED_CONSOLE_IDS ${_RUI_CONSOLE_IDS} gbc)
 
 function(_recomp_ui_resolve_console_assets OUT_VAR CONSOLE)
