@@ -2,6 +2,12 @@
 #  if !defined(_FILE_OFFSET_BITS)
 #    define _FILE_OFFSET_BITS 64
 #  endif
+#  if !defined(_DEFAULT_SOURCE)
+#    define _DEFAULT_SOURCE   /* keeps realpath and readlink declared on glibc */
+#  endif
+#  if !defined(_DARWIN_C_SOURCE)
+#    define _DARWIN_C_SOURCE
+#  endif
 #  if !defined(_POSIX_C_SOURCE)
 #    define _POSIX_C_SOURCE 200809L
 #  endif
