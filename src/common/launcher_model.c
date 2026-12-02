@@ -1,3 +1,18 @@
+#if !defined(_WIN32)
+#  if !defined(_FILE_OFFSET_BITS)
+#    define _FILE_OFFSET_BITS 64
+#  endif
+#  if !defined(_DEFAULT_SOURCE)
+#    define _DEFAULT_SOURCE   /* keeps realpath and readlink declared on glibc */
+#  endif
+#  if !defined(_DARWIN_C_SOURCE)
+#    define _DARWIN_C_SOURCE
+#  endif
+#  if !defined(_POSIX_C_SOURCE)
+#    define _POSIX_C_SOURCE 200809L
+#  endif
+#endif
+
 #include "launcher_rom_body.h"
 // launcher_model.c — implementation of the game-agnostic launcher view-model.
 //
@@ -134,12 +149,15 @@ static void lm_mmxpass_format_text(const unsigned char digits[LM_MMXPASS_DIGITS]
              (unsigned)digits[10], (unsigned)digits[11]);
 }
 
-static long lm_file_size(FILE* f) {
-    long cur = ftell(f);
-    if (cur < 0) cur = 0;
-    if (fseek(f, 0, SEEK_END) != 0) return 0;
-    long size = ftell(f);
-    fseek(f, cur, SEEK_SET);
+static int64_t lm_file_size(FILE* f) {
+    fpos_t cur;
+    if (fgetpos(f, &cur) != 0) return 0;
+#if defined(_WIN32)
+    int64_t size = _fseeki64(f, 0, SEEK_END) == 0 ? _ftelli64(f) : -1;
+#else
+    int64_t size = fseeko(f, 0, SEEK_END) == 0 ? ftello(f) : -1;
+#endif
+    if (fsetpos(f, &cur) != 0) return 0;
     return size < 0 ? 0 : size;
 }
 
@@ -1762,7 +1780,7 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
 
     /* Cartridge consoles: read the ROM once for size + CRC32/SHA over the
      * body (SMC header stripped) vs expected fingerprints.
-     * Disc systems (verify.mode==1, e.g. PSX): only ftell for the size label.
+     * Disc systems (verify.mode==1, e.g. PSX): only query the file size label.
      * Full-image CRC/SHA would block launcher open on multi-hundred-MB BINs
      * and is unused — identity is disc_verify / identify_disc instead. */
     m->rom_size[0] = '\0';
@@ -1793,14 +1811,13 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
         FILE* f = fopen(m->rom_full, "rb");
         const bool opened = f != NULL;
         if (f) {
-            fseek(f, 0, SEEK_END);
-            long n = ftell(f);
+            int64_t n = lm_file_size(f);
             if (n > 0) {
-                snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB (%ld Mbit)",
-                         (double)n / (1024.0 * 1024.0), (long)((n * 8) / (1024 * 1024)));
+                snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB (%llu Mbit)",
+                         (double)n / (1024.0 * 1024.0), (unsigned long long)((uint64_t)n / 131072));
                 if (!disc_verify) {
                     fseek(f, 0, SEEK_SET);
-                    uint8_t* buf = (uint8_t*)malloc((size_t)n);
+                    uint8_t* buf = (uint64_t)n <= SIZE_MAX ? (uint8_t*)malloc((size_t)n) : NULL;
                     if (buf && fread(buf, 1, (size_t)n, f) == (size_t)n)
                         lm_identify_rom(m, buf, (size_t)n);
                     else
@@ -5120,10 +5137,10 @@ void launcher_model_password_commit(LauncherModel* m, const char* text) {
         if (!f)
             return;
 
-        long size = lm_file_size(f);
+        int64_t size = lm_file_size(f);
         if (size < min_size) {
             fseek(f, 0, SEEK_END);
-            lm_write_zero_padding(f, (long)min_size - size);
+            lm_write_zero_padding(f, (long)((int64_t)min_size - size));
         }
 
         LmMmxPassRecord rec;
