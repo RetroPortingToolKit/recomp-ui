@@ -240,6 +240,8 @@ typedef struct {
     const char* sram_path;           // borrowed; NULL when the game has no SRAM
     const char* (*native_save_path_cb)(void* ctx, const char* rom_path);
     void* native_save_path_ctx;
+    size_t native_save_bytes;        // 0 = any nonempty raw save may be imported
+    char sram_status[256];           // result of the last import, shown on the save row
 
     // ---- NES-style capabilities (borrowed from RecompLauncherCGameInfo) ----
     bool        has_solar_sensor;    // Solar sensor panel in Settings
@@ -296,6 +298,13 @@ typedef struct {
     int (*disc_verify_cb)(const char* disc_path, RecompLauncherCDiscVerify* out);
     int (*import_sbi_cb)(const char*, const char*, char*, size_t, char*, size_t);
     const RecompCardManager* card_manager;
+    const RecompLauncherCCardPaths* card_paths;
+    char        card_path_error[2][256];
+    /* Last host inspection of each host-card slot (card_paths->inspect);
+     * host_card_inspected false = nothing reported (no inspector, no path,
+     * or the host declined). */
+    RecompLauncherCCardInfo host_card_info[2];
+    bool        host_card_inspected[2];
     int (*memcard_inspect_cb)(const char* card_path, RecompLauncherCMemcard* out);
     int (*bios_verify_cb)(const char* bios_path, RecompLauncherCBiosVerify* out);
     /* GameInfo.bios_verify_for_rom: preferred over bios_verify_cb, and also
@@ -397,6 +406,8 @@ typedef struct {
                            RecompLauncherCTpak* out);
     RecompLauncherCTpak tpak_info[RECOMP_LAUNCHER_MAX_TPAKS];
     bool tpak_inspected[RECOMP_LAUNCHER_MAX_TPAKS];
+    // The last cartridge or save the host refused for this slot (kept file unchanged); "" none.
+    char tpak_refusal[RECOMP_LAUNCHER_MAX_TPAKS][192];
     bool require_tpak_files;
     bool tpak_rom_readable[RECOMP_LAUNCHER_MAX_TPAKS];
     bool tpak_save_readable[RECOMP_LAUNCHER_MAX_TPAKS];
@@ -1225,6 +1236,25 @@ void launcher_model_clear_sram(LauncherModel* m);
 
 // ---- PSX memory-card slots (SAVE_MEMCARD only; no-op guarded by slot range) ----
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path);
+/* Host-managed path slots, distinct from PS1 inspection/formatting. A rejected
+ * edit leaves Settings unchanged and supplies card_path_error[slot]. */
+int launcher_model_host_card_slot_count(const LauncherModel* m);
+int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
+                                    int create);
+/* The optional members of RecompLauncherCCardPaths. Without enable_switch a
+ * slot has no switch and counts as enabled (the path alone decides, as
+ * before); with it, Settings.memcard_enabled[slot] decides, as on the
+ * PlayStation card screen. Toggling is refused while in session. */
+int launcher_model_host_card_has_switch(const LauncherModel* m);
+int launcher_model_host_card_enabled(const LauncherModel* m, int slot);
+void launcher_model_toggle_host_card(LauncherModel* m, int slot);
+/* The first enabled host-card slot with a path whose card the host's
+ * inspector reported invalid (it blocks PLAY), or -1. A disabled or empty
+ * slot, or a host without an inspector, never blocks. */
+int launcher_model_host_card_blocking_slot(const LauncherModel* m);
+/* Re-inspect every host-card slot (before a launch: the file may have changed
+ * since it was picked). No-op without an inspector or while in session. */
+void launcher_model_refresh_host_cards(LauncherModel* m);
 // Block bitmask (bit i = block i occupied) the Save panel paints for one slot:
 // real inspect result, else blank for a freshly formatted card or for any slot
 // on a host that inspects real cards, else the SaveProbeFn / placeholder path.

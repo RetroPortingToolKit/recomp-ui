@@ -1,3 +1,18 @@
+#if !defined(_WIN32)
+#  if !defined(_FILE_OFFSET_BITS)
+#    define _FILE_OFFSET_BITS 64
+#  endif
+#  if !defined(_DEFAULT_SOURCE)
+#    define _DEFAULT_SOURCE   /* keeps realpath and readlink declared on glibc */
+#  endif
+#  if !defined(_DARWIN_C_SOURCE)
+#    define _DARWIN_C_SOURCE
+#  endif
+#  if !defined(_POSIX_C_SOURCE)
+#    define _POSIX_C_SOURCE 200809L
+#  endif
+#endif
+
 #include "launcher_rom_body.h"
 // launcher_model.c — implementation of the game-agnostic launcher view-model.
 //
@@ -134,12 +149,15 @@ static void lm_mmxpass_format_text(const unsigned char digits[LM_MMXPASS_DIGITS]
              (unsigned)digits[10], (unsigned)digits[11]);
 }
 
-static long lm_file_size(FILE* f) {
-    long cur = ftell(f);
-    if (cur < 0) cur = 0;
-    if (fseek(f, 0, SEEK_END) != 0) return 0;
-    long size = ftell(f);
-    fseek(f, cur, SEEK_SET);
+static int64_t lm_file_size(FILE* f) {
+    fpos_t cur;
+    if (fgetpos(f, &cur) != 0) return 0;
+#if defined(_WIN32)
+    int64_t size = _fseeki64(f, 0, SEEK_END) == 0 ? _ftelli64(f) : -1;
+#else
+    int64_t size = fseeko(f, 0, SEEK_END) == 0 ? ftello(f) : -1;
+#endif
+    if (fsetpos(f, &cur) != 0) return 0;
     return size < 0 ? 0 : size;
 }
 
@@ -265,6 +283,7 @@ static void lm_bind_disc_selection(LauncherModel* m) {
 static void run_verify(LauncherModel* m);   // fwd; defined below, called from launcher_model_set_rom
 static void update_msu1_patch_available(LauncherModel* m);   // fwd; called from launcher_model_set_rom
 static void lm_inspect_memcard(LauncherModel* m, int slot); // fwd; host memcard_inspect callback
+static void lm_inspect_host_card(LauncherModel* m, int slot); // fwd; card_paths->inspect
 
 // Host-facing tri-state -> model 0/1 (see RecompLauncherCSettings.memcard_enabled).
 static int lm_memcard_enabled_from_host(int v) {
@@ -462,6 +481,7 @@ void launcher_model_init(LauncherModel* m,
         m->sram_path            = game->sram_path;
         m->native_save_path_cb  = game->native_save_path;
         m->native_save_path_ctx = game->native_save_path_ctx;
+        m->native_save_bytes    = game->native_save_bytes;
         m->has_solar_sensor     = game->has_solar_sensor != 0;
     m->in_session           = game->in_session != 0;
     m->has_mouse_button_binds = game->has_mouse_button_binds != 0;
@@ -570,6 +590,7 @@ void launcher_model_init(LauncherModel* m,
         m->disc_verify_cb       = game->disc_verify;      // real disc verdict (PSX), or NULL
         m->import_sbi_cb        = game->import_sbi;
         m->card_manager = game->card_manager;
+        m->card_paths = game->card_paths;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->memcard_create_cb = game->memcard_create;
         m->memcard_requires_host = game->memcard_requires_host;
@@ -1093,6 +1114,9 @@ void launcher_model_init(LauncherModel* m,
     // host memcard_inspect callback is wired; no-op otherwise).
     lm_inspect_memcard(m, 0);
     lm_inspect_memcard(m, 1);
+    /* And the host-managed card slots, when the host supplies an inspector. */
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
 
     m->view      = LNG_VIEW_DASHBOARD;
     m->action    = LNG_ACTION_NONE;
@@ -1767,7 +1791,7 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
 
     /* Cartridge consoles: read the ROM once for size + CRC32/SHA over the
      * body (SMC header stripped) vs expected fingerprints.
-     * Disc systems (verify.mode==1, e.g. PSX): only ftell for the size label.
+     * Disc systems (verify.mode==1, e.g. PSX): only query the file size label.
      * Full-image CRC/SHA would block launcher open on multi-hundred-MB BINs
      * and is unused — identity is disc_verify / identify_disc instead. */
     m->rom_size[0] = '\0';
@@ -1798,14 +1822,13 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
         FILE* f = fopen(m->rom_full, "rb");
         const bool opened = f != NULL;
         if (f) {
-            fseek(f, 0, SEEK_END);
-            long n = ftell(f);
+            int64_t n = lm_file_size(f);
             if (n > 0) {
-                snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB (%ld Mbit)",
-                         (double)n / (1024.0 * 1024.0), (long)((n * 8) / (1024 * 1024)));
+                snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB (%llu Mbit)",
+                         (double)n / (1024.0 * 1024.0), (unsigned long long)((uint64_t)n / 131072));
                 if (!disc_verify) {
                     fseek(f, 0, SEEK_SET);
-                    uint8_t* buf = (uint8_t*)malloc((size_t)n);
+                    uint8_t* buf = (uint64_t)n <= SIZE_MAX ? (uint8_t*)malloc((size_t)n) : NULL;
                     if (buf && fread(buf, 1, (size_t)n, f) == (size_t)n)
                         lm_identify_rom(m, buf, (size_t)n);
                     else
@@ -2040,6 +2063,14 @@ void launcher_model_restore_defaults(LauncherModel* m) {
         if (m->s.run_ahead > RECOMP_LAUNCHER_RUN_AHEAD_MAX)
             m->s.run_ahead = RECOMP_LAUNCHER_RUN_AHEAD_MAX;
     }
+    /* Host-managed cards with the Enabled switch: the defaults carry the
+     * host's tri-state (0 unset = on), and their paths may name other cards. */
+    if (launcher_model_host_card_has_switch(m))
+        for (int slot = 0; slot < 2; ++slot)
+            m->s.memcard_enabled[slot] =
+                lm_memcard_enabled_from_host(m->s.memcard_enabled[slot]);
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
     m->defaults_modal_open = false;
 }
 
@@ -3665,6 +3696,7 @@ bool launcher_model_can_launch(const LauncherModel* m) {
     if (m->cartridge_library && m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx)) {
         if (m->cartridge_library->ready && !m->cartridge_library->ready(m->cartridge_library->ctx)) return false;
     } else if (launcher_model_tpak_blocking_port(m) >= 0) return false;
+    if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
     return true;
 }
 
@@ -4448,7 +4480,117 @@ uint16_t launcher_model_memcard_blocks_used(const LauncherModel* m, int slot) {
     return (uint16_t)(slot == 0 ? 0x0025u : 0x0009u);
 }
 
+int launcher_model_host_card_slot_count(const LauncherModel* m) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    const RecompLauncherCCardPaths* paths = m ? m->card_paths : NULL;
+    if (!prof || prof->save.kind != SAVE_HOST_MEMCARD || !paths || !paths->slots ||
+        !paths->validate || paths->slot_count < 1 || paths->slot_count > 2) return 0;
+    return paths->slot_count;
+}
+
+int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
+                                    int create) {
+    if (!m || slot < 0 || slot > 1) return 0;
+    char* error = m->card_path_error[slot];
+    const size_t cap = sizeof(m->card_path_error[slot]);
+    error[0] = 0;
+    if (slot >= launcher_model_host_card_slot_count(m)) {
+        safe_copy(error, cap, "Host memory-card paths are unavailable.");
+        return 0;
+    }
+    if (m->in_session) {
+        safe_copy(error, cap, "Close the game before changing memory cards.");
+        return 0;
+    }
+    if (!path) path = "";
+    if (strlen(path) >= sizeof(m->s.memcard_path[slot])) {
+        safe_copy(error, cap, "The memory-card path is too long.");
+        return 0;
+    }
+    const RecompLauncherCCardPaths* paths = m->card_paths;
+    int refused = 0;
+    if (create) {
+        if (!paths->create || !path[0]) {
+            safe_copy(error, cap, "Creating memory cards is unavailable.");
+            return 0;
+        }
+        refused = paths->create(paths->ctx, slot, path, error, cap);
+        error[cap - 1] = 0;
+    }
+    if (!refused) {
+        refused = paths->validate(paths->ctx, slot, path, error, cap);
+        error[cap - 1] = 0;
+    }
+    if (refused) {
+        if (!error[0]) safe_copy(error, cap, "The host rejected this memory card.");
+        return 0;
+    }
+    safe_copy(m->s.memcard_path[slot], sizeof(m->s.memcard_path[slot]), path);
+    error[0] = 0;
+    lm_inspect_host_card(m, slot);
+    return 1;
+}
+
+// Re-inspect one host-managed card slot through card_paths->inspect, caching
+// the result. Nothing is cached without an inspector, without a path, or when
+// the host declines, so such a slot draws and launches as before.
+static void lm_inspect_host_card(LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot > 1) return;
+    memset(&m->host_card_info[slot], 0, sizeof(m->host_card_info[slot]));
+    m->host_card_inspected[slot] = false;
+    const RecompLauncherCCardPaths* paths = m->card_paths;
+    if (!paths || !paths->inspect || slot >= paths->slot_count ||
+        !m->s.memcard_path[slot][0]) return;
+    RecompLauncherCCardInfo info;
+    memset(&info, 0, sizeof(info));
+    if (paths->inspect(paths->ctx, slot, m->s.memcard_path[slot], &info) != 0) return;
+    info.status[sizeof(info.status) - 1] = 0;
+    info.valid = info.valid != 0;
+    if (info.capacity < 0) info.capacity = 0;
+    info.used = info.capacity > 0 ? clampi(info.used, 0, info.capacity) : 0;
+    m->host_card_info[slot] = info;
+    m->host_card_inspected[slot] = true;
+}
+
+int launcher_model_host_card_has_switch(const LauncherModel* m) {
+    return launcher_model_host_card_slot_count(m) > 0 && m->card_paths->enable_switch != 0;
+}
+
+int launcher_model_host_card_enabled(const LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot > 1) return 0;
+    if (!launcher_model_host_card_has_switch(m)) return 1;
+    return m->s.memcard_enabled[slot] > 0;
+}
+
+void launcher_model_toggle_host_card(LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot >= launcher_model_host_card_slot_count(m)) return;
+    if (!launcher_model_host_card_has_switch(m) || m->in_session) return;
+    m->s.memcard_enabled[slot] = m->s.memcard_enabled[slot] > 0 ? 0 : 1;
+}
+
+int launcher_model_host_card_blocking_slot(const LauncherModel* m) {
+    if (!m || m->in_session) return -1;
+    const int slots = launcher_model_host_card_slot_count(m);
+    for (int slot = 0; slot < slots; ++slot) {
+        if (!launcher_model_host_card_enabled(m, slot) || !m->s.memcard_path[slot][0])
+            continue;
+        if (m->host_card_inspected[slot] && !m->host_card_info[slot].valid) return slot;
+    }
+    return -1;
+}
+
+void launcher_model_refresh_host_cards(LauncherModel* m) {
+    if (!m || m->in_session) return;
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
+}
+
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (prof && prof->save.kind == SAVE_HOST_MEMCARD) {
+        (void)launcher_model_select_card_path(m, slot, path, 0);
+        return;
+    }
     if (slot < 0 || slot > 1) return;
     if (path && strlen(path) >= sizeof(m->s.memcard_path[slot])) {
         safe_copy(m->memcard_error[slot], sizeof(m->memcard_error[slot]), "The card path is too long. The previous selection was kept.");
@@ -4566,6 +4708,8 @@ int launcher_model_dashboard_tabbed(const LauncherModel* m) {
 int launcher_model_card_tabs(const LauncherModel* m) {
     if (!launcher_model_dashboard_tabbed(m)) return 0;
     const SystemProfile* prof = (const SystemProfile*)m->profile;
+    if (prof->save.kind == SAVE_HOST_MEMCARD)
+        return launcher_model_host_card_slot_count(m);
     if (prof->save.kind != SAVE_MEMCARD) return 0;
     return launcher_model_memcard_slot_count(
         m, prof->save.slots > 0 && prof->save.slots <= 2 ? prof->save.slots : 2);
@@ -4617,6 +4761,11 @@ void launcher_model_toggle_virtual_stylus(LauncherModel* m) {
 }
 
 void launcher_model_new_memcard(LauncherModel* m, int slot, const char* path) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (prof && prof->save.kind == SAVE_HOST_MEMCARD) {
+        (void)launcher_model_select_card_path(m, slot, path, 1);
+        return;
+    }
     if (slot < 0 || slot > 1 || !path || !path[0]) return;
     if (strlen(path) >= sizeof(m->s.memcard_path[slot])) {
         safe_copy(m->memcard_error[slot], sizeof(m->memcard_error[slot]), "The card path is too long. Choose a shorter destination.");
@@ -4677,11 +4826,28 @@ int launcher_model_tpak_blocking_port(const LauncherModel* m) {
     if (!m || !m->require_tpak_files || m->in_session) return -1;
     const int ports = launcher_model_pak_ports(m);
     for (int port = 0; port < ports; ++port) {
+        /* With a cartridge library the card offers No Cartridge: a Transfer
+         * Pak with no cartridge is a valid choice, and needs no save. */
+        if (m->cartridge_library && !m->s.tpak_rom_path[port][0]) continue;
         if (launcher_model_tpak_enabled(m, port) &&
-            (!m->tpak_rom_readable[port] || !m->tpak_save_readable[port]))
+            (!m->tpak_rom_readable[port] || !m->tpak_save_readable[port] ||
+             (m->tpak_inspected[port] && (m->tpak_info[port].rom_refused || m->tpak_info[port].save_refused))))
             return port;
     }
     return -1;
+}
+
+/* The host's verdict on a file the player is about to set: 1 refused (the
+ * slot keeps its file and shows why), 0 taken. */
+static int lm_tpak_refused(LauncherModel* m, int slot, const char* rom, const char* save) {
+    m->tpak_refusal[slot][0] = '\0';
+    if (!m->tpak_inspect_cb || !rom || !rom[0]) return 0;
+    RecompLauncherCTpak out; memset(&out, 0, sizeof(out));
+    if (!m->tpak_inspect_cb(rom, save && save[0] ? save : NULL, &out)) return 0;
+    if (!out.rom_refused && !(save && save[0] && out.save_refused)) return 0;
+    safe_copy(m->tpak_refusal[slot], sizeof(m->tpak_refusal[slot]),
+              out.refusal[0] ? out.refusal : "This file cannot be used here.");
+    return 1;
 }
 
 // How many controller ports on this system carry an accessory (pak) slot.
@@ -4721,6 +4887,7 @@ int launcher_model_pak_ports(const LauncherModel* m) {
 
 void launcher_model_set_tpak_rom(LauncherModel* m, int slot, const char* path) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    if (path && path[0] && lm_tpak_refused(m, slot, path, NULL)) return;
     if (m->require_tpak_files && m->s.tpak_rom_path[slot][0] &&
         strcmp(m->s.tpak_rom_path[slot], path ? path : "") != 0)
         m->s.tpak_save_path[slot][0] = '\0';
@@ -4731,6 +4898,7 @@ void launcher_model_set_tpak_rom(LauncherModel* m, int slot, const char* path) {
 
 void launcher_model_clear_tpak(LauncherModel* m, int slot) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    m->tpak_refusal[slot][0] = '\0';
     m->s.tpak_rom_path[slot][0]  = '\0';
     m->s.tpak_save_path[slot][0] = '\0';
     m->s.tpak_enabled[slot] = 0;
@@ -4739,6 +4907,8 @@ void launcher_model_clear_tpak(LauncherModel* m, int slot) {
 
 void launcher_model_set_tpak_save(LauncherModel* m, int slot, const char* path) {
     if (slot < 0 || slot >= launcher_model_pak_ports(m)) return;
+    if (path && path[0] && lm_tpak_refused(m, slot, m->s.tpak_rom_path[slot], path)) return;
+    if (!path || !path[0]) m->tpak_refusal[slot][0] = '\0';
     safe_copy(m->s.tpak_save_path[slot], sizeof(m->s.tpak_save_path[slot]), path ? path : "");
     lm_inspect_tpak(m, slot);
 }
@@ -4921,8 +5091,31 @@ const char* launcher_model_native_save_path(const LauncherModel* m) {
 void launcher_model_import_sram(LauncherModel* m, const char* src) {
     const char* path = launcher_model_native_save_path(m);
     if (!path || !path[0] || !src || !src[0]) return;
-    if (!strcmp(src, path)) return;
-    if (!lm_import_file_atomic(src, path)) return;
+    if (!strcmp(src, path)) {
+        safe_copy(m->sram_status, sizeof(m->sram_status), "That file is already the current save.");
+        return;
+    }
+    // A host that knows its native save size refuses truncated saves and
+    // emulator containers before anything is staged or backed up.
+    const long length = launcher_native_save_size(src);
+    if (length <= 0 || (m->native_save_bytes && (size_t)length != m->native_save_bytes)) {
+        if (m->native_save_bytes)
+            snprintf(m->sram_status, sizeof(m->sram_status),
+                     "Save import rejected: %ld bytes; expected %zu native save bytes.",
+                     length, m->native_save_bytes);
+        else
+            safe_copy(m->sram_status, sizeof(m->sram_status), "Save import rejected: the file is empty or unreadable.");
+        fprintf(stderr, "[launcher:save-import] rejected source=\"%s\" target=\"%s\" bytes=%ld expected=%zu\n",
+                src, path, length, m->native_save_bytes);
+        return;
+    }
+    if (!lm_import_file_atomic(src, path)) {
+        safe_copy(m->sram_status, sizeof(m->sram_status), "Could not import the save; the existing save was kept.");
+        fprintf(stderr, "[launcher:save-import] failed source=\"%s\" target=\"%s\"\n", src, path);
+        return;
+    }
+    snprintf(m->sram_status, sizeof(m->sram_status), "Imported %ld native save bytes.", length);
+    fprintf(stderr, "[launcher:save-import] imported source=\"%s\" target=\"%s\" bytes=%ld\n", src, path, length);
 }
 
 void launcher_model_clear_sram(LauncherModel* m) {
@@ -5054,10 +5247,10 @@ void launcher_model_password_commit(LauncherModel* m, const char* text) {
         if (!f)
             return;
 
-        long size = lm_file_size(f);
+        int64_t size = lm_file_size(f);
         if (size < min_size) {
             fseek(f, 0, SEEK_END);
-            lm_write_zero_padding(f, (long)min_size - size);
+            lm_write_zero_padding(f, (long)((int64_t)min_size - size));
         }
 
         LmMmxPassRecord rec;
@@ -5643,7 +5836,8 @@ static bool psx_map_all_is_pad(const LauncherModel* m) {
 void launcher_model_begin_map_all(LauncherModel* m) {
     if (!m) return;
     const SystemProfile* prof = (const SystemProfile*)m->profile;
-    if (!prof || !prof->id || strcmp(prof->id, "psx") != 0) return;
+    if (!prof || !prof->id || (strcmp(prof->id, "psx") != 0 &&
+        (strcmp(prof->id, "ps2") != 0 || !prof->controller.has_pad_binds))) return;
     m->map_all_active = true;
     m->map_all_wait_release = false;
     m->map_all_step = 0;

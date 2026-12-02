@@ -729,7 +729,7 @@ if(BUILD_TESTING)
         NAME recomp-ui-launcher-pad-mode
         COMMAND $<TARGET_FILE:recomp-ui-launcher-pad-mode-test>)
 
-    # Genesis seat ceiling: four logical players for a four-player title,
+    # Genesis seat ceiling: six logical players for party titles,
     # two for every two-port title, never more than the bind store routes.
     add_executable(recomp-ui-genesis-seats-test
         tests/genesis_seats_test.c
@@ -926,6 +926,26 @@ if(BUILD_TESTING)
         NAME recomp-ui-launcher-memcard
         COMMAND $<TARGET_FILE:recomp-ui-launcher-memcard-test>)
 
+    # Host-managed memory cards (SAVE_HOST_MEMCARD): a host without the
+    # optional Enabled switch / inspector keeps the earlier model; with them,
+    # the PlayStation meaning of enabled/disabled/empty and the launch check.
+    add_executable(recomp-ui-launcher-host-card-test
+        tests/launcher_host_card_test.c
+        src/common/crc32.c
+        src/common/sha1.c
+        src/common/sha256.c
+        src/common/ips_patch.c
+        src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-host-card-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-host-card-test PRIVATE ${RUI_SDL_TARGET})
+    set_target_properties(recomp-ui-launcher-host-card-test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher-host-card-test")
+    add_test(NAME recomp-ui-launcher-host-card
+             COMMAND $<TARGET_FILE:recomp-ui-launcher-host-card-test>)
+    set_tests_properties(recomp-ui-launcher-host-card PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher-host-card-test")
+
     # SNES first-launch input defaults: a gamepad slot with no GUID binds the
     # live pad (so the Input source box names it instead of reading "Gamepad"),
     # and a pad with no saved profile takes the console default deadzone.
@@ -998,6 +1018,18 @@ if(BUILD_TESTING)
     target_include_directories(recomp-ui-dreamcast-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-dreamcast-profile COMMAND $<TARGET_FILE:recomp-ui-dreamcast-profile-test>)
 
+    add_executable(recomp-ui-pad-binds-clear-test
+        tests/pad_binds_explicit_clear_test.c src/common/launcher_input.c
+        src/common/pad_binds.c)
+    target_include_directories(recomp-ui-pad-binds-clear-test PRIVATE src src/common)
+    target_compile_definitions(recomp-ui-pad-binds-clear-test PRIVATE ${RUI_SDL_DEFS})
+    target_link_libraries(recomp-ui-pad-binds-clear-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(NAME recomp-ui-pad-binds-clear
+             COMMAND $<TARGET_FILE:recomp-ui-pad-binds-clear-test>
+                     "${CMAKE_CURRENT_BINARY_DIR}/pad-binds-clear-input.ini")
+    set_tests_properties(recomp-ui-pad-binds-clear PROPERTIES ENVIRONMENT
+        "SDL_JOYSTICK_HIDAPI=0;SDL_JOYSTICK_RAWINPUT=0;SDL_JOYSTICK_WGI=0;SDL_XINPUT_ENABLED=0;SDL_DIRECTINPUT_ENABLED=0")
+
     add_executable(recomp-ui-assist-pad-capture-test
         tests/launcher_assist_pad_capture_test.c
         src/common/launcher_model.c
@@ -1065,6 +1097,13 @@ if(BUILD_TESTING)
     add_executable(recomp-ui-netplay-delay-test tests/netplay_delay_test.c)
     target_include_directories(recomp-ui-netplay-delay-test PRIVATE src/common)
     add_test(NAME recomp-ui-netplay-delay COMMAND $<TARGET_FILE:recomp-ui-netplay-delay-test>)
+    add_executable(recomp-ui-sram-import-test tests/launcher_sram_import_test.c
+        src/common/launcher_model.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-sram-import-test PRIVATE src src/common src/consoles/psx)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sram-import-fixtures")
+    add_test(NAME recomp-ui-sram-import COMMAND recomp-ui-sram-import-test
+        "${CMAKE_CURRENT_BINARY_DIR}/sram-import-fixtures")
     target_include_directories(recomp-ui-launcher-model-cache-test PRIVATE
         src src/common src/consoles/psx)
     # Readers also probe beside their executable. Keep them out of the setup
@@ -1319,6 +1358,20 @@ if(BUILD_TESTING)
     add_test(NAME recomp-ui-launcher-kb-profiles
         COMMAND $<TARGET_FILE:recomp-ui-launcher-kb-profiles-test>
                 "${CMAKE_CURRENT_BINARY_DIR}/launcher-kb-profiles-test")
+
+    # Exercise the same public bind bridge the Genesis Controller page uses.
+    get_target_property(_rui_bind_sources recomp-ui-nes-host-bindings-test SOURCES)
+    list(REMOVE_ITEM _rui_bind_sources tests/nes_host_bindings_test.c)
+    add_executable(recomp-ui-genesis-bindings-test
+        tests/genesis_bindings_test.c ${_rui_bind_sources})
+    target_include_directories(recomp-ui-genesis-bindings-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-genesis-bindings-test PRIVATE ${RUI_SDL_TARGET})
+    target_compile_definitions(recomp-ui-genesis-bindings-test PRIVATE ${RUI_SDL_DEFS})
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/genesis-bindings")
+    add_test(NAME recomp-ui-genesis-bindings
+        COMMAND $<TARGET_FILE:recomp-ui-genesis-bindings-test>
+                "${CMAKE_CURRENT_BINARY_DIR}/genesis-bindings")
 
     add_executable(recomp-runtime-ui-imgui-test
         tests/runtime_ui_imgui_test.cpp

@@ -13,6 +13,7 @@
 //   mod-option:ID:VALUE                    set the selected feature's option
 //   resource-import:ID:PATH                import a selected feature resource
 //   wait-ready                            wait for an owned preparation job
+//   import-save:PATH                      import a native save as the Saves row does
 //   player:0|1                           which player the controller view edits
 //   tab:N                                open player N's tab on the dashboard (0-based)
 //   cardtab:N                            open memory card N's tab on the dashboard (0-based)
