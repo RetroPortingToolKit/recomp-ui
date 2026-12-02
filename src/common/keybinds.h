@@ -63,7 +63,7 @@ typedef struct {
 /* Initialize keybinds from <exe_dir>/keybinds.ini. Generates a default
  * file if one doesn't exist. exe_path may be NULL or argv[0]. */
 void recompui_keybinds_init(const char *exe_path);
-/* Use the host's explicit keyboard-bind filename without changing cwd. */
+/* Use the host's explicit UTF-8 keyboard-bind filename without changing cwd. */
 void recompui_keybinds_init_path(const char *path);
 
 /* Get current keybind configuration (read-only view). */
