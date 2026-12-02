@@ -283,6 +283,7 @@ static void lm_bind_disc_selection(LauncherModel* m) {
 static void run_verify(LauncherModel* m);   // fwd; defined below, called from launcher_model_set_rom
 static void update_msu1_patch_available(LauncherModel* m);   // fwd; called from launcher_model_set_rom
 static void lm_inspect_memcard(LauncherModel* m, int slot); // fwd; host memcard_inspect callback
+static void lm_inspect_host_card(LauncherModel* m, int slot); // fwd; card_paths->inspect
 
 // Host-facing tri-state -> model 0/1 (see RecompLauncherCSettings.memcard_enabled).
 static int lm_memcard_enabled_from_host(int v) {
@@ -1106,6 +1107,9 @@ void launcher_model_init(LauncherModel* m,
     // host memcard_inspect callback is wired; no-op otherwise).
     lm_inspect_memcard(m, 0);
     lm_inspect_memcard(m, 1);
+    /* And the host-managed card slots, when the host supplies an inspector. */
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
 
     m->view      = LNG_VIEW_DASHBOARD;
     m->action    = LNG_ACTION_NONE;
@@ -2048,6 +2052,14 @@ void launcher_model_restore_defaults(LauncherModel* m) {
         if (m->s.run_ahead > RECOMP_LAUNCHER_RUN_AHEAD_MAX)
             m->s.run_ahead = RECOMP_LAUNCHER_RUN_AHEAD_MAX;
     }
+    /* Host-managed cards with the Enabled switch: the defaults carry the
+     * host's tri-state (0 unset = on), and their paths may name other cards. */
+    if (launcher_model_host_card_has_switch(m))
+        for (int slot = 0; slot < 2; ++slot)
+            m->s.memcard_enabled[slot] =
+                lm_memcard_enabled_from_host(m->s.memcard_enabled[slot]);
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
     m->defaults_modal_open = false;
 }
 
@@ -3665,6 +3677,7 @@ bool launcher_model_can_launch(const LauncherModel* m) {
     if (m->cartridge_library && m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx)) {
         if (m->cartridge_library->ready && !m->cartridge_library->ready(m->cartridge_library->ctx)) return false;
     } else if (launcher_model_tpak_blocking_port(m) >= 0) return false;
+    if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
     return true;
 }
 
@@ -4486,7 +4499,62 @@ int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path
     }
     safe_copy(m->s.memcard_path[slot], sizeof(m->s.memcard_path[slot]), path);
     error[0] = 0;
+    lm_inspect_host_card(m, slot);
     return 1;
+}
+
+// Re-inspect one host-managed card slot through card_paths->inspect, caching
+// the result. Nothing is cached without an inspector, without a path, or when
+// the host declines, so such a slot draws and launches as before.
+static void lm_inspect_host_card(LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot > 1) return;
+    memset(&m->host_card_info[slot], 0, sizeof(m->host_card_info[slot]));
+    m->host_card_inspected[slot] = false;
+    const RecompLauncherCCardPaths* paths = m->card_paths;
+    if (!paths || !paths->inspect || slot >= paths->slot_count ||
+        !m->s.memcard_path[slot][0]) return;
+    RecompLauncherCCardInfo info;
+    memset(&info, 0, sizeof(info));
+    if (paths->inspect(paths->ctx, slot, m->s.memcard_path[slot], &info) != 0) return;
+    info.status[sizeof(info.status) - 1] = 0;
+    info.valid = info.valid != 0;
+    if (info.capacity < 0) info.capacity = 0;
+    info.used = info.capacity > 0 ? clampi(info.used, 0, info.capacity) : 0;
+    m->host_card_info[slot] = info;
+    m->host_card_inspected[slot] = true;
+}
+
+int launcher_model_host_card_has_switch(const LauncherModel* m) {
+    return launcher_model_host_card_slot_count(m) > 0 && m->card_paths->enable_switch != 0;
+}
+
+int launcher_model_host_card_enabled(const LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot > 1) return 0;
+    if (!launcher_model_host_card_has_switch(m)) return 1;
+    return m->s.memcard_enabled[slot] > 0;
+}
+
+void launcher_model_toggle_host_card(LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot >= launcher_model_host_card_slot_count(m)) return;
+    if (!launcher_model_host_card_has_switch(m) || m->in_session) return;
+    m->s.memcard_enabled[slot] = m->s.memcard_enabled[slot] > 0 ? 0 : 1;
+}
+
+int launcher_model_host_card_blocking_slot(const LauncherModel* m) {
+    if (!m || m->in_session) return -1;
+    const int slots = launcher_model_host_card_slot_count(m);
+    for (int slot = 0; slot < slots; ++slot) {
+        if (!launcher_model_host_card_enabled(m, slot) || !m->s.memcard_path[slot][0])
+            continue;
+        if (m->host_card_inspected[slot] && !m->host_card_info[slot].valid) return slot;
+    }
+    return -1;
+}
+
+void launcher_model_refresh_host_cards(LauncherModel* m) {
+    if (!m || m->in_session) return;
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
 }
 
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path) {

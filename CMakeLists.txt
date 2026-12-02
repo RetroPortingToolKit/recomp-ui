@@ -926,6 +926,26 @@ if(BUILD_TESTING)
         NAME recomp-ui-launcher-memcard
         COMMAND $<TARGET_FILE:recomp-ui-launcher-memcard-test>)
 
+    # Host-managed memory cards (SAVE_HOST_MEMCARD): a host without the
+    # optional Enabled switch / inspector keeps the earlier model; with them,
+    # the PlayStation meaning of enabled/disabled/empty and the launch check.
+    add_executable(recomp-ui-launcher-host-card-test
+        tests/launcher_host_card_test.c
+        src/common/crc32.c
+        src/common/sha1.c
+        src/common/sha256.c
+        src/common/ips_patch.c
+        src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-host-card-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-host-card-test PRIVATE ${RUI_SDL_TARGET})
+    set_target_properties(recomp-ui-launcher-host-card-test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher-host-card-test")
+    add_test(NAME recomp-ui-launcher-host-card
+             COMMAND $<TARGET_FILE:recomp-ui-launcher-host-card-test>)
+    set_tests_properties(recomp-ui-launcher-host-card PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher-host-card-test")
+
     # SNES first-launch input defaults: a gamepad slot with no GUID binds the
     # live pad (so the Input source box names it instead of reading "Gamepad"),
     # and a pad with no saved profile takes the console default deadzone.

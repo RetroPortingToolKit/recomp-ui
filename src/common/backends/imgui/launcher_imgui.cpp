@@ -3395,13 +3395,55 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
     ImGui::PushID(slot);
     char fallback[32];
     snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), slot + 1);
-    ImGui::TextUnformatted(spec.label ? spec.label : fallback);
+    // The optional members (RecompLauncherCCardPaths.enable_switch, inspect)
+    // add what the PlayStation card screen has: the Enabled switch before
+    // the card's name, the name in the accent colour while enabled, the used
+    // count beside it, and the rest of the slot dimmed while disabled (still
+    // usable, so a slot can be set up while off); then the usage bar and the
+    // host's status line. A host without them draws exactly as before.
+    const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
+    const bool enabled = launcher_model_host_card_enabled(m, slot) != 0;
+    const bool inspected = m->host_card_inspected[slot];
+    const RecompLauncherCCardInfo& info = m->host_card_info[slot];
+    if (has_switch) {
+        ImGui::BeginDisabled(m->in_session);
+        bool enabled_box = enabled;
+        if (ImGui::Checkbox(ui_text("Enabled"), &enabled_box))
+            launcher_model_toggle_host_card(m, slot);
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, px(16.0f));
+        ImGui::TextColored(col(enabled ? th.accent : th.text_muted), "%s",
+                           spec.label ? spec.label : fallback);
+    } else {
+        ImGui::TextUnformatted(spec.label ? spec.label : fallback);
+    }
+    if (inspected && info.capacity > 0) {
+        ImGui::SameLine(0, px(12.0f));
+        ImGui::TextColored(col(th.text_muted), "%d / %d", info.used, info.capacity);
+    }
+    if (has_switch)
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
+                            ImGui::GetStyle().Alpha * (enabled ? 1.0f : 0.4f));
     char filename[512];
     memcard_slot_name(m, slot, filename, sizeof(filename));
     ImGui::TextWrapped("%s", m->s.memcard_path[slot][0] ? filename :
         spec.empty_label ? spec.empty_label : ui_text("No card"));
     if (m->s.memcard_path[slot][0] && ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", m->s.memcard_path[slot]);
+    if (inspected) {
+        if (info.capacity > 0) {
+            // Used blocks in the accent colour, as the PlayStation block strip.
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col(th.accent));
+            ImGui::ProgressBar((float)info.used / (float)info.capacity,
+                               ImVec2(-1, px(18.0f)), "");
+            ImGui::PopStyleColor();
+        }
+        if (info.status[0]) {
+            ImGui::PushStyleColor(ImGuiCol_Text, col(info.valid ? th.text_muted : th.warn));
+            ImGui::TextWrapped("%s", info.status);
+            ImGui::PopStyleColor();
+        }
+    }
     std::vector<std::string> patterns;
     if (spec.patterns) for (int i = 0; i < spec.pattern_count; ++i)
         if (spec.patterns[i]) patterns.emplace_back(spec.patterns[i]);
@@ -3427,6 +3469,7 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
         (void)launcher_model_select_card_path(m, slot, "", 0);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    if (has_switch) ImGui::PopStyleVar();
     if (m->in_session)
         ImGui::TextWrapped("%s", ui_text("Close the game before changing memory cards."));
     if (m->card_path_error[slot][0]) {
@@ -3442,14 +3485,27 @@ static void draw_host_card_paths(LauncherModel* m, const LauncherTheme& th) {
     const float avail = ImGui::GetContentRegionAvail().x;
     if (launcher_model_card_tabs(m)) {
         char fallback[2][32];
+        char counted[2][96];
         const char* labels[2];
-        const RuiTabIcon icons[2] = { RuiTabIcon::None, RuiTabIcon::None };
+        bool on[2];
+        const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
+        const RuiTabIcon icon = has_switch ? RuiTabIcon::StatusDot : RuiTabIcon::None;
+        const RuiTabIcon icons[2] = { icon, icon };
         for (int slot = 0; slot < slots; ++slot) {
             snprintf(fallback[slot], sizeof(fallback[slot]), "%s %d", ui_text("Card"), slot + 1);
             labels[slot] = m->card_paths->slots[slot].label ? m->card_paths->slots[slot].label : fallback[slot];
+            // As the PlayStation tabs: the used count on the tab, and its dot
+            // saying whether the card is enabled (optional members only).
+            if (m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
+                snprintf(counted[slot], sizeof(counted[slot]), "%s \xC2\xB7 %d/%d", labels[slot],
+                         m->host_card_info[slot].used, m->host_card_info[slot].capacity);
+                labels[slot] = counted[slot];
+            }
+            on[slot] = launcher_model_host_card_enabled(m, slot) != 0;
         }
         const int open = rui_tab_rows("host_card_tabs", slots, launcher_model_card_tab(m),
-            labels, nullptr, avail, dash_tabs_look(th), slots, 0, icons);
+            labels, has_switch ? on : nullptr, avail,
+            dash_tabs_look(th), slots, 0, icons);
         launcher_model_set_card_tab(m, open);
         begin_container("host_mc_tab", ImVec2(avail, 0), ImGuiChildFlags_AutoResizeY);
         if (begin_panel("host_mc", 0, false)) draw_host_card_slot(m, th, open);
@@ -13217,6 +13273,8 @@ static void request_mod_commit_launch(LauncherModel* m) {
 static bool launch_play_now(LauncherModel* m) {
     launcher_model_refresh_tpak_files(m);
     if (launcher_model_tpak_blocking_port(m) >= 0) return false;
+    launcher_model_refresh_host_cards(m);
+    if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
     if (!launcher_model_prepare_rom_patch(m)) {
         /* The effective image could not be prepared. Send the user to
          * the page that owns the patch selection instead of launching
@@ -14962,6 +15020,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     ImGui::SetCursorScreenPos(ImVec2(play_x, cta_y));
     const bool can_play = launcher_model_can_launch(m);
     const int blocked_tpak = launcher_model_tpak_blocking_port(m);
+    const int blocked_card = launcher_model_host_card_blocking_slot(m);
     const bool bios_block = launcher_model_bios_blocks_play(m);
     /* From the click until the window closes the button is greyed and reads
      * "Launching...": the launch work runs two frames later, in the frame
@@ -15003,6 +15062,14 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         } else if (blocked_tpak >= 0) {
             ImGui::SetTooltip("Select a cartridge and battery save for Player %d's Transfer Pak",
                               blocked_tpak + 1);
+        } else if (blocked_card >= 0) {
+            const RecompLauncherCCardPathSlot& spec = m->card_paths->slots[blocked_card];
+            const RecompLauncherCCardInfo& info = m->host_card_info[blocked_card];
+            char fallback[32];
+            snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), blocked_card + 1);
+            ImGui::SetTooltip("%s: %s", spec.label ? spec.label : fallback,
+                              info.status[0] ? info.status
+                                             : ui_text("This memory card cannot be used."));
         } else if (m->setup_preparing) {
             ImGui::SetTooltip("Wait for the current setup job to finish");
         } else if (m->rom_detail[0]) {
