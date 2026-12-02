@@ -1800,6 +1800,14 @@ typedef struct RecompLauncherCCardPaths {
      * path, after Restore Defaults and before a launch. */
     int (*inspect)(void* ctx, int slot, const char* path,
                    RecompLauncherCCardInfo* info);
+    /* Optional: resolve an enabled empty slot to a host-owned default card.
+     * The host may reuse or exclusively create its default image, returning 0
+     * and a non-empty UTF-8 path, or nonzero with error. Called at startup,
+     * when enabling an empty slot, after defaults and before launch; never in
+     * session. Explicit paths are never passed here. Failure blocks PLAY.
+     * Hosts without this callback retain their existing empty-slot meaning. */
+    int (*resolve_empty)(void* ctx, int slot, char* path, size_t path_size,
+                         char* error, size_t error_size);
 } RecompLauncherCCardPaths;
 
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect

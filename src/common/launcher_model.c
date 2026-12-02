@@ -4503,16 +4503,33 @@ int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path
     return 1;
 }
 
-// Re-inspect one host-managed card slot through card_paths->inspect, caching
-// the result. Nothing is cached without an inspector, without a path, or when
-// the host declines, so such a slot draws and launches as before.
+// Resolve an opted-in enabled empty slot, then cache the host's inspection.
+// A default-resolution error is cached as invalid so it can explain blocked
+// Play; ordinary empty slots and hosts without these hooks behave as before.
 static void lm_inspect_host_card(LauncherModel* m, int slot) {
     if (!m || slot < 0 || slot > 1) return;
     memset(&m->host_card_info[slot], 0, sizeof(m->host_card_info[slot]));
     m->host_card_inspected[slot] = false;
     const RecompLauncherCCardPaths* paths = m->card_paths;
-    if (!paths || !paths->inspect || slot >= paths->slot_count ||
-        !m->s.memcard_path[slot][0]) return;
+    if (!paths || slot >= paths->slot_count) return;
+    if (!m->in_session && slot < launcher_model_host_card_slot_count(m) &&
+        paths->resolve_empty && !m->s.memcard_path[slot][0] &&
+        launcher_model_host_card_enabled(m, slot)) {
+        char path[sizeof(m->s.memcard_path[slot])] = {0};
+        char* error = m->card_path_error[slot];
+        const size_t cap = sizeof(m->card_path_error[slot]);
+        error[0] = 0;
+        const int refused = paths->resolve_empty(paths->ctx, slot, path, sizeof(path), error, cap);
+        path[sizeof(path) - 1] = 0;
+        error[cap - 1] = 0;
+        if (!refused && path[0] && launcher_model_select_card_path(m, slot, path, 0))
+            return; /* select inspected the adopted non-empty path */
+        if (!error[0]) safe_copy(error, cap, "The default memory card could not be prepared.");
+        safe_copy(m->host_card_info[slot].status, sizeof(m->host_card_info[slot].status), error);
+        m->host_card_inspected[slot] = true;
+        return;
+    }
+    if (!paths->inspect || !m->s.memcard_path[slot][0]) return;
     RecompLauncherCCardInfo info;
     memset(&info, 0, sizeof(info));
     if (paths->inspect(paths->ctx, slot, m->s.memcard_path[slot], &info) != 0) return;
@@ -4538,14 +4555,18 @@ void launcher_model_toggle_host_card(LauncherModel* m, int slot) {
     if (!m || slot < 0 || slot >= launcher_model_host_card_slot_count(m)) return;
     if (!launcher_model_host_card_has_switch(m) || m->in_session) return;
     m->s.memcard_enabled[slot] = m->s.memcard_enabled[slot] > 0 ? 0 : 1;
+    if (m->s.memcard_enabled[slot] > 0 && !m->s.memcard_path[slot][0] &&
+        m->card_paths->resolve_empty) lm_inspect_host_card(m, slot);
 }
 
 int launcher_model_host_card_blocking_slot(const LauncherModel* m) {
     if (!m || m->in_session) return -1;
     const int slots = launcher_model_host_card_slot_count(m);
     for (int slot = 0; slot < slots; ++slot) {
-        if (!launcher_model_host_card_enabled(m, slot) || !m->s.memcard_path[slot][0])
+        if (!launcher_model_host_card_enabled(m, slot))
             continue;
+        if (!m->s.memcard_path[slot][0] &&
+            !(m->card_paths->resolve_empty && m->host_card_inspected[slot])) continue;
         if (m->host_card_inspected[slot] && !m->host_card_info[slot].valid) return slot;
     }
     return -1;
