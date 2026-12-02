@@ -457,6 +457,9 @@ static void demo_lobby_install(RecompLauncherCGameInfo* gi, const char* mode) {
  * existing file, writes 128 KB of zeros). Like the PS2 host it hands the model
  * a copy of the variant's profile with save.kind = SAVE_HOST_MEMCARD and
  * "save" on the dashboard; ",tabs" also turns on the tabbed dashboard.
+ * LNG_DEMO_HOST_CARD=full adds the optional members: the Enabled switch and
+ * an inspector (200 blocks; a block is used when any of its first 512 bytes
+ * is nonzero; a file that is not exactly 128 KB is an invalid card).
  * LNG_DEMO_CARD1 / LNG_DEMO_CARD2 seed Settings.memcard_path, and
  * LNG_DEMO_CARD_OFF=1, 2 or 12 seeds Settings.memcard_enabled = -1 for those
  * slots. Card files are only ever read; create writes a new file only. */
@@ -498,6 +501,34 @@ static int demo_card_create(void* ctx, int slot, const char* path,
     if (!ok) snprintf(error, error_size, "The new card could not be written.");
     return ok ? 0 : 1;
 }
+static int demo_card_inspect(void* ctx, int slot, const char* path,
+                             RecompLauncherCCardInfo* info) {
+    (void)ctx; (void)slot;
+    FILE* f = fopen(path, "rb");
+    if (!f) {
+        snprintf(info->status, sizeof(info->status), "The card file could not be read.");
+        return 0;
+    }
+    unsigned char block[512];
+    size_t total = 0, n;
+    int blocks = 0, used = 0;
+    while ((n = fread(block, 1, sizeof(block), f)) > 0) {
+        total += n;
+        if (blocks++ < 200)
+            for (size_t i = 0; i < n; ++i) if (block[i]) { ++used; break; }
+    }
+    fclose(f);
+    if (total != 131072) {
+        snprintf(info->status, sizeof(info->status),
+                 "This is not a 128 KB card image. The file was left unchanged.");
+        return 0;
+    }
+    info->valid = 1;
+    info->capacity = 200;
+    info->used = used;
+    snprintf(info->status, sizeof(info->status), "%d of 200 blocks free", 200 - used);
+    return 0;
+}
 static RecompLauncherCCardPaths demo_card_paths;
 static SystemProfile demo_card_profile;
 static const char* demo_card_dashboard[16];
@@ -511,6 +542,10 @@ static int demo_host_card_setup(RecompLauncherCGameInfo* gi, RecompLauncherCSett
     demo_card_paths.slot_count = 2;
     demo_card_paths.validate = demo_card_validate;
     demo_card_paths.create = demo_card_create;
+    if (strstr(mode, "full")) {
+        demo_card_paths.enable_switch = 1;
+        demo_card_paths.inspect = demo_card_inspect;
+    }
     gi->card_paths = &demo_card_paths;
     const char* seed[2] = { SDL_getenv("LNG_DEMO_CARD1"), SDL_getenv("LNG_DEMO_CARD2") };
     for (int slot = 0; slot < 2; ++slot)

@@ -1759,6 +1759,15 @@ typedef struct RecompLauncherCCardPathSlot {
     const char* filter_description;
 } RecompLauncherCCardPathSlot;
 
+/* One host card inspection (RecompLauncherCCardPaths.inspect). */
+typedef struct RecompLauncherCCardInfo {
+    int  valid;        /* 1: the host can use this card; 0: refused (status says why) */
+    int  capacity;     /* units the card holds (blocks); 0 = unknown: no usage bar */
+    int  used;         /* units in use, 0..capacity */
+    char status[160];  /* UTF-8 line shown under the usage bar; may be empty */
+} RecompLauncherCCardInfo;
+#define RECOMP_LAUNCHER_HAS_HOST_CARD_INSPECT 1
+
 typedef struct RecompLauncherCCardPaths {
     const RecompLauncherCCardPathSlot* slots;
     int slot_count;                    /* 1..2, the Settings storage capacity */
@@ -1773,6 +1782,23 @@ typedef struct RecompLauncherCCardPaths {
      * file is validated before its path is adopted. No built-in formatting. */
     int (*create)(void* ctx, int slot, const char* path,
                   char* error, size_t error_size);
+    /* Optional, appended: nonzero gives every slot the Enabled switch of the
+     * PlayStation card screen, with its meaning. The state is
+     * Settings.memcard_enabled[slot] with that field's encoding (in: 1 on,
+     * -1 off, 0 unset = on; back: read it as > 0). A disabled slot keeps its
+     * path and the host presents no card to the guest; Eject still clears
+     * the path. Zero (older hosts): no switch, and this mode never reads
+     * memcard_enabled. */
+    int enable_switch;
+    /* Optional, appended: reads the card at a non-empty path and fills info
+     * (capacity, used, status). Return 0 when info is filled; nonzero when
+     * the host has nothing to report (the slot then draws as without an
+     * inspector and never blocks). Read only: no dialogs, writes or creation.
+     * An enabled slot whose card reports valid = 0 disables PLAY and shows
+     * the status as the reason. Called at launcher start, after each accepted
+     * path, after Restore Defaults and before a launch. */
+    int (*inspect)(void* ctx, int slot, const char* path,
+                   RecompLauncherCCardInfo* info);
 } RecompLauncherCCardPaths;
 
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
