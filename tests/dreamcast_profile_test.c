@@ -14,14 +14,20 @@ int main(void) {
     assert(game.settings_bindings && game.has_bios && game.has_deadzone_pct);
     assert(!game.pad_mode_supported && !game.pad_mode_selectable);
     assert(!game.has_renderer && !game.has_turbo_loads && !game.has_skip_fmv);
-    assert(profile->save.kind == SAVE_MEMCARD);
+    /* One VMU slot on the shared host-managed card facility; the host
+     * supplies GameInfo.card_paths. */
+    assert(profile->save.kind == SAVE_HOST_MEMCARD);
     assert(profile->save.slots == 1);
-    assert(game.memcard_requires_host && game.memcard_blocks == 200);
+    assert(!game.card_paths);
     assert(profile->controller.button_count == 15);
     assert(strcmp(profile->controller.buttons[10].label, "Start") == 0);
-    assert(kDreamcastKbIndex[8] == 4 && kDreamcastKbIndex[9] == 5);
-    assert(kDreamcastKbIndex[10] == 6);
-    assert(kDreamcastKbIndex[14] == 15);
     assert(profile->rom_filter.pattern_count == 3);
+
+    const SystemProfile* bios = launcher_system_by_id("dreamcast-bios");
+    assert(bios && strcmp(bios->id, "dreamcast-bios") == 0);
+    assert(bios->save.kind == SAVE_HOST_MEMCARD && bios->save.slots == 1);
+    RecompLauncherCGameInfo firmware = {0};
+    firmware.platform = "DREAMCAST BIOS";
+    assert(launcher_system_infer(&firmware) == bios);
     return 0;
 }

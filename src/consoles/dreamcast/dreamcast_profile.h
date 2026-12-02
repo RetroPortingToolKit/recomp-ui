@@ -17,12 +17,10 @@ static const ButtonDef kDreamcastPadButtons[] = {
 #define LNG_DREAMCAST_PAD_BUTTON_COUNT \
     ((int)(sizeof(kDreamcastPadButtons) / sizeof(kDreamcastPadButtons[0])))
 
-/* The launcher settings ABI uses the generic keybind vocabulary. The host
- * translates these slots to its Dreamcast bindings, including analog trigger
- * values and the main stick; no PlayStation pad-mode or Select button exists. */
-static const int kDreamcastKbIndex[LNG_DREAMCAST_PAD_BUTTON_COUNT] = {
-    8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 15,
-};
+/* The host keeps the bindings in its own settings (settings_bindings):
+ * Settings.player_key_bind/player_pad_bind are indexed by the buttons above,
+ * including analog trigger values and the main stick; no PlayStation
+ * pad-mode or Select button exists. */
 static const char* const kDreamcastDiscPatterns[] = { "*.gdi", "*.chd", "*.cdi" };
 static const char* const kPanelsSettingsDreamcast[] = {
     "video", "audio", "system", "input", NULL
@@ -35,9 +33,10 @@ static const SystemProfile kSystemProfileDreamcast = {
     "dreamcast", "SEGA DREAMCAST", "dreamcast", "Disc",
     { kDreamcastPadButtons, LNG_DREAMCAST_PAD_BUTTON_COUNT,
       NULL, NULL, NULL, 4, 0 },
-    /* VMU ownership and inspection belong to the host. The PSX memory-card
-     * editor/formatter must never be offered for a Dreamcast VMU. */
-    { SAVE_MEMCARD, 1, NULL },
+    /* One VMU slot, owned by the host through GameInfo.card_paths (path,
+     * create, Enabled switch, inspector): the PS1 memory-card editor and
+     * formatter are never offered for a Dreamcast VMU. */
+    { SAVE_HOST_MEMCARD, 1, NULL },
     { 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1 },
     { 1, NULL },
     0,
@@ -57,7 +56,7 @@ static const SystemProfile kSystemProfileDreamcastBios = {
     "dreamcast-bios", "DREAMCAST BIOS", "dreamcast", "BIOS",
     { kDreamcastPadButtons, LNG_DREAMCAST_PAD_BUTTON_COUNT,
       NULL, NULL, NULL, 4, 0 },
-    { SAVE_MEMCARD, 1, NULL },
+    { SAVE_HOST_MEMCARD, 1, NULL },
     { 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 },
     { 0, NULL },
     0,
@@ -80,9 +79,6 @@ static inline void launcher_profile_apply_dreamcast(RecompLauncherCGameInfo* gi)
     gi->has_deadzone_pct = 1;
     gi->has_supersampling = 1;
     gi->settings_bindings = 1;
-    gi->memcard_requires_host = 1;
-    gi->memcard_blocks = 200;
-    gi->memcard_name = "VMU";
 }
 
 #ifdef __cplusplus

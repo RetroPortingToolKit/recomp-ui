@@ -1743,13 +1743,9 @@ typedef void (*RecompLauncherCPrepareProgressFn)(void* ctx, float pct,
                                                  const char* message);
 
 typedef struct RecompLauncherCMemcard {
-    int           valid;          // host inspection accepted the image
-    int           used_blocks;    // allocation count; legacy PS1 capacity is 15
+    int           valid;          // 128 KB + "MC" magic present
+    int           used_blocks;    // 0..15
     unsigned char block_used[15]; // per-block: 1 = occupied
-    /* Zero retains the PS1 layout above. Larger media use used_blocks as an
-     * allocation count and display capacity rather than the PS1 block grid. */
-    int total_blocks;
-    char status[160];
 } RecompLauncherCMemcard;
 
 /* Host-owned card images, without the PS1 block editor/formatter contract.
@@ -2652,16 +2648,6 @@ typedef struct RecompLauncherCGameInfo {
      * (callers that predate the field) keeps the profile's count. Appended for
      * ABI stability. */
     int                memcard_slots;
-    /* Optional host-owned card format. Required hosts never use the PS1
-     * formatter. create must refuse existing destinations and return 1 only
-     * after a complete new card was written. All strings/patterns are borrowed. */
-    int                memcard_requires_host;
-    int                memcard_blocks;
-    const char*        memcard_name;
-    const char* const* memcard_patterns;
-    int                memcard_pattern_count;
-    const char*        memcard_description;
-    int (*memcard_create)(const char* path, char* error, size_t error_size);
     /* Optional current native-save target, queried for the selected ROM and
      * staged mod choices before display/import/clear. Borrowed UTF-8 result
      * valid until the next query; null disables save operations. Never opens
