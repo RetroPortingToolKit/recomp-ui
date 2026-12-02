@@ -450,6 +450,100 @@ static void demo_lobby_install(RecompLauncherCGameInfo* gi, const char* mode) {
 /* LNG_SETTINGS_OUT: the settings handed back to a host, as text. One line per
  * controller field of every seat, then a hash of the whole struct, so that two
  * runs which made the same choices write the same file. */
+/* Harness-only host memory cards (LNG_DEMO_HOST_CARD=basic). A test host for
+ * the SAVE_HOST_MEMCARD facility, so its screen can be looked at with no
+ * engine. It supplies what a host such as the PS2 one supplies: slot labels,
+ * validate (the file must exist; empty means no card) and create (refuses an
+ * existing file, writes 128 KB of zeros). Like the PS2 host it hands the model
+ * a copy of the variant's profile with save.kind = SAVE_HOST_MEMCARD and
+ * "save" on the dashboard; ",tabs" also turns on the tabbed dashboard.
+ * LNG_DEMO_CARD1 / LNG_DEMO_CARD2 seed Settings.memcard_path, and
+ * LNG_DEMO_CARD_OFF=1, 2 or 12 seeds Settings.memcard_enabled = -1 for those
+ * slots. Card files are only ever read; create writes a new file only. */
+static const char* const kDemoCardPatterns[] = { "*.bin", "*.vmu", "*.mcd" };
+static const RecompLauncherCCardPathSlot kDemoCardSlots[2] = {
+    { "Card 1", "No card", kDemoCardPatterns, 3, "Card image (.bin .vmu .mcd)" },
+    { "Card 2", "No card", kDemoCardPatterns, 3, "Card image (.bin .vmu .mcd)" },
+};
+static int demo_card_validate(void* ctx, int slot, const char* path,
+                              char* error, size_t error_size) {
+    (void)ctx; (void)slot;
+    if (!path || !path[0]) return 0;
+    FILE* f = fopen(path, "rb");
+    if (!f) {
+        snprintf(error, error_size, "This card file does not exist.");
+        return 1;
+    }
+    fclose(f);
+    return 0;
+}
+static int demo_card_create(void* ctx, int slot, const char* path,
+                            char* error, size_t error_size) {
+    (void)ctx; (void)slot;
+    FILE* f = fopen(path, "rb");
+    if (f) {
+        fclose(f);
+        snprintf(error, error_size, "A file with this name already exists.");
+        return 1;
+    }
+    f = fopen(path, "wb");
+    if (!f) {
+        snprintf(error, error_size, "The new card could not be written.");
+        return 1;
+    }
+    static const unsigned char zero[512];
+    int ok = 1;
+    for (int i = 0; i < 256 && ok; ++i) ok = fwrite(zero, 1, sizeof(zero), f) == sizeof(zero);
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) snprintf(error, error_size, "The new card could not be written.");
+    return ok ? 0 : 1;
+}
+static RecompLauncherCCardPaths demo_card_paths;
+static SystemProfile demo_card_profile;
+static const char* demo_card_dashboard[16];
+
+/* Before launcher_model_init: the provider and the seeded settings. */
+static int demo_host_card_setup(RecompLauncherCGameInfo* gi, RecompLauncherCSettings* s) {
+    const char* mode = SDL_getenv("LNG_DEMO_HOST_CARD");
+    if (!mode || !mode[0]) return 0;
+    memset(&demo_card_paths, 0, sizeof(demo_card_paths));
+    demo_card_paths.slots = kDemoCardSlots;
+    demo_card_paths.slot_count = 2;
+    demo_card_paths.validate = demo_card_validate;
+    demo_card_paths.create = demo_card_create;
+    gi->card_paths = &demo_card_paths;
+    const char* seed[2] = { SDL_getenv("LNG_DEMO_CARD1"), SDL_getenv("LNG_DEMO_CARD2") };
+    for (int slot = 0; slot < 2; ++slot)
+        if (seed[slot] && seed[slot][0])
+            snprintf(s->memcard_path[slot], sizeof(s->memcard_path[slot]), "%s", seed[slot]);
+    const char* off = SDL_getenv("LNG_DEMO_CARD_OFF");
+    if (off && strchr(off, '1')) s->memcard_enabled[0] = -1;
+    if (off && strchr(off, '2')) s->memcard_enabled[1] = -1;
+    return 1;
+}
+
+/* After launcher_model_init: the host's own profile copy, as the PS2 host. */
+static void demo_host_card_profile(LauncherModel* m) {
+    const char* mode = SDL_getenv("LNG_DEMO_HOST_CARD");
+    if (!mode || !mode[0] || !m->profile) return;
+    demo_card_profile = *(const SystemProfile*)m->profile;
+    if (demo_card_profile.save.kind != SAVE_HOST_MEMCARD) {
+        demo_card_profile.save.kind = SAVE_HOST_MEMCARD;
+        demo_card_profile.save.slots = 2;
+    }
+    if (demo_card_profile.save.slots == 1) demo_card_paths.slot_count = 1;
+    int n = 0, has_save = 0;
+    for (const char* const* p = demo_card_profile.panels_dashboard; p && *p && n < 14; ++p) {
+        if (!strcmp(*p, "save")) has_save = 1;
+        demo_card_dashboard[n++] = *p;
+    }
+    if (!has_save) demo_card_dashboard[n++] = "save";
+    demo_card_dashboard[n] = NULL;
+    demo_card_profile.panels_dashboard = demo_card_dashboard;
+    if (strstr(mode, "tabs")) demo_card_profile.controller.player_tabs = 1;
+    m->profile = &demo_card_profile;
+}
+
 static void proto_write_settings(const char* path, const RecompLauncherCSettings* s) {
     FILE* f = fopen(path, "wb");
     if (!f) {
@@ -734,7 +828,9 @@ int main(int argc, char** argv) {
             rom = demo_disc_paths[0];
         }
     }
+    const int demo_host_card = demo_host_card_setup(&gi, &s);
     launcher_model_init(&model, &s, &gi, rom);
+    if (demo_host_card) demo_host_card_profile(&model);
     /* Harness-only: LNG_DEMO_SETUP_ERROR=<text> (with LNG_DEMO_SETUP) opens
      * the setup wizard with that text as its error line, so a host's sentence
      * can be looked at -- how it wraps, whether all of it shows -- with no
