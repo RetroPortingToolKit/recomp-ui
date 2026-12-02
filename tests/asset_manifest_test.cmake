@@ -50,6 +50,7 @@ assert_console_asset_names(
 assert_console_asset_names(vb "brand_vb.tga;pad_vb.tga")
 assert_console_asset_names(VB "brand_vb.tga;pad_vb.tga")
 assert_console_asset_names(3ds "")
+assert_console_asset_names(smsgg "")
 assert_console_asset_names(3DS "")
 
 _recomp_ui_resolve_console_assets(_gb_assets gb)

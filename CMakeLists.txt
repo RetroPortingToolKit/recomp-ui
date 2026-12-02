@@ -986,6 +986,10 @@ if(BUILD_TESTING)
     target_include_directories(recomp-ui-gb-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-gb-profile COMMAND $<TARGET_FILE:recomp-ui-gb-profile-test>)
 
+    add_executable(recomp-ui-smsgg-profile-test tests/smsgg_profile_test.c)
+    target_include_directories(recomp-ui-smsgg-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-smsgg-profile COMMAND $<TARGET_FILE:recomp-ui-smsgg-profile-test>)
+
     add_executable(recomp-ui-3do-profile-test tests/3do_profile_test.c)
     target_include_directories(recomp-ui-3do-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-3do-profile COMMAND $<TARGET_FILE:recomp-ui-3do-profile-test>)
