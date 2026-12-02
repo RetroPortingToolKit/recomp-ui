@@ -1748,6 +1748,33 @@ typedef struct RecompLauncherCMemcard {
     unsigned char block_used[15]; // per-block: 1 = occupied
 } RecompLauncherCMemcard;
 
+/* Host-owned card images, without the PS1 block editor/formatter contract.
+ * SAVE_HOST_MEMCARD uses the existing Settings.memcard_path slots. All strings,
+ * descriptors and callback context are borrowed for the launcher call. */
+typedef struct RecompLauncherCCardPathSlot {
+    const char* label;                 /* e.g. "Card 1" */
+    const char* empty_label;           /* host meaning of an empty path */
+    const char* const* patterns;       /* native/in-app file picker filters */
+    int pattern_count;
+    const char* filter_description;
+} RecompLauncherCCardPathSlot;
+
+typedef struct RecompLauncherCCardPaths {
+    const RecompLauncherCCardPathSlot* slots;
+    int slot_count;                    /* 1..2, the Settings storage capacity */
+    void* ctx;
+    /* Required. 0 accepts; nonzero refuses and fills UTF-8 error. Empty paths
+     * also pass through validation. No dialogs, creation or persistence here. */
+    int (*validate)(void* ctx, int slot, const char* path,
+                    char* error, size_t error_size);
+    /* Optional: enables New. Called only after an explicit destination pick.
+     * 0 succeeds; nonzero preserves the current path and fills error. The host
+     * owns formatting and must refuse overwriting an existing card. The new
+     * file is validated before its path is adopted. No built-in formatting. */
+    int (*create)(void* ctx, int slot, const char* path,
+                  char* error, size_t error_size);
+} RecompLauncherCCardPaths;
+
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
 // callback below). The HOST owns all cartridge knowledge — header sniffing,
 // which Gen-1 charmap decodes the trainer name (ASCII for Stadium US, kana
@@ -1767,12 +1794,19 @@ typedef struct RecompLauncherCCartridgeLibrary {
     int (*ready)(void *ctx);
     const char *(*status)(void *ctx);
     int (*locked)(void *ctx);
-    int (*recover)(void *ctx);
     const char *room_notice;
     /* Optional title layout: share the room's side panel between Cartridges
      * (initially selected) and Chat. Other titles keep the ordinary layout. */
     int tabbed_room;
+    /* Optional: the player's game and save for a room are not chosen in the
+     * room but imported from a launcher setting the title names (for example
+     * the Player 1 card's Transfer Pak cartridge and battery save). When set,
+     * the room shows this text where the game and save pickers would be, and
+     * offers neither picker; choice_get/save_get still report what is
+     * imported. NULL keeps the pickers. */
+    const char *(*import_note)(void *ctx);
 } RecompLauncherCCartridgeLibrary;
+#define RECOMP_LAUNCHER_HAS_CARTRIDGE_IMPORT 1
 
 typedef struct RecompLauncherCTpak {
     int  valid;             // recognized GB cartridge
@@ -1782,7 +1816,15 @@ typedef struct RecompLauncherCTpak {
     // Cartridge art tint drawn by the launcher's native cart glyph:
     // 0 unknown/other (gray), 1 red, 2 blue, 3 yellow, 4 green.
     int  cart_kind;
+    // Optional host validation (RECOMP_LAUNCHER_HAS_TPAK_VALIDATION). A
+    // cartridge or battery save the player picks that the host refuses is not
+    // taken: the card keeps the previous file and shows `refusal`. A refused
+    // file already in the profile (saved by an older build) blocks Play.
+    int  rom_refused;
+    int  save_refused;
+    char refusal[192];      // why, for the player (UTF-8)
 } RecompLauncherCTpak;
+#define RECOMP_LAUNCHER_HAS_TPAK_VALIDATION 1
 
 // One image of a multi-image title, as the BUILD knows it. A PSX game built
 // from a 3-disc set publishes three of these, in disc order, and the launcher
@@ -2646,7 +2688,16 @@ typedef struct RecompLauncherCGameInfo {
     /* Named shortcut rows whose keyboard editor is owned elsewhere. */
     unsigned assist_key_disabled_mask;
     const RecompLauncherCCartridgeLibrary *cartridge_library;
+    /* Optional native cartridge-save byte count; zero accepts any nonempty
+     * raw save. A host can reject truncated/container exports before copying. */
+    size_t native_save_bytes;
+    /* Optional host-managed card path provider for SAVE_HOST_MEMCARD. The
+     * console/host composes the ordinary save panel and opts into card tabs
+     * through ControllerSpec.player_tabs. No PS1 inspector/formatter is used. */
+    const RecompLauncherCCardPaths* card_paths;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
+#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
 
 enum {
@@ -2800,7 +2851,7 @@ typedef struct RecompLauncherCHostControls {
     const char *(*field_changed)(void *ctx, int field_index);
     int (*get_input)(void *ctx, RecompLauncherCHostInput *out);
     int (*set_input)(void *ctx, const RecompLauncherCHostInput *selection);
-    int legacy_xinput;
+    int legacy_xinput; /* Reserved for ABI compatibility; numbered slots are no longer offered. */
     int show_audio_enable;
     int hide_skip_launcher;
 } RecompLauncherCHostControls;
