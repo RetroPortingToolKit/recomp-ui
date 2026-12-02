@@ -55,3 +55,14 @@ Paths remain staged in the ordinary settings snapshot; existing host persistence
 owns saving those choices. All host-card path actions, including model API calls,
 are rejected while `in_session` is true. Older hosts leave `card_paths` null and
 retain their existing save behavior.
+
+## Optional automatic default card
+
+`resolve_empty(ctx, slot, path, path_size, error, error_size)` lets a host prepare
+its default card for an enabled slot with no selected path. Return 0 and a
+non-empty UTF-8 path after reusing a valid default or exclusively creating an
+unused image; return nonzero and an error to block Play. The launcher validates,
+adopts and inspects the result. This runs at startup, when enabling an empty
+slot, after Restore Defaults and before launch, never in session. It never runs
+for disabled slots or explicit paths, so a missing selected file is not replaced.
+Hosts without the callback keep their existing behavior and empty-label meaning.
