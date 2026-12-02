@@ -3416,7 +3416,6 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
     ImGui::PushID(slot);
     char fallback[32];
     snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), slot + 1);
-    // The optional members (RecompLauncherCCardPaths.enable_switch, inspect)
     // A switched slot gets the same section heading as the player panel.
     // Enabled sits below it and disconnects the card without forgetting its
     // path. The dimmed contents remain editable while off. Hosts without the

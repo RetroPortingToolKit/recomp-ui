@@ -1786,9 +1786,10 @@ typedef struct RecompLauncherCCardPaths {
      * PlayStation card screen, with its meaning. The state is
      * Settings.memcard_enabled[slot] with that field's encoding (in: 1 on,
      * -1 off, 0 unset = on; back: read it as > 0). A disabled slot keeps its
-     * path and the host presents no card to the guest; Eject still clears
-     * the path. Zero (older hosts): no switch, and this mode never reads
-     * memcard_enabled. */
+     * path and the host presents no card to the guest. A switched slot has
+     * no Eject button: turning Enabled off is how its card is disconnected,
+     * and Restore Defaults clears the path. Zero (older hosts): no switch,
+     * Eject clears the path, and this mode never reads memcard_enabled. */
     int enable_switch;
     /* Optional, appended: reads the card at a non-empty path and fills info
      * (capacity, used, status). Return 0 when info is filled; nonzero when
