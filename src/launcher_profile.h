@@ -40,6 +40,7 @@
 #include "consoles/3ds/3ds_profile.h"
 #include "consoles/cdi/cdi_profile.h"
 #include "consoles/3do/3do_profile.h"
+#include "consoles/vb/vb_profile.h"
 #include <string.h>
 
 #ifdef __cplusplus
@@ -90,9 +91,7 @@ static inline int launcher_profile_apply(const char* name, RecompLauncherCGameIn
     if (lpr_is(name, "smsgg") || lpr_is(name, "sms") || lpr_is(name, "gg")) {
         gi->theme = NULL; gi->platform = "MASTER SYSTEM"; gi->rom_noun = "ROM"; return 1;
     }
-    if (lpr_is(name, "vb") || lpr_is(name, "virtualboy")) {
-        gi->theme = NULL; gi->platform = "VIRTUAL BOY"; gi->rom_noun = "ROM"; return 1;
-    }
+    if (launcher_console_is_vb(name)) { launcher_profile_apply_vb(gi); return 1; }
 
     // Neutral fallback.
     gi->theme = NULL; gi->rom_noun = "ROM";
