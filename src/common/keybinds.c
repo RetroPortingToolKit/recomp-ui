@@ -148,7 +148,8 @@ static const char *scancode_to_name(SDL_Scancode sc) {
 
 /* ── File I/O ─────────────────────────────────────────────────────────────── */
 
-static char s_ini_path[512] = {0};
+static char s_ini_path[4096] = {0};
+static int s_ini_path_valid = 1;
 
 static void derive_ini_path(const char *exe_path) {
     if (!exe_path || !*exe_path) {
@@ -267,8 +268,7 @@ static void load_ini(const char *path) {
 
 /* ── Public API ───────────────────────────────────────────────────────────── */
 
-void recompui_keybinds_init(const char *exe_path) {
-    derive_ini_path(exe_path);
+static void load_current_ini(void) {
     s_extra_named = 0;
     FILE *test = fopen(s_ini_path, "r");
     if (test) {
@@ -277,6 +277,28 @@ void recompui_keybinds_init(const char *exe_path) {
     } else {
         write_defaults(s_ini_path);
     }
+}
+
+void recompui_keybinds_init(const char *exe_path) {
+    derive_ini_path(exe_path);
+    s_ini_path_valid = 1;
+    load_current_ini();
+}
+
+void recompui_keybinds_init_path(const char *path) {
+    if (!path || !path[0]) {
+        recompui_keybinds_init(NULL);
+        return;
+    }
+    if (strlen(path) >= sizeof(s_ini_path)) {
+        s_ini_path[0] = 0;
+        s_ini_path_valid = 0;
+        fprintf(stderr, "[Keybinds] Host keyboard-bind path is too long\n");
+        return;
+    }
+    strcpy(s_ini_path, path);
+    s_ini_path_valid = 1;
+    load_current_ini();
 }
 
 const KeyBinds *recompui_keybinds_get(void) {
@@ -324,6 +346,7 @@ void recompui_keybinds_reset_player(int player) {
 }
 
 void recompui_keybinds_save(void) {
+    if (!s_ini_path_valid) return;
     if (!s_ini_path[0])
         strcpy(s_ini_path, "keybinds.ini");
     write_defaults(s_ini_path);   /* writes the CURRENT s_binds, header included */
