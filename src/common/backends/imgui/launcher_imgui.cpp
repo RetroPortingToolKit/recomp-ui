@@ -16302,7 +16302,10 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                 ImGui::SetTooltip("Play now with the bundled OpenBIOS (no rebuild).");
             ImGui::SameLine();
         }
-    } else if (!m->prepare_required_before_continue || m->setup_prepare_satisfied) {
+    } else if (!m->prepare_required_before_continue ||
+               (m->setup_prepare_satisfied && m->profile &&
+                (launcher_console_is_gamecube(m->profile->id) ||
+                 launcher_console_is_wii(m->profile->id)))) {
         const bool ready = launcher_model_can_finish_setup(m);
         char confirm_lbl[64];
         {

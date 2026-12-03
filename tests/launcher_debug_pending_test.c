@@ -13,6 +13,12 @@ void launcher_model_import_mod_resource(LauncherModel* m, const char* pkg,
 }
 
 void launcher_model_import_sram(LauncherModel* m, const char* src) { (void)m; (void)src; ++mutations; }
+void launcher_model_start_prepare_disc(LauncherModel* m, const char* path) { (void)m; (void)path; ++mutations; }
+bool launcher_model_set_peripheral(LauncherModel* m, int slot,
+    const RecompLauncherCPeripheralConfig* config) {
+    (void)m; (void)slot; (void)config; ++mutations; return true;
+}
+void launcher_model_import_dlc(LauncherModel* m, const char* path) { (void)m; (void)path; ++mutations; }
 void launcher_model_set_view(LauncherModel* m, LngView view) { ++mutations; m->view = view; }
 void launcher_model_begin_capture(LauncherModel* m, int button) { ++mutations; m->capture_btn = button; }
 void launcher_model_begin_pad_capture(LauncherModel* m, int button) { ++mutations; m->capture_btn = button; m->capture_pad = true; }

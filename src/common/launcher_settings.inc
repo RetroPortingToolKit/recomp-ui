@@ -25,6 +25,7 @@ typedef struct {
 } Setting;
 
 #define ALWAYS ((size_t)-1)
+#define WII_ONLY ((size_t)-2)
 #define FIELD(section, key, field, kind, lo, hi, cap) \
     {section, key, offsetof(RecompLauncherCSettings, field), \
      sizeof(((RecompLauncherCSettings*)0)->field), cap, kind, lo, hi}
@@ -43,12 +44,12 @@ typedef struct {
     BIND(p,12), BIND(p,13), BIND(p,14), BIND(p,15), BIND(p,16), BIND(p,17), \
     BIND(p,18), BIND(p,19), BIND(p,20), BIND(p,21), BIND(p,22), BIND(p,23)
 #define PHYSICAL(p) \
-    FIELD("Controller", "IdentityP" #p, player_gamepad_identity[p-1], TEXT, 0, 0, ALWAYS), \
-    FIELD("Controller", "NameP" #p, player_gamepad_name[p-1], TEXT, 0, 0, ALWAYS)
+    FIELD("Controller", "IdentityP" #p, player_gamepad_identity[p-1], TEXT, 0, 0, WII_ONLY), \
+    FIELD("Controller", "NameP" #p, player_gamepad_name[p-1], TEXT, 0, 0, WII_ONLY)
 #define PLAYER(p) \
-    INT("Controller", "SourceP" #p, player_src[p-1], 0, 2), \
-    INT("GamepadMap", "DeadzoneP" #p, deadzone[p-1], 0, 100), \
-    FIELD("Controller", "GuidP" #p, player_gamepad_guid[p-1], TEXT, 0, 0, ALWAYS)
+    FIELD("Controller", "SourceP" #p, player_src[p-1], NUMBER, 0, 2, WII_ONLY), \
+    FIELD("GamepadMap", "DeadzoneP" #p, deadzone[p-1], NUMBER, 0, 100, WII_ONLY), \
+    FIELD("Controller", "GuidP" #p, player_gamepad_guid[p-1], TEXT, 0, 0, WII_ONLY)
 
 static const Setting kSettings[] = {
     /* Host-owned arrays only. Zero is a persisted unbind, not a default. */
@@ -119,6 +120,10 @@ int launcher_settings_supported(const RecompLauncherCGameInfo* game) {
 }
 
 static int offered(const Setting* setting, const RecompLauncherCGameInfo* game) {
+    /* Extra seats and stable physical-device names belong to the Wii INI
+     * contract. Keep the existing two-player SNES keys unchanged. */
+    if (setting->capability == WII_ONLY)
+        return equal(game->platform, "NINTENDO WII");
     /* The SNES pixel-aspect vocabulary owns the same field. Custom game views
      * have their own key, bounded by the choices this build actually offers. */
     if (setting->kind == VIEW_MODE)
