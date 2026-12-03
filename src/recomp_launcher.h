@@ -3006,7 +3006,24 @@ typedef struct RecompLauncherCGameInfo {
      * all provider strings and ctx must outlive the launcher call. */
     const RecompLauncherCCustomContentProvider* custom_content;
     const RecompLauncherCMusicProvider* managed_music;
+    /* ---- native host roles and virtual gameplay bindings (appended) -------
+     * native_player_count: players the host itself runs (e.g. two Game Boys
+     * sharing one world), used instead of the console profile's player
+     * ceiling; clamped to 1..RECOMP_LAUNCHER_MAX_PLAYERS. 0 keeps num_players
+     * clamped to the profile, exactly as before.
+     * virtual_button_labels / virtual_button_count: extra per-player gameplay
+     * bindings after the profile's own buttons, stored in the same
+     * Settings.player_key_bind / player_pad_bind rows. Only honoured with
+     * settings_bindings=1 on a profile without pad modes; the count is
+     * clamped so that profile buttons plus virtual buttons fit
+     * RECOMP_LAUNCHER_MAX_BINDINGS. Labels are borrowed NUL-terminated UTF-8
+     * and must outlive the launcher call; a NULL entry is drawn as "?".
+     * NULL/0 adds nothing. */
+    int native_player_count;
+    const char* const* virtual_button_labels;
+    int virtual_button_count;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1
 #define RECOMP_LAUNCHER_HAS_ASSIST_KEY_MASK 1
