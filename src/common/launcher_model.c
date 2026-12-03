@@ -2166,7 +2166,7 @@ bool launcher_model_custom_content_review_submit(LauncherModel* m) {
     m->content_status.state = RECOMP_CONTENT_BUSY;
     m->content_status.progress = -1;
     safe_copy(m->content_status.message, sizeof(m->content_status.message),
-              "Importing courses...");
+              "Importing...");
     return true;
 }
 

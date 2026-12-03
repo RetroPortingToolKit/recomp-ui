@@ -369,11 +369,11 @@ static int proto_content_status(void* ctx, RecompLauncherCCustomContentStatus* o
     out->state = proto_content_state;
     out->progress = -1;
     snprintf(out->message, sizeof(out->message), "%s",
-        out->state == RECOMP_CONTENT_NEEDS_INPUT ? "Choose names and cups for these courses."
+        out->state == RECOMP_CONTENT_NEEDS_INPUT ? "Choose names and groups for these items."
         : out->state == RECOMP_CONTENT_SUCCEEDED ? "Preview complete. No files were installed."
                                                 : "Checking your choices...");
     if (out->state == RECOMP_CONTENT_NEEDS_INPUT)
-        snprintf(out->detail, sizeof(out->detail), "%s", "10 courses found. Names and cup assignments can be changed below.");
+        snprintf(out->detail, sizeof(out->detail), "%s", "10 items found. Names and group assignments can be changed below.");
     return 1;
 }
 static int proto_content_field_count(void* ctx) { (void)ctx; return 14; }
@@ -384,20 +384,20 @@ static int proto_content_field(void* ctx, int index, RecompLauncherCCustomConten
     if (index == 0) {
         snprintf(out->id, sizeof(out->id), "%s", "pack_name");
         snprintf(out->label, sizeof(out->label), "%s", "Pack name");
-        snprintf(out->value, sizeof(out->value), "%s", "New courses");
+        snprintf(out->value, sizeof(out->value), "%s", "New items");
     } else if (index == 1) {
         snprintf(out->id, sizeof(out->id), "%s", "author");
         snprintf(out->label, sizeof(out->label), "%s", "Author");
-        snprintf(out->description, sizeof(out->description), "%s", "Optional: who made these courses?");
+        snprintf(out->description, sizeof(out->description), "%s", "Optional: who made these items?");
     } else if (index < 4) {
-        snprintf(out->id, sizeof(out->id), "cup_%d_name", index - 2);
-        snprintf(out->label, sizeof(out->label), "Cup %d name", index - 1);
-        snprintf(out->value, sizeof(out->value), "%s", index == 2 ? "Knight Cup" : "Queen Cup");
+        snprintf(out->id, sizeof(out->id), "group_%d_name", index - 2);
+        snprintf(out->label, sizeof(out->label), "Group %d name", index - 1);
+        snprintf(out->value, sizeof(out->value), "%s", index == 2 ? "First group" : "Second group");
     } else {
-        const int course = index - 4;
-        snprintf(out->id, sizeof(out->id), "course_%d_cup", course);
-        snprintf(out->label, sizeof(out->label), "Course %d cup", course + 1);
-        snprintf(out->value, sizeof(out->value), "%d", course / 5);
+        const int item = index - 4;
+        snprintf(out->id, sizeof(out->id), "item_%d_group", item);
+        snprintf(out->label, sizeof(out->label), "Item %d group", item + 1);
+        snprintf(out->value, sizeof(out->value), "%d", item / 5);
         out->type = RECOMP_CONTENT_FIELD_CHOICE;
         out->option_count = 2;
     }
@@ -409,7 +409,7 @@ static int proto_content_option(void* ctx, const char* field, int index,
     if (index < 0 || index > 1) return 0;
     memset(out, 0, sizeof(*out));
     snprintf(out->value, sizeof(out->value), "%d", index);
-    snprintf(out->label, sizeof(out->label), "%s", index ? "Cup 2" : "Cup 1");
+    snprintf(out->label, sizeof(out->label), "%s", index ? "Group 2" : "Group 1");
     return 1;
 }
 static int proto_content_submit(void* ctx, const RecompLauncherCCustomContentValue* values, int count) {

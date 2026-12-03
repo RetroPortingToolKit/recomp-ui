@@ -15347,7 +15347,7 @@ void draw_custom_content(LauncherModel* m, const LauncherTheme& th) {
             ImGui::EndDisabled();
             if (ImGui::BeginPopupModal("Remove content", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
                 ImGui::Text("Remove %s?", entry.name);
-                ImGui::TextUnformatted("The installed pack will be deleted. Your download, saves and records are kept.");
+                ImGui::TextUnformatted("The installed copy will be deleted.");
                 if (ImGui::Button("Remove")) {
                     if (!content->remove_entry(content->ctx, entry.id)) {
                         const char* error = content->last_error ? content->last_error(content->ctx) : nullptr;
