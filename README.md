@@ -770,8 +770,10 @@ Validation, conversion, and file copies run on that worker. `import_status` and
 catalog `count/get` calls copy synchronized cached snapshots; they must not scan
 folders or parse content on the render thread. The host publishes `BUSY` before
 returning success from `import_start`, then publishes success or failure and
-updates its installed catalog. Results should explain unsupported formats and
-any required conversion instead of reporting a successful import.
+updates its installed catalog. Any conversion is the host's own work on that
+worker. Input the host cannot use fails with a plain statement that the format
+is not supported, never a successful import and never a step for the player to
+carry out.
 
 PLAY is disabled while the job is `BUSY`. The host retains the provider and its
 context for the launcher call and joins workers before releasing them, including

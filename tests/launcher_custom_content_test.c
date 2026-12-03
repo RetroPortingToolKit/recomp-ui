@@ -68,7 +68,7 @@ static int open_folder(void* ctx, const char* id) {
 static const char* error(void* ctx) {
     FakeContent* f = (FakeContent*)ctx;
     if (f->review_error[0]) return f->review_error;
-    return "Convert this patch to a supported data pack first.";
+    return "This file type is not supported.";
 }
 
 /* Hosts that fill every byte of a fixed text field. */
@@ -177,16 +177,16 @@ int main(void) {
     assert(!strcmp(m.content_status.message, "Checking source..."));
 
     f.status.state = RECOMP_CONTENT_FAILED;
-    snprintf(f.status.detail, sizeof(f.status.detail), "%s", "Unknown patches need conversion; no files installed.");
+    snprintf(f.status.detail, sizeof(f.status.detail), "%s", "This format is not supported. No files were installed.");
     launcher_model_custom_content_poll(&m);
     assert(!launcher_model_custom_content_busy(&m));
     assert(launcher_model_can_launch(&m));
-    assert(strstr(m.content_status.detail, "need conversion"));
+    assert(strstr(m.content_status.detail, "not supported. No files"));
     assert(entries(&f) == 0);
 
     f.reject = 1;
     assert(!launcher_model_custom_content_import(&m, "file", "unsupported.bps", "Unsupported"));
-    assert(strstr(m.content_error, "supported data pack"));
+    assert(strstr(m.content_error, "file type is not supported"));
     assert(!launcher_model_custom_content_busy(&m));
     f.reject = 0;
     assert(launcher_model_custom_content_import(&m, "folder", "editor/vsfiles", "New course"));
