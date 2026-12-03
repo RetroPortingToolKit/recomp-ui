@@ -1259,15 +1259,18 @@ typedef struct RecompLauncherCModProvider {
      * Source compatibility for statically paired builds, not an older binary
      * provider object: this struct has no negotiated byte size. */
     int commit_worker_safe;
-    /* Optional warm-launch/preparation contract, paired with commit_worker_safe.
-     * try_commit never prepares resources or performs heavy reads: 1 means an
-     * authoritative prepared plan was committed, 0 requires commit on the
-     * worker, and -1 is a failure reported by last_error. A UI path match is
-     * not proof of readiness. The provider validates its complete input ticket.
+    /* Optional warm-launch/preparation contract, paired with commit_worker_safe
+     * or prepare_with_progress.
+     * try_commit never prepares resources or performs heavy reads. For legacy
+     * worker commits, 1 means an authoritative prepared plan was committed;
+     * with prepare_with_progress it means media-ready only, with the ordinary
+     * UI-thread commit still required for PLAY. Zero requests the selected
+     * worker callback; -1 reports failure through last_error. A UI path match
+     * is not proof of readiness. Validate the complete input ticket.
      * preparation_revision is a cheap, non-mutating generation for selection,
      * options, sources and catalog changes; it stays stable during commit.
-     * With BOTH callbacks present, the preboot offline UI may call commit when
-     * the selected effective image or revision changes, before PLAY is pressed.
+     * With BOTH callbacks present, the preboot offline UI may run the selected
+     * worker callback when the effective image or revision changes, before PLAY.
      * Such preparation does not launch. Provider access remains exclusive while
      * the owned worker runs; close joins before ctx can die. NULL callbacks
      * preserve commit-only behavior, as do netplay and in-session launches.
@@ -1297,6 +1300,26 @@ typedef struct RecompLauncherCModProvider {
                                    const char* path, const char* image_path,
                                    void (*progress)(void*, float, const char*),
                                    void* progress_user, char* error, size_t error_size);
+    /* Optional preboot offline preparation-only worker. This takes precedence
+     * over commit_with_progress and commit_worker_safe: only this callback
+     * and last_error run on the joined worker; ordinary commit always runs on
+     * the UI thread for PLAY, after preparation succeeds. Automatic preparation
+     * does not call commit. Close, cancellation or failure never calls commit.
+     * In-session and netplay commits remain synchronous and do not use this.
+     *
+     * With this callback, try_commit's result 1 means the complete media ticket
+     * is ready (not that settings were committed); 0 requests this preparation
+     * callback, and -1 reports failure. For PLAY it is checked again after the
+     * worker joins and before commit; a changed ticket refuses launch without
+     * committing settings. It remains cheap and must not prepare or perform
+     * heavy reads. Automatic preparation needs try_commit plus
+     * preparation_revision; explicit PLAY also supports this callback alone.
+     * The report/cancellation and exclusive-access contract matches
+     * commit_with_progress above. Source-compatible for statically paired
+     * builds only: this struct does not negotiate an older binary size. */
+    int (*prepare_with_progress)(void* ctx, const char* image_path,
+        int (*report)(void* report_ctx, float fraction, const char* text),
+        void* report_ctx);
     /* Opt-in: all four callbacks and a positive count are required to show
      * the picker. Existing hosts get no presets or UI by default. Apply is
      * transactional on failure; normal provider commit persists mod changes. */
@@ -1311,6 +1334,7 @@ typedef struct RecompLauncherCModProvider {
 #define RECOMP_LAUNCHER_HAS_WORKER_MOD_COMMIT 1
 #define RECOMP_LAUNCHER_HAS_PREPARED_MOD_COMMIT 1
 #define RECOMP_LAUNCHER_HAS_MOD_PREPARATION_PROGRESS 1
+#define RECOMP_LAUNCHER_HAS_PREPARE_ONLY_MODS 1
 
 /* ---- opt-in custom content ----------------------------------------------
  * Games own content formats, conversion, installation and paths. This surface
