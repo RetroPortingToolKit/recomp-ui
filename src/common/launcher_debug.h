@@ -13,6 +13,7 @@
 //   mod-option:ID:VALUE                    set the selected feature's option
 //   resource-import:ID:PATH                import a selected feature resource
 //   wait-ready                            wait for an owned preparation job
+//   play                                  press PLAY through its normal launch gate
 //   import-save:PATH                      import a native save as the Saves row does
 //   player:0|1                           which player the controller view edits
 //   tab:N                                open player N's tab on the dashboard (0-based)
@@ -70,6 +71,10 @@ void launcher_debug_init_script(const char* script);
  * Return 0 while the real room is pending, 1 when done, -1 on invalid/refused.
  * This is only consulted for netplay: commands in an explicit LNG_SCRIPT. */
 void launcher_debug_set_netplay_handler(int (*handler)(LauncherModel*, const char*));
+/* Same action as the backend's PLAY button. Nonzero means accepted. */
+void launcher_debug_set_play_handler(int (*handler)(LauncherModel*));
+/* Also called when asynchronous preparation completes between debug steps. */
+void launcher_debug_note_launch(void);
 
 // Advance the script by one frame. Call once per frame AFTER rendering and
 // BEFORE presenting, so `shot:` captures the completed frame. Sets

@@ -26,7 +26,19 @@ static int   g_cmd_index = 0;
 static int   g_wait_frames = 0;
 static bool  g_active = false;
 static bool  g_resume_after_launch = false;
+static bool  g_wait_play = false;
+static int (*g_play_handler)(LauncherModel*);
 static int (*g_netplay_handler)(LauncherModel*, const char*);
+
+void launcher_debug_set_play_handler(int (*handler)(LauncherModel*)) {
+    g_play_handler = handler;
+}
+
+void launcher_debug_note_launch(void) {
+    if (!g_active) return;
+    g_wait_play = false;
+    g_resume_after_launch = true;
+}
 
 void launcher_debug_set_netplay_handler(int (*handler)(LauncherModel*, const char*)) {
     g_netplay_handler = handler;
@@ -39,6 +51,7 @@ void launcher_debug_init_script(const char* s) {
     g_cmd_count = 0;
     g_cmd_index = 0;
     g_wait_frames = 0;
+    g_wait_play = false;
     g_active = false;
     if (!s || !s[0]) return;
 
@@ -196,6 +209,15 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     // with the script-exhausted QUIT below.
     if (m && m->action != LNG_ACTION_NONE) return false;
 
+    /* PLAY is deferred by the normal UI and may own a preparation worker.
+     * Do not let script EOF/quit cancel it before the launch result arrives. */
+    if (g_wait_play) {
+        if (!m || launcher_model_launch_announced(m)) return false;
+        g_wait_play = false;
+        fprintf(stderr, "[dbg] Play preparation refused: %s\n", m->mod_status);
+        return true;
+    }
+
     if (g_wait_frames > 0) { --g_wait_frames; return false; }
 
     if (g_cmd_index >= g_cmd_count) {   // script exhausted -> exit
@@ -229,6 +251,13 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             launcher_model_set_view(m, LNG_VIEW_NETPLAY);
         }
         else if (strcmp(v, "lobby") == 0) launcher_model_set_view(m, LNG_VIEW_LOBBY);
+    } else if (strcmp(c, "play") == 0) {
+        if (!g_play_handler || !g_play_handler(m)) {
+            fprintf(stderr, "[dbg] Play refused by the normal launch gate\n");
+            return true;
+        }
+        g_wait_play = m->action != LNG_ACTION_LAUNCH;
+        fprintf(stderr, "[dbg] Play requested through the normal button action\n");
     } else if (strncmp(c, "netplay:", 8) == 0) {
         const int result = g_netplay_handler ? g_netplay_handler(m, c + 8) : -1;
         if (result == 0) --g_cmd_index; /* membership/RTT, never a wall cutoff */
@@ -379,7 +408,7 @@ void launcher_debug_step(LauncherPlatform* p, LauncherModel* m) {
     if (g_active && m->action == LNG_ACTION_LAUNCH && g_cmd_index < g_cmd_count &&
         strcmp(g_cmds[g_cmd_index], "netplay:wait-start") == 0)
         ++g_cmd_index;
-    if (g_active && m->action == LNG_ACTION_LAUNCH) g_resume_after_launch = true;
+    if (m->action == LNG_ACTION_LAUNCH) launcher_debug_note_launch();
 }
 
 bool launcher_debug_step_pending(LauncherPlatform* p) {
