@@ -15098,7 +15098,7 @@ static void content_pick(LauncherModel* m,
                       "%s", name.c_str());
         m->content_error[0] = '\0';
         if (music_import) {
-            m->view = LNG_VIEW_CUSTOM_CONTENT;
+            launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
             launcher_model_custom_content_import(m, type_id.c_str(), source, name.c_str());
             return;
         }
