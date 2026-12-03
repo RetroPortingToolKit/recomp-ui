@@ -6125,15 +6125,26 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             }
         }
         if (!m->msu1_managed && m->num_msu1_packs > 0) {
+            /* A NULL id or name reads as empty. An empty id can never be the
+             * selection (launcher_model_set_msu1_pack refuses it), so its row
+             * is shown disabled. */
             const char* selected = "Custom...";
-            for (int i = 0; i < m->num_msu1_packs; ++i)
-                if (!std::strcmp(m->s.msu1_pack, m->msu1_packs[i].id)) selected = m->msu1_packs[i].name;
+            for (int i = 0; i < m->num_msu1_packs; ++i) {
+                const char* id = m->msu1_packs[i].id ? m->msu1_packs[i].id : "";
+                if (id[0] && !std::strcmp(m->s.msu1_pack, id))
+                    selected = m->msu1_packs[i].name ? m->msu1_packs[i].name : "";
+            }
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
             if (ImGui::BeginCombo("##msu_soundtrack", selected)) {
                 for (int i = 0; i < m->num_msu1_packs; ++i) {
                     const auto& pack = m->msu1_packs[i];
-                    if (ImGui::Selectable(pack.name, !std::strcmp(m->s.msu1_pack, pack.id)))
-                        launcher_model_set_msu1_pack(m, pack.id);
+                    const char* id = pack.id ? pack.id : "";
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(pack.name ? pack.name : "",
+                                          id[0] && !std::strcmp(m->s.msu1_pack, id),
+                                          id[0] ? 0 : ImGuiSelectableFlags_Disabled))
+                        launcher_model_set_msu1_pack(m, id);
+                    ImGui::PopID();
                 }
                 if (ImGui::Selectable("Custom...", !m->s.msu1_pack[0])) {
                     launcher_model_set_msu1_pack(m, "");
