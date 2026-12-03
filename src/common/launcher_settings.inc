@@ -124,6 +124,12 @@ static int offered(const Setting* setting, const RecompLauncherCGameInfo* game) 
      * contract. Keep the existing two-player SNES keys unchanged. */
     if (setting->capability == WII_ONLY)
         return equal(game->platform, "NINTENDO WII");
+    /* Host shortcuts and custom game views are persisted here for the Wii
+     * host only. SNES hosts already keep those values under their own keys;
+     * a second launcher copy would override them on every later launch. */
+    if ((setting->kind == VIEW_MODE || equal(setting->section, "HostShortcuts")) &&
+        !equal(game->platform, "NINTENDO WII"))
+        return 0;
     /* The SNES pixel-aspect vocabulary owns the same field. Custom game views
      * have their own key, bounded by the choices this build actually offers. */
     if (setting->kind == VIEW_MODE)
