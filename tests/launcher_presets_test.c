@@ -1,4 +1,8 @@
 #include "launcher_model.c"
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 
 void launcher_binds_set_zapper(int a, int b) { (void)a; (void)b; }
