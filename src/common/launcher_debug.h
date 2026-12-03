@@ -15,6 +15,7 @@
 //   wait-ready                            wait for an owned preparation job
 //   play                                  press PLAY through its normal launch gate
 //   import-save:PATH                      import a native save as the Saves row does
+//   view:custom_content                  requires host content-provider opt-in
 //   player:0|1                           which player the controller view edits
 //   tab:N                                open player N's tab on the dashboard (0-based)
 //   cardtab:N                            open memory card N's tab on the dashboard (0-based)
@@ -35,6 +36,8 @@
 //   padbutton:BUTTON                     synthetic gamepad button press
 //   padaxis:AXIS,VALUE                   synthetic gamepad axis event
 //   wait:N                               idle N frames (let layout settle)
+//   content-import:TYPE|PATH|TITLE        import through host API, no OS picker
+//   content-submit / content-cancel       confirm or cancel the review
 //   shot:PATH                            write a PNG of the current frame
 //   quit                                 exit the launcher
 //
