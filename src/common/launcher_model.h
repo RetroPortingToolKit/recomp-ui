@@ -536,6 +536,10 @@ typedef struct {
     const char* assist_tools_note;
     bool has_virtual_stylus;
     bool settings_bindings;
+    /* GameInfo.virtual_button_*: extra per-player gameplay rows after the
+     * profile's buttons (settings_bindings, mode-less profiles only). */
+    const char* const* virtual_button_labels;
+    int virtual_button_count;
     const char* const* assist_binding_labels;
     int assist_binding_count;
     bool assist_pad_only;
@@ -1133,8 +1137,12 @@ const char* launcher_model_ws_cells_label(const LauncherModel* m);   // "8 cells
 // shows for `player` right now: on a profile with a custom pad-mode list
 // (ControllerSpec.modes, e.g. Genesis 3-Button/6-Button) this follows the
 // player's CURRENT mode's button_count; otherwise it is the profile's full
-// button_count. Always <= LNG_MAX_BUTTONS.
+// button_count. Plus the host's virtual_button_count (mode-less profiles
+// only). Always <= LNG_MAX_BUTTONS.
 int launcher_model_active_button_count(const LauncherModel* m, int player);
+// Label of rebind row `button`: the profile's button name, then the host's
+// virtual button labels; "?" for anything out of range or unnamed.
+const char* launcher_model_button_label(const LauncherModel* m, int button);
 
 // ---- aspect ratio (PSX-style; only meaningful when aspect_mask != 0) ----
 // Cycle through the OFFERED aspects only (4:3 always offered; 16:9/21:9 per
