@@ -3,6 +3,10 @@
 PSX controller startup uses [automatic controller mode](docs/PSX_CONTROLLER_MODE.md).
 Hosts can also expose [native PSX peripheral choices](docs/PSX_NATIVE_PERIPHERALS.md).
 
+GameCube and Wii use the shared `gamecube` and `wii` profiles. Hosts supply
+their supported controls, system-media import, DLC and peripheral callbacks.
+GameCube card formatting and GCI import remain host-owned through `card_paths`.
+
 > ℹ️ **Note from mstan:** This repo and I are now part of [RetroPortingToolkit](https://retroportingtoolkit.com/). I remain a primary maintainer of recomp-ui alongside the team. [More info](https://1379.tech/forming-a-collective-retro-porting-toolkit/).
 
 A shared, **console-agnostic launcher and in-game settings UI** for static-

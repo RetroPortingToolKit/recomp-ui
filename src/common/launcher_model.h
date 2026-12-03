@@ -297,6 +297,29 @@ typedef struct {
      * or the host declined). */
     RecompLauncherCCardInfo host_card_info[2];
     bool        host_card_inspected[2];
+    int (*import_dlc_cb)(void* ctx, const char* path, char* error, size_t error_cap);
+    void* dlc_ctx;
+    const char* const* dlc_patterns;
+    int num_dlc_patterns;
+    const char* dlc_filter_desc;
+    char dlc_path[512];
+    char dlc_status[256];
+    const char* system_media_title;
+    const char* system_media_status;
+    const char* system_media_note;
+    void (*system_media_imported)(const char* boot_path);
+    bool system_media_folders;
+    char* system_media_keys_path;
+    size_t system_media_keys_capacity;
+    bool channel_grid_art;
+    const char* peripherals_title;
+    RecompLauncherCPeripheral* peripherals;
+    int num_peripherals;
+    int (*peripheral_apply_cb)(void*, int,
+                              const RecompLauncherCPeripheralConfig*, char*, size_t);
+    void* peripheral_ctx;
+    bool dlc_importing;
+    bool dlc_failed;
     int (*memcard_inspect_cb)(const char* card_path, RecompLauncherCMemcard* out);
     int (*bios_verify_cb)(const char* bios_path, RecompLauncherCBiosVerify* out);
     /* GameInfo.bios_verify_for_rom: preferred over bios_verify_cb, and also
@@ -877,6 +900,9 @@ void launcher_model_commit(const LauncherModel* m, RecompLauncherCSettings* io);
 // Adopt a newly-picked ROM path (from the native file dialog): updates the
 // displayed file name / verification state.
 void launcher_model_set_rom(LauncherModel* m, const char* path);
+// Optional pack import. Uses the host callback; never changes ROM/disc state.
+// Cancellation (NULL/empty path) is inert; a failed import keeps the last pack.
+void launcher_model_import_dlc(LauncherModel* m, const char* path);
 
 // ---- multi-image disc roster (GameInfo.discs) ----------------------------
 // Number of discs this build was made from. 0 or 1 => single-image title:
@@ -1233,6 +1259,7 @@ void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* pat
 int launcher_model_host_card_slot_count(const LauncherModel* m);
 int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
                                     int create);
+int launcher_model_import_card_path(LauncherModel* m,int slot,const char* source);
 /* The optional members of RecompLauncherCCardPaths. Without enable_switch a
  * slot has no switch and counts as enabled (the path alone decides, as
  * before); with it, Settings.memcard_enabled[slot] decides, as on the
@@ -1421,6 +1448,9 @@ void launcher_model_set_deadzone(LauncherModel* m, int player, int pct);
 void launcher_model_set_source(LauncherModel* m, int player, int kind,
                                uint32_t pad_id, const char* pad_name,
                                const char* pad_guid);
+struct LauncherPad;
+void launcher_model_set_physical_source(LauncherModel*,int,const struct LauncherPad*);
+void launcher_model_sync_physical_sources(LauncherModel*,const struct LauncherPad*,int);
 
 // ---- mouse controls (has_mouse_controls games only; no-op otherwise) --------
 // Select the player-0 keyboard source with mouse-aim on (enabled != 0) or off
@@ -1559,6 +1589,10 @@ bool launcher_model_bios_missing(const LauncherModel* m);
 // or a job is already running. On success adopts the resulting disc path.
 // When rebuild_after_prepare is set, automatically chains into rebuild.
 void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path);
+/* Validate/apply before changing a host-backed slot. Failure leaves its
+ * previous configuration intact and stores the host's actionable error. */
+bool launcher_model_set_peripheral(LauncherModel* m, int slot,
+                                  const RecompLauncherCPeripheralConfig* config);
 /* Run the host's bios_prepare_with_progress for the staged BIOS (progress
  * modal only; wizard resumes after). No-op without the callback. */
 void launcher_model_begin_bios_prepare(LauncherModel* m);

@@ -393,7 +393,10 @@ static inline LauncherTheme launcher_theme_dreamcast(void) {
     return t;
 }
 
+#include "consoles/gamecube/gamecube_theme.h"
+
 static inline LauncherTheme launcher_theme_by_name(const char* name) {
+    if(name && !strcmp(name,"gamecube")) return launcher_theme_gamecube();
     if (name && strcmp(name, "saturn") == 0)
         return launcher_theme_saturn();
     if (name && (name[0] == 'v' || name[0] == 'V') && (name[1] == 'b' || name[1] == 'B') && !name[2])
