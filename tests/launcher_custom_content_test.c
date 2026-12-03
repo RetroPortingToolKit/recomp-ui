@@ -129,6 +129,7 @@ int main(void) {
     game.custom_content = &p;
     launcher_model_init(&m, &settings, &game, "");
     assert(launcher_model_custom_content_available(&m));
+    assert(!m.content_review_fields && !m.content_review_values);
     /* This suite compiles with Mods disabled: content is its own host opt-in. */
     assert(m.mods == NULL);
     launcher_model_set_view(&m, LNG_VIEW_CUSTOM_CONTENT);
@@ -257,6 +258,7 @@ int main(void) {
     assert(launcher_model_custom_content_review_submit(&m));
     assert(m.content_status.state == RECOMP_CONTENT_BUSY);
     assert(!m.content_review_initialized && m.content_review_count == 0);
+    assert(!m.content_review_fields && !m.content_review_values);
     assert(m.content_error[0] == '\0');
     assert(!launcher_model_can_launch(&m));
 
@@ -291,6 +293,9 @@ int main(void) {
     assert(!m.content_review_initialized && m.content_review_count == 0);
     assert(!launcher_model_custom_content_review_submit(&m));
     assert(launcher_model_custom_content_review_cancel(&m));
+    assert(!m.content_review_fields && !m.content_review_values);
+    launcher_model_release(&m);
+    launcher_model_release(&m);
     puts("custom content opt-in, async import, and review-state checks passed");
     return 0;
 }

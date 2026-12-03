@@ -248,6 +248,8 @@ int recomp_launcher_run_window(const char* window_title,
         launcher_model_poll_prepare_disc(&model);
         if (model.dlc_importing) SDL_Delay(10);
     }
+    /* The UI is gone: free the model's heap storage before any return below. */
+    launcher_model_release(&model);
 
     launcher_window_size_save(window_size_path, plat.logical_w, plat.logical_h);
     launcher_platform_close(&plat);

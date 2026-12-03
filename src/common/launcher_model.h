@@ -504,8 +504,11 @@ typedef struct {
     RecompLauncherCCustomContentStatus content_status;
     bool      content_review_initialized;
     int       content_review_count;
-    RecompLauncherCCustomContentField content_review_fields[RECOMP_LAUNCHER_CONTENT_REVIEW_MAX_FIELDS];
-    RecompLauncherCCustomContentValue content_review_values[RECOMP_LAUNCHER_CONTENT_REVIEW_MAX_FIELDS];
+    /* Heap storage of content_review_count entries, allocated only while a
+     * review is loaded and freed when it ends (launcher_model_release frees
+     * it at teardown). NULL for hosts that never review content. */
+    RecompLauncherCCustomContentField* content_review_fields;
+    RecompLauncherCCustomContentValue* content_review_values;
     int       mod_selected;
     int       mod_package_selected;
     bool      mod_show_packages;
@@ -909,6 +912,12 @@ void launcher_model_init(LauncherModel* m,
                          const RecompLauncherCSettings* io,
                          const RecompLauncherCGameInfo* game,
                          const char* initial_rom);
+
+// Free heap storage the model owns (content review buffers). Call once when
+// the model is no longer used, and before launcher_model_init re-initialises a
+// model that has run; init itself assumes fresh storage and does not free.
+// Safe on a zeroed model and safe to call twice.
+void launcher_model_release(LauncherModel* m);
 
 // Copy settings back and remember a valid dashboard cartridge on every exit,
 // including QUIT. Setup/disc hosts retain their explicit confirmation flow.

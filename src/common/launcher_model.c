@@ -2081,8 +2081,14 @@ static void content_note_error(LauncherModel* m, const char* fallback) {
 static void content_review_reset(LauncherModel* m) {
     m->content_review_initialized = false;
     m->content_review_count = 0;
-    memset(m->content_review_fields, 0, sizeof(m->content_review_fields));
-    memset(m->content_review_values, 0, sizeof(m->content_review_values));
+    free(m->content_review_fields);
+    free(m->content_review_values);
+    m->content_review_fields = NULL;
+    m->content_review_values = NULL;
+}
+
+void launcher_model_release(LauncherModel* m) {
+    if (m) content_review_reset(m);
 }
 
 static void content_review_load(LauncherModel* m) {
@@ -2092,6 +2098,19 @@ static void content_review_load(LauncherModel* m) {
     if (count < 0 || count > RECOMP_LAUNCHER_CONTENT_REVIEW_MAX_FIELDS) {
         safe_copy(m->content_error, sizeof(m->content_error),
                   "Too many import details to review. Cancel and try again.");
+        return;
+    }
+    /* Allocated per review so hosts without one carry no storage in the model.
+     * At least one entry: review_submit always receives a valid array. */
+    const size_t slots = count > 0 ? (size_t)count : 1;
+    m->content_review_fields =
+        (RecompLauncherCCustomContentField*)calloc(slots, sizeof(*m->content_review_fields));
+    m->content_review_values =
+        (RecompLauncherCCustomContentValue*)calloc(slots, sizeof(*m->content_review_values));
+    if (!m->content_review_fields || !m->content_review_values) {
+        content_review_reset(m);
+        safe_copy(m->content_error, sizeof(m->content_error),
+                  "Some import details could not be loaded. Cancel and try again.");
         return;
     }
     for (int i = 0; i < count; ++i) {

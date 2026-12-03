@@ -987,6 +987,7 @@ int main(int argc, char** argv) {
 
     LngAction act = launcher_backend_run(&plat, &model, &theme);
     launcher_platform_close(&plat);
+    launcher_model_release(&model);
 
     /* Harness-only: LNG_SETTINGS_OUT=<file> gets the settings a host is handed
      * back. recomp_launcher_run_window() hands them back on every exit, Quit
