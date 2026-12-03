@@ -1024,6 +1024,18 @@ bool launcher_model_custom_content_import(LauncherModel* m, const char* type_id,
                                          const char* display_name);
 bool launcher_model_custom_content_open_folder(LauncherModel* m,
                                               const char* entry_id);
+/* Host rows are read only through these: each zeroes `out`, calls the host
+ * callback when present and forces a terminator into every text field, so a
+ * host that fills a fixed array completely cannot cause an over-read. */
+bool launcher_model_custom_content_type_get(const LauncherModel* m, int index,
+                                           RecompLauncherCCustomContentType* out);
+bool launcher_model_custom_content_entry_get(const LauncherModel* m, int index,
+                                            RecompLauncherCCustomContentEntry* out);
+bool launcher_model_custom_content_option_get(const LauncherModel* m,
+                                             const char* field_id, int index,
+                                             RecompLauncherCCustomContentOption* out);
+bool launcher_model_music_choice_get(const LauncherModel* m, int index,
+                                     RecompLauncherCMusicChoice* out);
 void launcher_model_open_config(LauncherModel* m, int player);  // -> Controller view
 void launcher_model_begin_camera_capture(LauncherModel* m, int action);
 void launcher_model_cancel_camera_capture(LauncherModel* m);
@@ -1411,6 +1423,9 @@ const char* launcher_model_audio_device_label(const LauncherModel* m);
 
 // ---- Optional host-defined presets ----
 int launcher_model_preset_count(const LauncherModel* m);
+/* Terminated copy of preset `index` (see the custom-content row getters). */
+bool launcher_model_preset_get(const LauncherModel* m, int index,
+                               RecompLauncherCModPreset* out);
 int launcher_model_apply_preset(LauncherModel* m, const char* id);
 // ---- MSU-1 (only when msu1_supported) ----
 int launcher_model_set_msu1_pack(LauncherModel* m, const char* id);

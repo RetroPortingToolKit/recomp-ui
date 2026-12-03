@@ -6081,7 +6081,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             const int count = music->choice_count(music->ctx);
             for (int i = 0; i < count; ++i) {
                 RecompLauncherCMusicChoice choice{};
-                if (music->choice_get(music->ctx, i, &choice) && selected && !std::strcmp(choice.id, selected))
+                if (launcher_model_music_choice_get(m, i, &choice) && selected && !std::strcmp(choice.id, selected))
                     std::snprintf(preview, sizeof(preview), "%s", choice.name);
             }
             ImGui::TextUnformatted(ui_text("Soundtrack"));
@@ -6092,7 +6092,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
                     music->select(music->ctx, "");
                 for (int i = 0; i < count; ++i) {
                     RecompLauncherCMusicChoice choice{};
-                    if (music->choice_get(music->ctx, i, &choice) &&
+                    if (launcher_model_music_choice_get(m, i, &choice) &&
                         ImGui::Selectable(choice.name, selected && !std::strcmp(choice.id, selected)))
                         music->select(music->ctx, choice.id);
                 }
@@ -6102,7 +6102,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             if (m->custom_content && m->custom_content->type_count && m->custom_content->type_get) {
                 for (int i = 0; i < m->custom_content->type_count(m->custom_content->ctx); ++i) {
                     RecompLauncherCCustomContentType type{};
-                    if (!m->custom_content->type_get(m->custom_content->ctx, i, &type)) continue;
+                    if (!launcher_model_custom_content_type_get(m, i, &type)) continue;
                     const char* wanted = type.directory ? music->folder_type_id : music->import_type_id;
                     if (!wanted || std::strcmp(type.id, wanted)) continue;
                     ImGui::BeginDisabled(g_picker.active || m->content_import_open);
@@ -14986,7 +14986,7 @@ static void draw_mod_presets(LauncherModel* m, const LauncherTheme& th) {
     std::snprintf(selected.name, sizeof(selected.name), "%s", "Custom");
     for (int i = 0; i < count; ++i) {
         RecompLauncherCModPreset item{};
-        if (m->mods->preset_get(m->mods->ctx, i, &item) && current && !std::strcmp(current, item.id)) selected = item;
+        if (launcher_model_preset_get(m, i, &item) && current && !std::strcmp(current, item.id)) selected = item;
     }
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Preset");
@@ -14995,7 +14995,7 @@ static void draw_mod_presets(LauncherModel* m, const LauncherTheme& th) {
     if (ImGui::BeginCombo("##mod_preset", selected.name)) {
         for (int i = 0; i < count; ++i) {
             RecompLauncherCModPreset item{};
-            if (!m->mods->preset_get(m->mods->ctx, i, &item)) continue;
+            if (!launcher_model_preset_get(m, i, &item)) continue;
             if (ImGui::Selectable(item.name, current && !std::strcmp(current, item.id)))
                 launcher_model_apply_preset(m, item.id);
             if (ImGui::IsItemHovered() && item.description[0]) ImGui::SetTooltip("%s", item.description);
@@ -15147,7 +15147,6 @@ static void draw_content_review(LauncherModel* m, const LauncherTheme& th) {
     ImGui::TextColored(col(th.accent2), "%s", m->content_status.message[0] ? m->content_status.message : ui_text("Review your content"));
     ImGui::TextWrapped("%s", m->content_status.detail[0] ? m->content_status.detail : ui_text("Check the details below, then choose Import."));
     ImGui::Spacing();
-    const auto* content = m->custom_content;
     for (int i = 0; i < m->content_review_count; ++i) {
         const auto& field = m->content_review_fields[i];
         auto& edit = m->content_review_values[i];
@@ -15177,7 +15176,7 @@ static void draw_content_review(LauncherModel* m, const LauncherTheme& th) {
             std::snprintf(preview, sizeof(preview), "%s", edit.value);
             for (int n = 0; n < field.option_count; ++n) {
                 RecompLauncherCCustomContentOption option{};
-                if (content->review_option_get(content->ctx, field.id, n, &option) &&
+                if (launcher_model_custom_content_option_get(m, field.id, n, &option) &&
                     !std::strcmp(option.value, edit.value)) {
                     std::snprintf(preview, sizeof(preview), "%s",
                                   option.label[0] ? option.label : option.value);
@@ -15187,7 +15186,7 @@ static void draw_content_review(LauncherModel* m, const LauncherTheme& th) {
             if (ImGui::BeginCombo("##review_choice", preview)) {
                 for (int n = 0; n < field.option_count; ++n) {
                     RecompLauncherCCustomContentOption option{};
-                    if (!content->review_option_get(content->ctx, field.id, n, &option)) continue;
+                    if (!launcher_model_custom_content_option_get(m, field.id, n, &option)) continue;
                     const bool selected = !std::strcmp(option.value, edit.value);
                     if (ImGui::Selectable(option.label[0] ? option.label : option.value, selected))
                         std::snprintf(edit.value, sizeof(edit.value), "%s", option.value);
@@ -15240,7 +15239,7 @@ void draw_custom_content(LauncherModel* m, const LauncherTheme& th) {
     const int type_count = can_import ? content->type_count(content->ctx) : 0;
     for (int i = 0; i < type_count; ++i) {
         RecompLauncherCCustomContentType type{};
-        if (!content->type_get(content->ctx, i, &type) || !type.id[0]) continue;
+        if (!launcher_model_custom_content_type_get(m, i, &type) || !type.id[0]) continue;
         if (type.directory && !have_folder) { folder_type = type; have_folder = true; }
         if (!type.directory && !have_file) { file_type = type; have_file = true; }
     }
@@ -15311,7 +15310,7 @@ void draw_custom_content(LauncherModel* m, const LauncherTheme& th) {
     }
     for (int i = 0; i < count; ++i) {
         RecompLauncherCCustomContentEntry entry{};
-        if (!content->entry_get(content->ctx, i, &entry)) continue;
+        if (!launcher_model_custom_content_entry_get(m, i, &entry)) continue;
         ImGui::PushID(entry.id);
         ImGui::PushID(i);
         ImGui::TextUnformatted(entry.name[0] ? entry.name : entry.id);

@@ -71,6 +71,21 @@ static const char* error(void* ctx) {
     return "Convert this patch to a supported data pack first.";
 }
 
+/* Hosts that fill every byte of a fixed text field. */
+static int full_type(void* ctx, int index, RecompLauncherCCustomContentType* out) {
+    (void)ctx; (void)index; memset(out, 'x', sizeof(*out)); return 1;
+}
+static int full_entry(void* ctx, int index, RecompLauncherCCustomContentEntry* out) {
+    (void)ctx; (void)index; memset(out, 'x', sizeof(*out)); return 1;
+}
+static int full_option(void* ctx, const char* id, int index, RecompLauncherCCustomContentOption* out) {
+    (void)ctx; (void)id; (void)index; memset(out, 'x', sizeof(*out)); return 1;
+}
+static int full_choice(void* ctx, int index, RecompLauncherCMusicChoice* out) {
+    (void)ctx; (void)index; memset(out, 'x', sizeof(*out)); return 1;
+}
+#define FULL(field) (strlen(field) == sizeof(field) - 1)
+
 static int review_count(void* ctx) { return ((FakeContent*)ctx)->field_count; }
 static int review_field(void* ctx, int index, RecompLauncherCCustomContentField* out) {
     FakeContent* f = (FakeContent*)ctx;
@@ -294,6 +309,32 @@ int main(void) {
     assert(!launcher_model_custom_content_review_submit(&m));
     assert(launcher_model_custom_content_review_cancel(&m));
     assert(!m.content_review_fields && !m.content_review_values);
+
+    /* Rows read through the model are always terminated. */
+    RecompLauncherCCustomContentType full_t;
+    RecompLauncherCCustomContentEntry full_e;
+    RecompLauncherCCustomContentOption full_o;
+    RecompLauncherCMusicChoice full_c;
+    assert(!launcher_model_custom_content_type_get(&m, 0, &full_t));
+    assert(!launcher_model_music_choice_get(&m, 0, &full_c));
+    p.type_get = full_type;
+    p.entry_get = full_entry;
+    p.review_option_get = full_option;
+    RecompLauncherCMusicProvider music = {0};
+    music.choice_get = full_choice;
+    m.managed_music = &music;
+    assert(launcher_model_custom_content_type_get(&m, 0, &full_t));
+    assert(FULL(full_t.id) && FULL(full_t.label) && FULL(full_t.description) &&
+           FULL(full_t.file_patterns) && FULL(full_t.file_description));
+    assert(launcher_model_custom_content_entry_get(&m, 0, &full_e));
+    assert(FULL(full_e.id) && FULL(full_e.name) && FULL(full_e.kind) &&
+           FULL(full_e.description) && FULL(full_e.path) && FULL(full_e.status) &&
+           FULL(full_e.notice) && FULL(full_e.notice_tooltip));
+    assert(launcher_model_custom_content_option_get(&m, "field", 0, &full_o));
+    assert(FULL(full_o.value) && FULL(full_o.label));
+    assert(!launcher_model_custom_content_option_get(&m, NULL, 0, &full_o));
+    assert(launcher_model_music_choice_get(&m, 0, &full_c));
+    assert(FULL(full_c.id) && FULL(full_c.name));
     launcher_model_release(&m);
     launcher_model_release(&m);
     puts("custom content opt-in, async import, and review-state checks passed");

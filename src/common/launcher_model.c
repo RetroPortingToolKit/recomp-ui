@@ -783,6 +783,8 @@ void launcher_model_init(LauncherModel* m,
     }
 
     if (io) m->s = *io;
+    /* Host-filled and compared with strcmp by the soundtrack picker. */
+    m->s.msu1_pack[sizeof(m->s.msu1_pack) - 1] = '\0';
     if (m->s.netplay_view_index < 0 || m->s.netplay_view_index >= m->num_netplay_view_labels)
         m->s.netplay_view_index = 0;
     /* Seed the selected disc from the host's persisted setting BEFORE the ROM
@@ -2249,6 +2251,64 @@ bool launcher_model_custom_content_open_folder(LauncherModel* m,
         return false;
     }
     m->content_error[0] = '\0';
+    return true;
+}
+
+/* Host-filled fixed arrays may be full; every use needs a terminator. */
+#define LM_TERMINATE(a) ((a)[sizeof(a) - 1] = '\0')
+
+bool launcher_model_custom_content_type_get(const LauncherModel* m, int index,
+                                           RecompLauncherCCustomContentType* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCCustomContentProvider* p = m ? m->custom_content : NULL;
+    if (!p || !p->type_get || !p->type_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->label);
+    LM_TERMINATE(out->description);
+    LM_TERMINATE(out->file_patterns);
+    LM_TERMINATE(out->file_description);
+    return true;
+}
+
+bool launcher_model_custom_content_entry_get(const LauncherModel* m, int index,
+                                            RecompLauncherCCustomContentEntry* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCCustomContentProvider* p = m ? m->custom_content : NULL;
+    if (!p || !p->entry_get || !p->entry_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->name);
+    LM_TERMINATE(out->kind);
+    LM_TERMINATE(out->description);
+    LM_TERMINATE(out->path);
+    LM_TERMINATE(out->status);
+    LM_TERMINATE(out->notice);
+    LM_TERMINATE(out->notice_tooltip);
+    return true;
+}
+
+bool launcher_model_custom_content_option_get(const LauncherModel* m,
+                                             const char* field_id, int index,
+                                             RecompLauncherCCustomContentOption* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCCustomContentProvider* p = m ? m->custom_content : NULL;
+    if (!p || !p->review_option_get || !field_id ||
+        !p->review_option_get(p->ctx, field_id, index, out)) return false;
+    LM_TERMINATE(out->value);
+    LM_TERMINATE(out->label);
+    return true;
+}
+
+bool launcher_model_music_choice_get(const LauncherModel* m, int index,
+                                     RecompLauncherCMusicChoice* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCMusicProvider* p = m ? m->managed_music : NULL;
+    if (!p || !p->choice_get || !p->choice_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->name);
     return true;
 }
 
@@ -5394,12 +5454,23 @@ int launcher_model_preset_count(const LauncherModel* m) {
     int n = p->preset_count(p->ctx);
     return n > 0 && n <= 64 ? n : 0;
 }
+bool launcher_model_preset_get(const LauncherModel* m, int index,
+                               RecompLauncherCModPreset* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCModProvider* p = m ? m->mods : NULL;
+    if (!p || !p->preset_get || !p->preset_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->name);
+    LM_TERMINATE(out->description);
+    return true;
+}
 int launcher_model_apply_preset(LauncherModel* m, const char* id) {
     if (!id) return 0;
     int n = launcher_model_preset_count(m);
     for (int i = 0; i < n; ++i) {
         RecompLauncherCModPreset preset = {0};
-        if (!m->mods->preset_get(m->mods->ctx, i, &preset) || strcmp(preset.id, id)) continue;
+        if (!launcher_model_preset_get(m, i, &preset) || strcmp(preset.id, id)) continue;
         if (m->mods->preset_apply(m->mods->ctx, id, &m->s)) {
             m->mod_status[0] = 0;
             return 1;

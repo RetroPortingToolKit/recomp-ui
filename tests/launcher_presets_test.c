@@ -12,6 +12,11 @@ static int get(void *ctx, int i, RecompLauncherCModPreset *out) {
     strcpy(out->name, "Test");
     return 1;
 }
+static int full_get(void *ctx, int i, RecompLauncherCModPreset *out) {
+    (void)ctx; (void)i;
+    memset(out, 'x', sizeof(*out));
+    return 1;
+}
 static const char *current(void *ctx, const RecompLauncherCSettings *settings) {
     (void)ctx;
     return settings->msu1_enabled ? "test" : "";
@@ -64,6 +69,23 @@ int main(void) {
     assert(launcher_model_set_msu1_pack(&model, ""));
     assert(!model.s.msu1_pack[0]);
     assert(!strcmp(model.s.msu1_dir, "keep this music folder"));
+
+    /* Host text that fills a whole fixed field is terminated on the way in. */
+    RecompLauncherCModPreset item;
+    assert(launcher_model_preset_get(&model, 0, &item) && !strcmp(item.id, "test"));
+    provider.preset_get = full_get;
+    assert(launcher_model_preset_get(&model, 0, &item));
+    assert(strlen(item.id) == sizeof(item.id) - 1 && strlen(item.name) == sizeof(item.name) - 1 &&
+           strlen(item.description) == sizeof(item.description) - 1);
+    assert(!launcher_model_apply_preset(&model, "test") && calls == 1);
+    provider.preset_get = get;
+    RecompLauncherCSettings full_settings = {0};
+    memset(full_settings.msu1_pack, 'x', sizeof(full_settings.msu1_pack));
+    RecompLauncherCGameInfo game = {0};
+    static LauncherModel fresh;
+    launcher_model_init(&fresh, &full_settings, &game, "");
+    assert(strlen(fresh.s.msu1_pack) == sizeof(fresh.s.msu1_pack) - 1);
+    launcher_model_release(&fresh);
     puts("Optional presets and soundtrack choices passed");
     return 0;
 }
