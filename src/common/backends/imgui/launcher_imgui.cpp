@@ -13316,6 +13316,20 @@ static void launch_play_if_due(LauncherModel* m) {
     launcher_model_launch_finish(m, launch_play_now(m));
 }
 
+/* Both the visible button and LNG_SCRIPT use this action. Preparation and
+ * provider commit remain in the normal deferred launch path. */
+static int press_play(LauncherModel* m) {
+    if (!m || launcher_model_launch_announced(m)) return 0;
+    if (launcher_model_bios_blocks_play(m)) {
+        launcher_model_bios_play_prompt(m);
+        return 0;
+    }
+    if (!launcher_model_can_launch(m)) return 0;
+    if (m->in_session) return launch_play_now(m);
+    launcher_model_launch_request(m);
+    return 1;
+}
+
 struct ModIntegerEditState {
     int64_t value = 0;
     std::string provider_value;
@@ -15051,15 +15065,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
                            : m->in_session ? "RESUME" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
                  ImVec2(play_w, play_h), play_enabled)) {
-        /* Prefer mismatch prompt over launch even if can_play races true. */
-        if (bios_block)
-            launcher_model_bios_play_prompt(m);
-        else if (m->in_session)
-            /* RESUME returns to a game that is already running: nothing is
-             * prepared that could take long, so it stays in this frame. */
-            launch_play_now(m);
-        else
-            launcher_model_launch_request(m);
+        press_play(m);
     } else if (launching) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -17309,6 +17315,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     float applied_scale = 0.0f;
     launcher_debug_init();
     launcher_debug_set_netplay_handler(np_debug_lan_command);
+    launcher_debug_set_play_handler(press_play);
     /* The ignore/block list, from beside the executable. Loaded once here
      * rather than lazily on the netplay page: the file is the authority for
      * whether a chat line is drawn, and a page that renders before the first
@@ -17648,6 +17655,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     // Persist selected gamepads (defaults if never remapped) so PLAY remembers
     // the pad in input.ini / settings even without an explicit Save click.
     if (m->setup_preparing) m->action = LNG_ACTION_NONE;
+    if (m->action == LNG_ACTION_LAUNCH) launcher_debug_note_launch();
     if (m->action == LNG_ACTION_LAUNCH || m->action == LNG_ACTION_RELAUNCH)
         launcher_binds_prepare_psx_launch(m, g_pads, g_pad_count);
     return m->action;

@@ -25,6 +25,9 @@ void launcher_model_set_card_tab(LauncherModel* m, int tab) { (void)m; (void)tab
 void launcher_model_select_start(LauncherModel* m, int idx) { (void)m; (void)idx; ++mutations; }
 void launcher_model_select_disc(LauncherModel* m, int idx) { (void)m; (void)idx; ++mutations; }
 void launcher_platform_refresh_metrics(LauncherPlatform* p) { (void)p; }
+bool launcher_model_launch_announced(const LauncherModel* m) {
+    return m && m->launch_pending != 0;
+}
 static void check(int ok, const char* what) {
     if (!ok) { fprintf(stderr, "FAIL: %s\n", what); ++failures; }
 }
