@@ -571,6 +571,14 @@ typedef struct {
     // ---- ROM verification ----
     const RecompLauncherCRomSourceProvider* rom_sources;
     int rom_source_selected;
+    const RecompLauncherCSaveImportProvider* save_imports;
+    int save_import_file[RECOMP_LAUNCHER_MAX_ROM_SOURCES];
+    int save_import_request;     // 1 preview, 2 confirmed import; backend owns job
+    int save_import_source;
+    int save_import_confirm_file;
+    bool save_import_confirm_open;
+    char save_import_path[1024];
+    char save_import_error[1024];
     // Expected fingerprint, borrowed from the game's C-ABI struct.
     uint32_t        expected_crc;
     int             has_expected_crc;
@@ -936,6 +944,12 @@ int launcher_model_rom_source_count(const LauncherModel* m);
 bool launcher_model_rom_source_get(const LauncherModel* m, int index, RecompLauncherCRomSource* out);
 bool launcher_model_rom_sources_ready(const LauncherModel* m);
 void launcher_model_set_rom_source(LauncherModel* m, int index, const char* path);
+bool launcher_model_save_import_get(const LauncherModel* m, int source, RecompLauncherCSaveImportPreview* out);
+void launcher_model_save_import_preview(LauncherModel* m, int source, const char* path);
+bool launcher_model_save_import_select_file(LauncherModel* m, int file);
+bool launcher_model_save_import_request_confirm(LauncherModel* m);
+bool launcher_model_save_import_confirm(LauncherModel* m);
+void launcher_model_save_import_cancel(LauncherModel* m);
 // Optional pack import. Uses the host callback; never changes ROM/disc state.
 // Cancellation (NULL/empty path) is inert; a failed import keeps the last pack.
 void launcher_model_import_dlc(LauncherModel* m, const char* path);

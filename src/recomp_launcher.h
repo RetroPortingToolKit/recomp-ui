@@ -2131,6 +2131,48 @@ typedef struct RecompLauncherCRomSourceProvider {
     const char* (*last_error)(void* ctx);
 } RecompLauncherCRomSourceProvider;
 
+#define RECOMP_LAUNCHER_HAS_SAVE_IMPORTS 1
+#define RECOMP_LAUNCHER_MAX_SAVE_IMPORT_FILES 3
+enum {
+    RECOMP_LAUNCHER_SAVE_IMPORT_EMPTY = 0,
+    RECOMP_LAUNCHER_SAVE_IMPORT_INVALID = 1,
+    RECOMP_LAUNCHER_SAVE_IMPORT_READY = 2,
+    RECOMP_LAUNCHER_SAVE_IMPORT_DONE = 3
+};
+typedef struct RecompLauncherCSaveImportFile {
+    int number;                 /* source game's native file number, 1..3 */
+    int valid;
+    char label[128];
+    char summary[256];
+} RecompLauncherCSaveImportFile;
+typedef struct RecompLauncherCSaveImportPreview {
+    int available;              /* this ROM source supports native import */
+    int state;
+    int target_exists;          /* destination is this game's project File 1 */
+    char path[1024];
+    char status_text[512];
+    int file_count;
+    RecompLauncherCSaveImportFile files[RECOMP_LAUNCHER_MAX_SAVE_IMPORT_FILES];
+    const char* const* patterns;
+    int num_patterns;
+    const char* filter_desc;
+} RecompLauncherCSaveImportPreview;
+/* Optional native-save importer, indexed by Home ROM source. The host owns
+ * format validation, conversion, locking and transactional replacement.
+ * get is a cached snapshot on the UI thread. preview and commit run on the
+ * launcher's existing owned preparation worker, with all other provider
+ * access excluded until it joins. preview never changes native progress;
+ * commit revalidates and changes only this game's project File 1. A started
+ * commit must finish its transaction even if the player closes the window.
+ * The provider and borrowed filter strings outlive the launcher call. */
+typedef struct RecompLauncherCSaveImportProvider {
+    void* ctx;
+    int (*get)(void* ctx, int source, RecompLauncherCSaveImportPreview* out);
+    int (*preview)(void* ctx, int source, const char* path);
+    int (*commit)(void* ctx, int source, int source_file);
+    const char* (*last_error)(void* ctx);
+} RecompLauncherCSaveImportProvider;
+
 #define RECOMP_LAUNCHER_HAS_VERIFIED_ROM_CHANGED 1
 typedef struct RecompLauncherCDeviceTest {
     int running;
@@ -3060,6 +3102,8 @@ typedef struct RecompLauncherCGameInfo {
     int virtual_button_count;
     /* NULL retains the existing one-image Home panel and launch behavior. */
     const RecompLauncherCRomSourceProvider* rom_sources;
+    /* NULL retains the existing native-save UI and import behavior. */
+    const RecompLauncherCSaveImportProvider* save_imports;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
