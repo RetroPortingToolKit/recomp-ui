@@ -2882,7 +2882,9 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional current native-save target, queried for the selected ROM and
      * staged mod choices before display/import/clear. Borrowed UTF-8 result
      * valid until the next query; null disables save operations. Never opens
-     * dialogs or commits mods. Null callback retains sram_path unchanged. */
+     * dialogs or commits mods. Null callback retains sram_path unchanged.
+     * Called every frame for display: keep it read-only. Import creates the
+     * target's missing parent folders itself. */
     const char* (*native_save_path)(void* ctx, const char* rom_path);
     void* native_save_path_ctx;
     /* Optional cartridge byte reader. Decode without changing the selected
