@@ -2161,7 +2161,8 @@ typedef struct RecompLauncherCSaveImportPreview {
  * format validation, conversion, locking and transactional replacement.
  * get is a cached snapshot on the UI thread. preview and commit run on the
  * launcher's existing owned preparation worker, with all other provider
- * access excluded until it joins. preview never changes native progress;
+ * access excluded until it joins. preview with an empty path clears only the
+ * cached picker selection. preview never changes native progress;
  * commit revalidates and changes only this game's project File 1. A started
  * commit must finish its transaction even if the player closes the window.
  * The provider and borrowed filter strings outlive the launcher call. */

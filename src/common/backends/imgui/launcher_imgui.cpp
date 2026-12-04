@@ -2888,63 +2888,51 @@ static void request_save_import_picker(LauncherModel* m, int source, bool builti
     else ui_pick(m, std::move(request));
 }
 
-static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int source) {
+static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int source, float width) {
     RecompLauncherCSaveImportPreview preview{};
     if (!launcher_model_save_import_get(m, source, &preview)) return false;
     const float import_top = ImGui::GetCursorPosY();
     ImGui::PushID("native_save_import");
     ImGui::Separator();
-    ImGui::TextUnformatted("Import a save (optional)");
-    ImGui::TextWrapped("Copy a saved file into this game's project File 1.");
+    const LngColor filename_colour = preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID ? th.warn :
+        preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_DONE ? th.good : th.text_muted;
+    ImGui::TextColored(col(filename_colour), "%s", preview.path[0] ? rui_basename(preview.path) : "No file selected");
+    if (preview.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", preview.path);
+    ImGui::Dummy(ImVec2(0, px(10)));
     ImGui::BeginDisabled(m->in_session || m->setup_preparing || m->save_import_request != 0);
-    if (ImGui::Button("Choose Save...", ImVec2(px(140), px(30))))
+    const float clear_w = px(70.0f), gap = px(8.0f);
+    if (ImGui::Button("Choose Save", ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
         request_save_import_picker(m, source, false);
+    ImGui::SameLine(0, gap);
+    ImGui::BeginDisabled(!preview.path[0]);
+    if (ImGui::Button(ui_text("Clear"), ImVec2(clear_w, px(34))))
+        launcher_model_save_import_preview(m, source, "");
+    ImGui::EndDisabled();
     if (builtin_file_picker_should_be_offered()) {
-        ImGui::SameLine();
-        if (ImGui::Button("Browse (built-in)", ImVec2(0, px(30))))
+        if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
             request_save_import_picker(m, source, true);
-    }
-    if (preview.path[0]) {
-        ImGui::TextColored(col(th.text_muted), "%s", rui_basename(preview.path));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", preview.path);
     }
     int valid_files = 0, only_file = 0;
     for (int i = 0; i < preview.file_count; ++i)
         if (preview.files[i].valid) { ++valid_files; only_file = preview.files[i].number; }
     if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_READY && valid_files == 1)
         m->save_import_file[source] = only_file;
-    for (int i = 0; i < preview.file_count; ++i) {
-        const auto& file = preview.files[i];
-        ImGui::PushID(file.number);
-        ImGui::BeginDisabled(!file.valid || preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY);
-        char fallback[32];
-        std::snprintf(fallback, sizeof(fallback), "File %d", file.number);
-        if (ImGui::RadioButton(file.label[0] ? file.label : fallback, m->save_import_file[source] == file.number))
-            launcher_model_save_import_select_file(m, file.number);
-        ImGui::EndDisabled();
-        if (file.summary[0]) ImGui::TextWrapped("%s", file.summary);
-        ImGui::PopID();
-    }
-    if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_READY) {
-        ImGui::BeginDisabled(!m->save_import_file[source]);
-        if (ImGui::Button("Import into File 1...", ImVec2(0, px(30))))
-            launcher_model_save_import_request_confirm(m);
-        ImGui::EndDisabled();
-    }
     ImGui::EndDisabled();
-    if (preview.status_text[0]) {
-        const LngColor colour = preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID ? th.warn :
-            preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_DONE ? th.good : th.text_muted;
-        ImGui::PushStyleColor(ImGuiCol_Text, col(colour));
+    if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID && preview.status_text[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
         ImGui::TextWrapped("%s", preview.status_text);
         ImGui::PopStyleColor();
     }
-    if (m->save_import_error[0] && m->save_import_source == source) {
+    if (m->save_import_error[0] && m->save_import_source == source &&
+        std::strcmp(m->save_import_error, preview.status_text) != 0) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
         ImGui::TextWrapped("%s", m->save_import_error);
         ImGui::PopStyleColor();
     }
-    if (m->save_import_reveal && m->save_import_source == source) {
+    if (m->save_import_reveal && m->save_import_source == source &&
+        !provider_job_pending() && !m->save_import_request) {
+        if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_READY)
+            launcher_model_save_import_request_confirm(m);
         ImGui::SetScrollFromPosY(import_top, 0.0f);
         m->save_import_reveal = false;
     }
@@ -2953,10 +2941,10 @@ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int sour
 }
 
 static void draw_save_import_confirm(LauncherModel* m) {
-    if (m->save_import_confirm_open) ImGui::OpenPopup("Import into project File 1?");
+    if (m->save_import_confirm_open) ImGui::OpenPopup("Import save?");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(px(430), 0), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Import into project File 1?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Import save?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         RecompLauncherCRomSource source{};
         RecompLauncherCSaveImportPreview preview{};
         const bool available = m->save_import_confirm_open &&
@@ -2966,23 +2954,41 @@ static void draw_save_import_confirm(LauncherModel* m) {
             launcher_model_save_import_cancel(m);
             ImGui::CloseCurrentPopup();
         } else {
-            ImGui::TextWrapped("Import source File %d into project File 1 for %s?",
-                m->save_import_confirm_file, source.label[0] ? source.label : "this game");
+            if (preview.file_count > 1) {
+                for (int i = 0; i < preview.file_count; ++i) {
+                    const auto& file = preview.files[i];
+                    ImGui::PushID(file.number);
+                    ImGui::BeginDisabled(!file.valid);
+                    char fallback[32];
+                    std::snprintf(fallback, sizeof(fallback), "File %d", file.number);
+                    if (ImGui::RadioButton(file.label[0] ? file.label : fallback,
+                            m->save_import_file[m->save_import_source] == file.number))
+                        launcher_model_save_import_select_file(m, file.number);
+                    ImGui::EndDisabled();
+                    if (file.summary[0]) ImGui::TextWrapped("%s", file.summary);
+                    ImGui::PopID();
+                }
+                ImGui::Spacing();
+            }
+            ImGui::TextWrapped(m->save_import_confirm_file ? "Use this save for %s?" : "Choose a saved file for %s.",
+                source.label[0] ? source.label : "this game");
             ImGui::TextWrapped("%s", preview.target_exists
-                ? "This replaces the existing progress in this game's project File 1. Other games are unchanged."
-                : "This creates this game's project File 1. Other games are unchanged.");
+                ? "This replaces this game's saved progress. The other game is unchanged."
+                : "The other game's saved progress is unchanged.");
             ImGui::Spacing();
             if (ImGui::Button(ui_text("Cancel"), ImVec2(px(120), 0))) {
                 launcher_model_save_import_cancel(m);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button(preview.target_exists ? "Replace File 1" : "Import File 1", ImVec2(px(150), 0))) {
+            ImGui::BeginDisabled(!m->save_import_confirm_file);
+            if (ImGui::Button(preview.target_exists ? "Replace Save" : "Import Save", ImVec2(px(150), 0))) {
                 if (!launcher_model_save_import_confirm(m))
                     std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s", "The save preview changed. Choose the source file again.");
                 launcher_model_save_import_cancel(m);
                 ImGui::CloseCurrentPopup();
             }
+            ImGui::EndDisabled();
         }
         ImGui::EndPopup();
     }
@@ -3044,7 +3050,7 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
     const bool save_import = launcher_model_save_import_get(m, m->rom_source_selected, &save_preview);
     // Native-save setup belongs beneath the ROM picker. Let artwork yield to
     // the Choose Save control even before a source has been previewed.
-    const float reserve = px(210.0f + (save_import ? 144.0f :
+    const float reserve = px(210.0f + (save_import ? 88.0f :
         m->saves_supported && source.primary ? 90.0f : 0.0f)) +
         (builtin_file_picker_should_be_offered() ? px(70.0f) : 0.0f) +
         ImGui::CalcTextSize(source.status_text, nullptr, false, width).y;
@@ -3084,7 +3090,7 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
         ImGui::TextWrapped("Select every required game image to enable Play.");
     }
     if (m->setup_error[0]) ImGui::TextWrapped("%s", m->setup_error);
-    draw_save_import(m, th, m->rom_source_selected);
+    draw_save_import(m, th, m->rom_source_selected, width);
     if (!m->save_imports && source.primary && (m->saves_supported || m->password_save_path || m->password_sram_path)) {
         ImGui::Separator();
         draw_save_row(m, th);

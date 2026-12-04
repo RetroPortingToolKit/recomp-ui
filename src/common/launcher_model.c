@@ -2011,7 +2011,7 @@ bool launcher_model_save_import_get(const LauncherModel* m, int source, RecompLa
 void launcher_model_save_import_preview(LauncherModel* m, int source, const char* path) {
     RecompLauncherCSaveImportPreview preview;
     if (!m || m->in_session || m->setup_preparing || launcher_model_launch_announced(m) ||
-        m->save_import_request || !path || !path[0] ||
+        m->save_import_request || !path ||
         !launcher_model_save_import_get(m, source, &preview)) return;
     if (strlen(path) >= sizeof(m->save_import_path)) {
         m->save_import_source = source;
@@ -2022,19 +2022,20 @@ void launcher_model_save_import_preview(LauncherModel* m, int source, const char
     m->save_import_source = source;
     m->save_import_file[source] = 0;
     m->save_import_confirm_open = false;
-    m->save_import_reveal = true;
+    m->save_import_reveal = path[0] != 0;
     m->save_import_error[0] = 0;
     m->save_import_request = 1;
 }
 
 bool launcher_model_save_import_select_file(LauncherModel* m, int number) {
     RecompLauncherCSaveImportPreview preview;
-    if (!m || m->save_import_request || m->save_import_confirm_open ||
+    if (!m || m->save_import_request ||
         !launcher_model_save_import_get(m, m->rom_source_selected, &preview) ||
         preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return false;
     for (int i = 0; i < preview.file_count; ++i) {
         if (preview.files[i].number == number && preview.files[i].valid) {
             m->save_import_file[m->rom_source_selected] = number;
+            if (m->save_import_confirm_open) m->save_import_confirm_file = number;
             return true;
         }
     }
@@ -2047,7 +2048,9 @@ bool launcher_model_save_import_request_confirm(LauncherModel* m) {
         !launcher_model_save_import_get(m, m->rom_source_selected, &preview) ||
         preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return false;
     const int number = m->save_import_file[m->rom_source_selected];
+    bool any_valid = false;
     for (int i = 0; i < preview.file_count; ++i) {
+        any_valid |= preview.files[i].valid != 0;
         if (preview.files[i].number == number && preview.files[i].valid) {
             m->save_import_source = m->rom_source_selected;
             m->save_import_confirm_file = number;
@@ -2057,12 +2060,20 @@ bool launcher_model_save_import_request_confirm(LauncherModel* m) {
             return true;
         }
     }
+    if (!number && any_valid) {
+        m->save_import_source = m->rom_source_selected;
+        m->save_import_confirm_file = 0;
+        safe_copy(m->save_import_path, sizeof(m->save_import_path), preview.path);
+        m->save_import_confirm_open = true;
+        m->save_import_error[0] = 0;
+        return true;
+    }
     return false;
 }
 
 bool launcher_model_save_import_confirm(LauncherModel* m) {
     RecompLauncherCSaveImportPreview preview;
-    if (!m || !m->save_import_confirm_open || m->rom_source_selected < 0 ||
+    if (!m || !m->save_import_confirm_open || !m->save_import_confirm_file || m->rom_source_selected < 0 ||
         m->rom_source_selected >= RECOMP_LAUNCHER_MAX_ROM_SOURCES ||
         m->save_import_source != m->rom_source_selected ||
         m->save_import_confirm_file != m->save_import_file[m->rom_source_selected] ||
