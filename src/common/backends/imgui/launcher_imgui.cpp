@@ -2891,10 +2891,11 @@ static void request_save_import_picker(LauncherModel* m, int source, bool builti
 static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int source) {
     RecompLauncherCSaveImportPreview preview{};
     if (!launcher_model_save_import_get(m, source, &preview)) return false;
+    const float import_top = ImGui::GetCursorPosY();
     ImGui::PushID("native_save_import");
     ImGui::Separator();
     ImGui::TextUnformatted("Import a save (optional)");
-    ImGui::TextWrapped("Choose a native save for this game, then choose which file to import into project File 1.");
+    ImGui::TextWrapped("Copy a saved file into this game's project File 1.");
     ImGui::BeginDisabled(m->in_session || m->setup_preparing || m->save_import_request != 0);
     if (ImGui::Button("Choose Save...", ImVec2(px(140), px(30))))
         request_save_import_picker(m, source, false);
@@ -2924,10 +2925,12 @@ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int sour
         if (file.summary[0]) ImGui::TextWrapped("%s", file.summary);
         ImGui::PopID();
     }
-    ImGui::BeginDisabled(preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY || !m->save_import_file[source]);
-    if (ImGui::Button("Import into File 1...", ImVec2(0, px(30))))
-        launcher_model_save_import_request_confirm(m);
-    ImGui::EndDisabled();
+    if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_READY) {
+        ImGui::BeginDisabled(!m->save_import_file[source]);
+        if (ImGui::Button("Import into File 1...", ImVec2(0, px(30))))
+            launcher_model_save_import_request_confirm(m);
+        ImGui::EndDisabled();
+    }
     ImGui::EndDisabled();
     if (preview.status_text[0]) {
         const LngColor colour = preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID ? th.warn :
@@ -2940,6 +2943,10 @@ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int sour
         ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
         ImGui::TextWrapped("%s", m->save_import_error);
         ImGui::PopStyleColor();
+    }
+    if (m->save_import_reveal && m->save_import_source == source) {
+        ImGui::SetScrollFromPosY(import_top, 0.0f);
+        m->save_import_reveal = false;
     }
     ImGui::PopID();
     return true;
@@ -3033,11 +3040,16 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
         g_source_boxart_path = artwork;
         if (!artwork.empty()) g_source_boxart = launcher_texture_load(asset(artwork.c_str()).c_str());
     }
-    const float reserve = px(210.0f + (m->saves_supported && source.primary ? 90.0f : 0.0f)) +
+    RecompLauncherCSaveImportPreview save_preview{};
+    const bool save_import = launcher_model_save_import_get(m, m->rom_source_selected, &save_preview);
+    // Native-save setup belongs beneath the ROM picker. Let artwork yield to
+    // the Choose Save control even before a source has been previewed.
+    const float reserve = px(210.0f + (save_import ? 144.0f :
+        m->saves_supported && source.primary ? 90.0f : 0.0f)) +
         (builtin_file_picker_should_be_offered() ? px(70.0f) : 0.0f) +
         ImGui::CalcTextSize(source.status_text, nullptr, false, width).y;
     const float art_h = std::min(px(320.0f), g_game_visible_h - reserve);
-    if (art_h >= px(96.0f)) {
+    if (art_h >= px(save_import ? 64.0f : 96.0f)) {
         const auto& texture = artwork.empty() && source.primary ? g_boxart : g_source_boxart;
         hero_boxart_centered(texture, art_h / px(1.0f), width);
         ImGui::Dummy(ImVec2(0, px(10)));
@@ -18303,6 +18315,12 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         if (save_import.job.finish()) {
             std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s",
                           save_import.job.result() ? "" : save_import.job.error());
+            if (launcher_debug_active())
+                std::fprintf(stderr, "[dbg] Save %s %s%s%s\n",
+                    save_import.importing ? "import" : "preview",
+                    save_import.job.result() ? "completed" : "failed",
+                    save_import.job.result() ? "" : ": ",
+                    save_import.job.result() ? "" : save_import.job.error());
             if (save_import.close_requested || p->should_quit) {
                 p->should_quit = true;
                 break;

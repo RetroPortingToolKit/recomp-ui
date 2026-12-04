@@ -577,6 +577,7 @@ typedef struct {
     int save_import_source;
     int save_import_confirm_file;
     bool save_import_confirm_open;
+    bool save_import_reveal;    // show the selected save's controls/result after a job
     char save_import_path[1024];
     char save_import_error[1024];
     // Expected fingerprint, borrowed from the game's C-ABI struct.

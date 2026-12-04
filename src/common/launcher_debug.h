@@ -17,6 +17,7 @@
 //   import-save:PATH                      preview selected game's native save (legacy: import SRAM)
 //   import-save-source:N                  select Home game tab N (0-based)
 //   import-save-file:N                    choose valid native source File N (1..3)
+//   import-save-review                    open the normal import confirmation
 //   import-save-confirm                   confirm replacement of this game's project File 1
 //   import-save-cancel                    cancel confirmation without changing progress
 //   view:custom_content                  requires host content-provider opt-in

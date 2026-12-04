@@ -325,6 +325,9 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     } else if (strncmp(c, "import-save-file:", 17) == 0) {
         if (!launcher_model_save_import_select_file(m, atoi(c + 17)))
             fprintf(stderr, "[dbg] Save file selection refused\n");
+    } else if (strcmp(c, "import-save-review") == 0) {
+        if (!launcher_model_save_import_request_confirm(m))
+            fprintf(stderr, "[dbg] Save import review refused\n");
     } else if (strcmp(c, "import-save-confirm") == 0) {
         if (!launcher_model_save_import_request_confirm(m) || !launcher_model_save_import_confirm(m))
             fprintf(stderr, "[dbg] Save import confirmation refused\n");
