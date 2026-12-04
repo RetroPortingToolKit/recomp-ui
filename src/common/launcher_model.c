@@ -44,6 +44,7 @@
 #else
 #  include <pthread.h>
 #  include <unistd.h>
+#  include <sys/stat.h>
 #if defined(__APPLE__)
 #  include <mach-o/dyld.h>
 #endif
@@ -5363,6 +5364,73 @@ static bool lm_copy_file(const char* src, const char* dst) {
     return lm_copy_open_files(in, out);
 }
 
+#if defined(_WIN32)
+#  define LM_IS_PATH_SEP(c) ((c) == '/' || (c) == '\\')
+#else
+#  define LM_IS_PATH_SEP(c) ((c) == '/')
+#endif
+static bool lm_is_dir_utf8(const char* path) {
+#if defined(_WIN32)
+    wchar_t* wide = lm_native_save_path_wide(path);
+    if (!wide) return false;
+    const DWORD attributes = GetFileAttributesW(wide);
+    free(wide);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+#endif
+}
+// Creates the missing parent folders of a file path. Only an import writes
+// folders; the save path lookup, which the save card calls every frame, never
+// touches the disk. Roots (/, C:\, \\server\share\, \\?\) are never created.
+static bool lm_make_parent_dirs(const char* path) {
+    char dir[600];
+    int length = snprintf(dir, sizeof(dir), "%s", path);
+    if (length < 0 || (size_t)length >= sizeof(dir)) return false;
+    size_t root = 0;
+#if defined(_WIN32)
+    if (LM_IS_PATH_SEP(dir[0]) && LM_IS_PATH_SEP(dir[1])) {
+        root = 2;
+        int skip = 2;                         // \\server\share\ ...
+        if ((dir[2] == '?' || dir[2] == '.') && LM_IS_PATH_SEP(dir[3])) {
+            root = 4;                         // \\?\C:\ or \\?\UNC\server\share\ ...
+            if (!_strnicmp(dir + 4, "UNC", 3) && LM_IS_PATH_SEP(dir[7])) root = 8;
+            else skip = 1;
+        }
+        for (; skip > 0 && dir[root]; --skip) {
+            while (dir[root] && !LM_IS_PATH_SEP(dir[root])) ++root;
+            if (dir[root]) ++root;
+        }
+    } else if (isalpha((unsigned char)dir[0]) && dir[1] == ':') {
+        root = LM_IS_PATH_SEP(dir[2]) ? 3 : 2;
+    } else if (LM_IS_PATH_SEP(dir[0])) {
+        root = 1;
+    }
+#else
+    if (LM_IS_PATH_SEP(dir[0])) root = 1;
+#endif
+    size_t last = (size_t)length;
+    for (size_t i = root; dir[i]; ++i) if (LM_IS_PATH_SEP(dir[i])) last = i;
+    if (last == (size_t)length) return true;  // no folder part beyond the root
+    dir[last] = 0;
+    if (lm_is_dir_utf8(dir)) return true;
+    for (size_t i = root; i <= last; ++i) {
+        if (i < last && !LM_IS_PATH_SEP(dir[i])) continue;
+        const char c = dir[i];
+        dir[i] = 0;
+        // Existing components fail harmlessly; the final check decides.
+#if defined(_WIN32)
+        wchar_t* wide = lm_native_save_path_wide(dir);
+        if (wide) { CreateDirectoryW(wide, NULL); free(wide); }
+#else
+        mkdir(dir, 0755);
+#endif
+        dir[i] = c;
+    }
+    return lm_is_dir_utf8(dir);
+}
+
 // A sibling staging file is exclusively created. The current save is never
 // opened for writing, and only a completely read/flushed/closed copy commits.
 static bool lm_import_file_atomic(const char* src, const char* dst) {
@@ -5371,6 +5439,7 @@ static bool lm_import_file_atomic(const char* src, const char* dst) {
     if (length < 0 || (size_t)length >= sizeof(temp)) return false;
     FILE* in = lm_fopen_utf8(src, "rb");
     if (!in) return false;
+    if (!lm_make_parent_dirs(dst)) { fclose(in); return false; }
     FILE* out = NULL;
 #if defined(_WIN32)
     wchar_t* wide = lm_native_save_path_wide(temp);
