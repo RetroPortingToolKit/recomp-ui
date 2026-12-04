@@ -2849,6 +2849,8 @@ static void request_rom_source_picker(LauncherModel* m, int index, bool builtin)
     else ui_pick(m, std::move(request));
 }
 
+static const char* rui_basename(const char* path);
+
 static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float width) {
     const int count = launcher_model_rom_source_count(m);
     if (!count) {
