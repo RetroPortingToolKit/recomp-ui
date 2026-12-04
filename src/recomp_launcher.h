@@ -2097,6 +2097,40 @@ typedef struct RecompLauncherCRomRevision {
     const char* note;        /* shown when this one is picked; NULL: none */
 } RecompLauncherCRomRevision;
 
+#define RECOMP_LAUNCHER_HAS_ROM_SOURCES 1
+#define RECOMP_LAUNCHER_MAX_ROM_SOURCES 8
+enum {
+    RECOMP_LAUNCHER_ROM_SOURCE_MISSING = 0,
+    RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED = 1,
+    RECOMP_LAUNCHER_ROM_SOURCE_INVALID = 2
+};
+/* Optional Home source tabs. The host reuses its existing image verifier and
+ * persistence; get is a lightweight snapshot, not a new verification pass.
+ * Exactly one source is primary and uses the launcher's existing ROM model.
+ * Other sources never replace the ROM returned by the launcher. */
+typedef struct RecompLauncherCRomSource {
+    char label[128];
+    char path[1024];
+    char status_text[256];
+    char boxart_path[1024]; /* absolute, or relative to the launcher assets */
+    int required;
+    int primary;
+    int status;
+    const char* const* patterns;
+    int num_patterns;
+    const char* filter_desc;
+} RecompLauncherCRomSource;
+typedef struct RecompLauncherCRomSourceProvider {
+    void* ctx;
+    int (*count)(void* ctx); /* 1..RECOMP_LAUNCHER_MAX_ROM_SOURCES */
+    int (*get)(void* ctx, int index, RecompLauncherCRomSource* out);
+    /* 1 accepted, 0 refused. get must expose the attempted path/status on
+     * refusal so the tab can explain an invalid selection. Borrowed filter
+     * strings and this provider must outlive the launcher call. */
+    int (*set_path)(void* ctx, int index, const char* path);
+    const char* (*last_error)(void* ctx);
+} RecompLauncherCRomSourceProvider;
+
 #define RECOMP_LAUNCHER_HAS_VERIFIED_ROM_CHANGED 1
 typedef struct RecompLauncherCDeviceTest {
     int running;
@@ -3024,6 +3058,8 @@ typedef struct RecompLauncherCGameInfo {
     int native_player_count;
     const char* const* virtual_button_labels;
     int virtual_button_count;
+    /* NULL retains the existing one-image Home panel and launch behavior. */
+    const RecompLauncherCRomSourceProvider* rom_sources;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1

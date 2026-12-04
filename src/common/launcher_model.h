@@ -569,6 +569,8 @@ typedef struct {
     int         memcard_slots;
 
     // ---- ROM verification ----
+    const RecompLauncherCRomSourceProvider* rom_sources;
+    int rom_source_selected;
     // Expected fingerprint, borrowed from the game's C-ABI struct.
     uint32_t        expected_crc;
     int             has_expected_crc;
@@ -930,6 +932,10 @@ void launcher_model_commit(const LauncherModel* m, RecompLauncherCSettings* io);
 // Adopt a newly-picked ROM path (from the native file dialog): updates the
 // displayed file name / verification state.
 void launcher_model_set_rom(LauncherModel* m, const char* path);
+int launcher_model_rom_source_count(const LauncherModel* m);
+bool launcher_model_rom_source_get(const LauncherModel* m, int index, RecompLauncherCRomSource* out);
+bool launcher_model_rom_sources_ready(const LauncherModel* m);
+void launcher_model_set_rom_source(LauncherModel* m, int index, const char* path);
 // Optional pack import. Uses the host callback; never changes ROM/disc state.
 // Cancellation (NULL/empty path) is inert; a failed import keeps the last pack.
 void launcher_model_import_dlc(LauncherModel* m, const char* path);

@@ -397,6 +397,8 @@ bool download_icon_button(const char* id, float side, bool enabled,
 // g_th moved to external linkage above the anonymous namespace (see note).
 
 LauncherTexture g_boxart, g_pad, g_pad_analog, g_pad_digital, g_brand, g_memcard, g_fixed_controller;
+LauncherTexture g_source_boxart;
+std::string g_source_boxart_path;
 struct ArtworkGallery {
     std::string serial;
     launcher_artwork::Catalog catalog;
@@ -2831,12 +2833,116 @@ static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float w
     }
 }
 
+static RuiPlayerTabsLook dash_tabs_look(const LauncherTheme& th);
+
+static void request_rom_source_picker(LauncherModel* m, int index, bool builtin) {
+    RecompLauncherCRomSource source{};
+    if (!launcher_model_rom_source_get(m, index, &source)) return;
+    const std::string title = std::string("Select ") + (source.label[0] ? source.label : "game image");
+    PickRequest request = rom_pick_request(m, title.c_str(), source.patterns,
+        source.num_patterns, source.filter_desc, false);
+    if (source.path[0]) request.start_path = source.path;
+    request.on_pick = [m, index](const char* path) {
+        if (path) launcher_model_set_rom_source(m, index, path);
+    };
+    if (builtin) open_builtin_picker(m, std::move(request));
+    else ui_pick(m, std::move(request));
+}
+
+static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float width) {
+    const int count = launcher_model_rom_source_count(m);
+    if (!count) {
+        ImGui::TextWrapped("The required game images could not be listed.");
+        return;
+    }
+    RecompLauncherCRomSource sources[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    const char* labels[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    bool dots[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    ImU32 colours[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    const LngColor invalid = lng_rgba(0.95f, 0.28f, 0.30f, 1.0f);
+    for (int i = 0; i < count; ++i) {
+        if (!launcher_model_rom_source_get(m, i, &sources[i])) {
+            std::snprintf(sources[i].label, sizeof(sources[i].label), "Game %d", i + 1);
+            sources[i].status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
+        }
+        if (sources[i].primary && sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED &&
+            launcher_model_rom_has_fingerprint(m) && !launcher_model_rom_verified(m)) {
+            sources[i].status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
+            std::snprintf(sources[i].status_text, sizeof(sources[i].status_text), "%s",
+                m->rom_detail[0] ? m->rom_detail : "The primary game image could not be verified.");
+        }
+        labels[i] = sources[i].label[0] ? sources[i].label : "Game image";
+        dots[i] = sources[i].status != RECOMP_LAUNCHER_ROM_SOURCE_MISSING;
+        colours[i] = imcol(sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? th.good :
+            sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? invalid : th.text_muted);
+    }
+    m->rom_source_selected = std::clamp(m->rom_source_selected, 0, count - 1);
+    m->rom_source_selected = rui_tab_rows("game_sources", count, m->rom_source_selected,
+        labels, dots, width, dash_tabs_look(th), kRuiPlayerTabsRow, 0, nullptr, colours);
+    const auto& source = sources[m->rom_source_selected];
+    ImGui::Dummy(ImVec2(0, px(10)));
+    const std::string artwork = source.boxart_path;
+    if (artwork != g_source_boxart_path) {
+        launcher_texture_free(&g_source_boxart);
+        g_source_boxart_path = artwork;
+        if (!artwork.empty()) g_source_boxart = launcher_texture_load(asset(artwork.c_str()).c_str());
+    }
+    const float reserve = px(210.0f + (m->saves_supported && source.primary ? 90.0f : 0.0f)) +
+        (builtin_file_picker_should_be_offered() ? px(70.0f) : 0.0f) +
+        ImGui::CalcTextSize(source.status_text, nullptr, false, width).y;
+    const float art_h = std::min(px(320.0f), g_game_visible_h - reserve);
+    if (art_h >= px(96.0f)) {
+        const auto& texture = artwork.empty() && source.primary ? g_boxart : g_source_boxart;
+        hero_boxart_centered(texture, art_h / px(1.0f), width);
+        ImGui::Dummy(ImVec2(0, px(10)));
+    }
+    const LngColor status_colour = source.status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? th.good :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? invalid : th.text_muted;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    ImGui::TextColored(col(status_colour), "%s", source.status_text[0] ? source.status_text :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? "Original game image verified" :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? "This game image is not supported" : "Choose this game image");
+    ImGui::TextColored(col(th.text_muted), "%s", source.path[0] ? rui_basename(source.path) : "No file selected");
+    if (source.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", source.path);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, px(10)));
+    ImGui::BeginDisabled(m->in_session || m->setup_preparing);
+    const float clear_w = px(70.0f), gap = px(8.0f);
+    if (ImGui::Button(ui_text("Browse For ROM"), ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
+        request_rom_source_picker(m, m->rom_source_selected, false);
+    ImGui::SameLine(0, gap);
+    ImGui::BeginDisabled(!source.path[0]);
+    if (ImGui::Button(ui_text("Clear"), ImVec2(clear_w, px(34))))
+        launcher_model_set_rom_source(m, m->rom_source_selected, "");
+    ImGui::EndDisabled();
+    if (builtin_file_picker_should_be_offered()) {
+        ImGui::TextWrapped("Use the built-in file browser if the desktop picker is unavailable.");
+        if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
+            request_rom_source_picker(m, m->rom_source_selected, true);
+    }
+    ImGui::EndDisabled();
+    if (!launcher_model_rom_sources_ready(m)) {
+        ImGui::Dummy(ImVec2(0, px(6)));
+        ImGui::TextWrapped("Select every required game image to enable Play.");
+    }
+    if (m->setup_error[0]) ImGui::TextWrapped("%s", m->setup_error);
+    if (source.primary && (m->saves_supported || m->password_save_path || m->password_sram_path)) {
+        ImGui::Separator();
+        draw_save_row(m, th);
+    }
+}
+
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
     if (!begin_panel("game", 0, fill_h)) { end_panel(); return; }
     // No "GAME" eyebrow: the box art itself tells the user this is the game.
     const float availw = ImGui::GetContentRegionAvail().x;
     if(m->system_media_title) {
         draw_system_media(m,th,availw);
+        end_panel();
+        return;
+    }
+    if (m->rom_sources) {
+        draw_rom_sources(m, th, availw);
         end_panel();
         return;
     }
@@ -13643,6 +13749,7 @@ static void launch_play_if_due(LauncherModel* m) {
  * provider commit remain in the normal deferred launch path. */
 static int press_play(LauncherModel* m) {
     if (!m || launcher_model_launch_announced(m)) return 0;
+    if (!launcher_model_rom_sources_ready(m)) return 0;
     if (launcher_model_bios_blocks_play(m)) {
         launcher_model_bios_play_prompt(m);
         return 0;
@@ -15739,7 +15846,8 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
      * loop (launch_play_if_due), and can take seconds. A greyed button takes
      * no second click. */
     const bool launching = launcher_model_launch_announced(m);
-    const bool play_enabled = (can_play || bios_block) && !launching && !launcher_model_custom_content_busy(m);
+    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) &&
+        !launching && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
                            : m->in_session ? "RESUME" : m->system_media_title ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
@@ -15749,7 +15857,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if (launcher_model_custom_content_busy(m)) {
+        if (!launcher_model_rom_sources_ready(m)) {
+            ImGui::SetTooltip("Select and verify every required game image on Home first.");
+        } else if (launcher_model_custom_content_busy(m)) {
             ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
                 ? ui_text("Complete or cancel the content review first.")
                 : ui_text("Wait for the current import to finish."));
@@ -17913,6 +18023,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     g_boxart = launcher_texture_load(
         asset(m->boxart_path && m->boxart_path[0] ? m->boxart_path
                                                   : "assets/img/boxart.tga").c_str());
+    g_source_boxart_path.clear();
     if (m->fixed_controller && m->fixed_controller->image_path && m->fixed_controller->image_path[0])
         g_fixed_controller = launcher_texture_load(asset(m->fixed_controller->image_path).c_str());
     // A cover the player fetched (the cover button) goes in front of it.
@@ -18322,6 +18433,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_boot_timing_mark("rui:input_closed");
     g_artwork.clear();
     launcher_texture_free(&g_boxart);
+    launcher_texture_free(&g_source_boxart);
+    g_source_boxart_path.clear();
     launcher_texture_free(&g_fixed_controller);
     launcher_texture_free(&g_pad);
     launcher_texture_free(&g_pad_analog);
