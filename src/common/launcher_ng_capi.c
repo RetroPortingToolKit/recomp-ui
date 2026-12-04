@@ -179,7 +179,8 @@ static void load_game_theme_from(const char* assets_dir) {
     if (n > 0 && n < (int)sizeof path) launcher_theme_load_game_overrides(path);
 }
 
-int recomp_launcher_run_window(const char* window_title,
+static int run_launcher(SDL_Window* borrowed_window,
+                             const char* window_title,
                              RecompLauncherCSettings* io,
                              const RecompLauncherCGameInfo* game,
                              const char* assets_dir,
@@ -204,12 +205,15 @@ int recomp_launcher_run_window(const char* window_title,
 
     char window_size_path[1024] = {0};
     int window_width = 1100, window_height = 880;
-    if (game && launcher_window_size_path(game->config_path, window_size_path,
+    if (!borrowed_window && game && launcher_window_size_path(game->config_path, window_size_path,
                                           sizeof(window_size_path)))
         launcher_window_size_load(window_size_path, &window_width, &window_height);
     LauncherPlatform plat = {0};
-    if (!launcher_platform_open(&plat, window_title ? window_title : "Launcher",
-                                window_width, window_height)) {
+    const bool opened = borrowed_window
+        ? launcher_platform_open_on_window(&plat, borrowed_window)
+        : launcher_platform_open(&plat, window_title ? window_title : "Launcher",
+                                 window_width, window_height);
+    if (!opened) {
         // Window/GL init failed — tell the caller to boot as if the launcher was
         // skipped, exactly like the old launcher's UNAVAILABLE path.
         return RECOMP_LAUNCHER_RESULT_UNAVAILABLE;
@@ -251,7 +255,8 @@ int recomp_launcher_run_window(const char* window_title,
     /* The UI is gone: free the model's heap storage before any return below. */
     launcher_model_release(&model);
 
-    launcher_window_size_save(window_size_path, plat.logical_w, plat.logical_h);
+    if (!borrowed_window)
+        launcher_window_size_save(window_size_path, plat.logical_w, plat.logical_h);
     launcher_platform_close(&plat);
     launcher_boot_timing_mark("rui:platform_closed");
     /* A verified regional handoff must not persist the foreign disc or any
@@ -299,4 +304,26 @@ int recomp_launcher_run_window(const char* window_title,
     }
 
     return RECOMP_LAUNCHER_RESULT_QUIT;
+}
+
+int recomp_launcher_run_window(const char* window_title,
+                              RecompLauncherCSettings* io,
+                              const RecompLauncherCGameInfo* game,
+                              const char* assets_dir,
+                              const char* initial_rom,
+                              char* out_rom_path, size_t out_rom_path_len) {
+    return run_launcher(NULL, window_title, io, game, assets_dir, initial_rom,
+                        out_rom_path, out_rom_path_len);
+}
+
+int recomp_launcher_run_on_window(struct SDL_Window* window,
+                                 const char* window_title,
+                                 RecompLauncherCSettings* io,
+                                 const RecompLauncherCGameInfo* game,
+                                 const char* assets_dir,
+                                 const char* initial_rom,
+                                 char* out_rom_path, size_t out_rom_path_len) {
+    if (!window) return RECOMP_LAUNCHER_RESULT_UNAVAILABLE;
+    return run_launcher(window, window_title, io, game, assets_dir, initial_rom,
+                        out_rom_path, out_rom_path_len);
 }

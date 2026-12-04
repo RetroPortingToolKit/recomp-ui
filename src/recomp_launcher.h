@@ -1,8 +1,8 @@
 // recomp_launcher.h — C-callable entry point for the recomp-ui launcher.
 //
 // A host app's C main() can't speak the C++ Dear ImGui launcher internals
-// directly, so this shim wraps it: it creates its own SDL/GL window, runs the
-// launcher, maps a plain-C settings struct in/out, and tears the window down —
+// directly, so this shim wraps it: it creates or borrows an SDL window, runs
+// the launcher, maps a plain-C settings struct in/out, and releases its GL context —
 // leaving the host to just seed/read the struct and pick up the chosen ROM
 // path.
 
@@ -3111,6 +3111,28 @@ int recomp_launcher_run_window(const char* window_title,
                              const char* assets_dir,
                              const char* initial_rom,
                              char* out_rom_path, size_t out_rom_path_len);
+
+/* Same launcher, Play validation, edited-settings outputs and result codes as
+ * run_window, on a caller-owned persistent window. The host must initialize
+ * SDL video and create a window with SDL_WINDOW_OPENGL using the same SDL
+ * library/backend as the launcher. The window and its size, caption, visibility
+ * and focus remain host-owned, including hidden scripted runs. The launcher
+ * creates/deletes its own GL context and restores any prior current GL context;
+ * it never destroys the borrowed window or calls SDL_Quit, on any return path.
+ * The host can create its gameplay renderer on that same window after return.
+ * A NULL window or failed GL attachment returns UNAVAILABLE without creating a
+ * replacement window. window_title is retained for signature parity; the host
+ * sets the borrowed window's caption. Calls must run on the window's UI thread.
+ */
+#define RECOMP_LAUNCHER_HAS_BORROWED_WINDOW 1
+struct SDL_Window;
+int recomp_launcher_run_on_window(struct SDL_Window* window,
+                                 const char* window_title,
+                                 RecompLauncherCSettings* io,
+                                 const RecompLauncherCGameInfo* game,
+                                 const char* assets_dir,
+                                 const char* initial_rom,
+                                 char* out_rom_path, size_t out_rom_path_len);
 
 /* Optional host adoption: consume only launcher switches before the host's
  * own argument parser. Stop at --; leave every other argument in order.
