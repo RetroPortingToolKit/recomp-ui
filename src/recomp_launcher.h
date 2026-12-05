@@ -1,8 +1,8 @@
 // recomp_launcher.h — C-callable entry point for the recomp-ui launcher.
 //
 // A host app's C main() can't speak the C++ Dear ImGui launcher internals
-// directly, so this shim wraps it: it creates its own SDL/GL window, runs the
-// launcher, maps a plain-C settings struct in/out, and tears the window down —
+// directly, so this shim wraps it: it creates or borrows an SDL window, runs
+// the launcher, maps a plain-C settings struct in/out, and releases its GL context —
 // leaving the host to just seed/read the struct and pick up the chosen ROM
 // path.
 
@@ -2097,6 +2097,84 @@ typedef struct RecompLauncherCRomRevision {
     const char* note;        /* shown when this one is picked; NULL: none */
 } RecompLauncherCRomRevision;
 
+#define RECOMP_LAUNCHER_HAS_ROM_SOURCES 1
+#define RECOMP_LAUNCHER_MAX_ROM_SOURCES 8
+enum {
+    RECOMP_LAUNCHER_ROM_SOURCE_MISSING = 0,
+    RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED = 1,
+    RECOMP_LAUNCHER_ROM_SOURCE_INVALID = 2
+};
+/* Optional Home source tabs. The host reuses its existing image verifier and
+ * persistence; get is a lightweight snapshot, not a new verification pass.
+ * Exactly one source is primary and uses the launcher's existing ROM model.
+ * Other sources never replace the ROM returned by the launcher. */
+typedef struct RecompLauncherCRomSource {
+    char label[128];
+    char path[1024];
+    char status_text[256];
+    char boxart_path[1024]; /* absolute, or relative to the launcher assets */
+    int required;
+    int primary;
+    int status;
+    const char* const* patterns;
+    int num_patterns;
+    const char* filter_desc;
+} RecompLauncherCRomSource;
+typedef struct RecompLauncherCRomSourceProvider {
+    void* ctx;
+    int (*count)(void* ctx); /* 1..RECOMP_LAUNCHER_MAX_ROM_SOURCES */
+    int (*get)(void* ctx, int index, RecompLauncherCRomSource* out);
+    /* 1 accepted, 0 refused. get must expose the attempted path/status on
+     * refusal so the tab can explain an invalid selection. Borrowed filter
+     * strings and this provider must outlive the launcher call. */
+    int (*set_path)(void* ctx, int index, const char* path);
+    const char* (*last_error)(void* ctx);
+} RecompLauncherCRomSourceProvider;
+
+#define RECOMP_LAUNCHER_HAS_SAVE_IMPORTS 1
+enum {
+    RECOMP_LAUNCHER_SAVE_IMPORT_EMPTY = 0,
+    RECOMP_LAUNCHER_SAVE_IMPORT_INVALID = 1,
+    RECOMP_LAUNCHER_SAVE_IMPORT_READY = 2,
+    RECOMP_LAUNCHER_SAVE_IMPORT_DONE = 3
+};
+typedef struct RecompLauncherCSaveImportFile {
+    int number;                 /* positive host-defined native source number */
+    int valid;
+    char label[128];
+    char summary[256];
+} RecompLauncherCSaveImportFile;
+typedef struct RecompLauncherCSaveImportPreview {
+    int available;              /* this ROM source supports native import */
+    int state;
+    int target_exists;          /* destination saved progress already exists */
+    char path[1024];
+    char status_text[512];
+    int file_count;
+    const RecompLauncherCSaveImportFile* files; /* host-owned span of file_count entries */
+    const char* const* patterns;
+    int num_patterns;
+    const char* filter_desc;
+} RecompLauncherCSaveImportPreview;
+/* Optional native-save importer, indexed by Home ROM source. The host owns
+ * format validation, conversion, locking and transactional replacement.
+ * get is a cached snapshot on the UI thread. preview and commit run on the
+ * launcher's existing owned preparation worker, with all other provider
+ * access excluded until it joins. preview with an empty path clears only the
+ * cached picker selection. preview never changes native progress;
+ * commit revalidates and changes only the declared destination save. A started
+ * commit must finish its transaction even if the player closes the window.
+ * The provider and borrowed filter strings outlive the launcher call. The files
+ * span remains valid until the next preview/commit begins; release all views
+ * before starting that worker. Labels and summaries are NUL-terminated. */
+typedef struct RecompLauncherCSaveImportProvider {
+    void* ctx;
+    int (*get)(void* ctx, int source, RecompLauncherCSaveImportPreview* out);
+    int (*preview)(void* ctx, int source, const char* path);
+    int (*commit)(void* ctx, int source, int source_file);
+    const char* (*last_error)(void* ctx);
+} RecompLauncherCSaveImportProvider;
+
 #define RECOMP_LAUNCHER_HAS_VERIFIED_ROM_CHANGED 1
 typedef struct RecompLauncherCDeviceTest {
     int running;
@@ -3024,6 +3102,10 @@ typedef struct RecompLauncherCGameInfo {
     int native_player_count;
     const char* const* virtual_button_labels;
     int virtual_button_count;
+    /* NULL retains the existing one-image Home panel and launch behavior. */
+    const RecompLauncherCRomSourceProvider* rom_sources;
+    /* NULL retains the existing native-save UI and import behavior. */
+    const RecompLauncherCSaveImportProvider* save_imports;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
@@ -3111,6 +3193,28 @@ int recomp_launcher_run_window(const char* window_title,
                              const char* assets_dir,
                              const char* initial_rom,
                              char* out_rom_path, size_t out_rom_path_len);
+
+/* Same launcher, Play validation, edited-settings outputs and result codes as
+ * run_window, on a caller-owned persistent window. The host must initialize
+ * SDL video and create a window with SDL_WINDOW_OPENGL using the same SDL
+ * library/backend as the launcher. The window and its size, caption, visibility
+ * and focus remain host-owned, including hidden scripted runs. The launcher
+ * creates/deletes its own GL context and restores any prior current GL context;
+ * it never destroys the borrowed window or calls SDL_Quit, on any return path.
+ * The host can create its gameplay renderer on that same window after return.
+ * A NULL window or failed GL attachment returns UNAVAILABLE without creating a
+ * replacement window. window_title is retained for signature parity; the host
+ * sets the borrowed window's caption. Calls must run on the window's UI thread.
+ */
+#define RECOMP_LAUNCHER_HAS_BORROWED_WINDOW 1
+struct SDL_Window;
+int recomp_launcher_run_on_window(struct SDL_Window* window,
+                                 const char* window_title,
+                                 RecompLauncherCSettings* io,
+                                 const RecompLauncherCGameInfo* game,
+                                 const char* assets_dir,
+                                 const char* initial_rom,
+                                 char* out_rom_path, size_t out_rom_path_len);
 
 /* Optional host adoption: consume only launcher switches before the host's
  * own argument parser. Stop at --; leave every other argument in order.

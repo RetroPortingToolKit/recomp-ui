@@ -569,6 +569,17 @@ typedef struct {
     int         memcard_slots;
 
     // ---- ROM verification ----
+    const RecompLauncherCRomSourceProvider* rom_sources;
+    int rom_source_selected;
+    const RecompLauncherCSaveImportProvider* save_imports;
+    int save_import_file[RECOMP_LAUNCHER_MAX_ROM_SOURCES];
+    int save_import_request;     // 1 preview, 2 confirmed import; backend owns job
+    int save_import_source;
+    int save_import_confirm_file;
+    bool save_import_confirm_open;
+    bool save_import_reveal;    // show the selected save's controls/result after a job
+    char save_import_path[1024];
+    char save_import_error[1024];
     // Expected fingerprint, borrowed from the game's C-ABI struct.
     uint32_t        expected_crc;
     int             has_expected_crc;
@@ -655,7 +666,7 @@ typedef struct {
     const struct SystemProfile* profile;
 
     bool     rom_present;
-    char     rom_full[512];          // absolute path (what we hand to the game)
+    char     rom_full[1024];          // absolute path (what we hand to the game)
     char     rom_sha1_hex[41];       // complete stock-image identity
     char     rom_file[128];          // basename for display, e.g. "mmx.sfc"
     char     rom_size[48];           // "1.50 MB"
@@ -686,7 +697,7 @@ typedef struct {
     // path lives here and shadows discs[i].path. Only the SELECTED slot's
     // path is persisted (settings disc path + disc_index), so an override on
     // an unselected slot is deliberately not remembered across runs.
-    char     disc_path_override[LNG_MAX_DISCS][512];
+    char     disc_path_override[LNG_MAX_DISCS][1024];
     // Formatted "Disc N" fallback text for a host that supplied no label.
     // One slot per disc rather than one shared buffer, so a caller may hold
     // two rows' labels at once (the combo does: preview plus the row it is
@@ -930,6 +941,17 @@ void launcher_model_commit(const LauncherModel* m, RecompLauncherCSettings* io);
 // Adopt a newly-picked ROM path (from the native file dialog): updates the
 // displayed file name / verification state.
 void launcher_model_set_rom(LauncherModel* m, const char* path);
+int launcher_model_rom_source_count(const LauncherModel* m);
+bool launcher_model_rom_source_get(const LauncherModel* m, int index, RecompLauncherCRomSource* out);
+bool launcher_model_rom_sources_ready(const LauncherModel* m);
+void launcher_model_set_rom_source(LauncherModel* m, int index, const char* path);
+bool launcher_model_save_import_get(const LauncherModel* m, int source, RecompLauncherCSaveImportPreview* out);
+void launcher_model_save_import_preview(LauncherModel* m, int source, const char* path);
+bool launcher_model_save_import_select_file(LauncherModel* m, int source, int file);
+bool launcher_model_save_import_request_confirm(LauncherModel* m, int source);
+bool launcher_model_save_import_confirm(LauncherModel* m, int source);
+void launcher_model_save_import_finished(LauncherModel* m, int source, bool success);
+void launcher_model_save_import_cancel(LauncherModel* m);
 // Optional pack import. Uses the host callback; never changes ROM/disc state.
 // Cancellation (NULL/empty path) is inert; a failed import keeps the last pack.
 void launcher_model_import_dlc(LauncherModel* m, const char* path);

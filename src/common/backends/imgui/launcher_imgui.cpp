@@ -397,6 +397,44 @@ bool download_icon_button(const char* id, float side, bool enabled,
 // g_th moved to external linkage above the anonymous namespace (see note).
 
 LauncherTexture g_boxart, g_pad, g_pad_analog, g_pad_digital, g_brand, g_memcard, g_fixed_controller;
+LauncherTexture g_source_boxart;
+std::string g_source_boxart_path;
+/* Native-save operations borrow the provider through the same owned worker
+ * used for Mods preparation. No model or UI pointer crosses into the job. */
+struct SaveImportState {
+    LauncherModCommitJob job;
+    const RecompLauncherCSaveImportProvider* provider = nullptr;
+    int source = 0, file = 0;
+    bool importing = false, close_requested = false;
+    static int run(void* context, const char* path) {
+        auto& state = *static_cast<SaveImportState*>(context);
+        return state.importing ? state.provider->commit(state.provider->ctx, state.source, state.file)
+                               : state.provider->preview(state.provider->ctx, state.source, path);
+    }
+    static const char* error(void* context) {
+        const auto& state = *static_cast<SaveImportState*>(context);
+        const char* message = state.provider->last_error ? state.provider->last_error(state.provider->ctx) : nullptr;
+        return message && message[0] ? message : "The save operation failed.";
+    }
+    void queue(LauncherModel* m) {
+        if (!m->save_import_request || job.pending()) return;
+        provider = m->save_imports;
+        source = m->save_import_source;
+        file = m->save_import_confirm_file;
+        importing = m->save_import_request == 2;
+        m->save_import_request = 0;
+        if (!provider || !provider->preview || !provider->commit ||
+            !job.queue(run, error, this, m->save_import_path)) {
+            std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s",
+                          job.error()[0] ? job.error() : "The save operation could not start.");
+        }
+    }
+};
+static SaveImportState* s_save_import = nullptr;
+static bool launch_commit_pending();
+static bool provider_job_pending() {
+    return launch_commit_pending() || (s_save_import && s_save_import->job.pending());
+}
 struct ArtworkGallery {
     std::string serial;
     launcher_artwork::Catalog catalog;
@@ -430,7 +468,7 @@ int         g_pad_count = 0;
 // PLAY button. See the arming note in the event loop.
 static bool s_pad_nav_armed = false;
 
-char        g_pick_buf[512] = {};    // ROM picker result
+char        g_pick_buf[1024] = {};    // ROM picker result
 
 /* ---------------------------------------------------------------------------
  * File pickers: ONE entry point, and a fallback nothing can bypass.
@@ -2831,6 +2869,241 @@ static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float w
     }
 }
 
+static RuiPlayerTabsLook dash_tabs_look(const LauncherTheme& th);
+static const char* rui_basename(const char* path);
+
+static void request_save_import_picker(LauncherModel* m, int source, bool builtin) {
+    RecompLauncherCSaveImportPreview preview{};
+    if (provider_job_pending() || !launcher_model_save_import_get(m, source, &preview)) return;
+    PickRequest request;
+    request.title = "Choose a native save";
+    for (int i = 0; preview.patterns && i < preview.num_patterns; ++i)
+        if (preview.patterns[i]) request.patterns.emplace_back(preview.patterns[i]);
+    if (preview.filter_desc) request.description = preview.filter_desc;
+    request.start_path = preview.path;
+    request.on_pick = [m, source](const char* path) {
+        if (path && !provider_job_pending()) launcher_model_save_import_preview(m, source, path);
+    };
+    if (builtin) open_builtin_picker(m, std::move(request));
+    else ui_pick(m, std::move(request));
+}
+
+static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int source, float width) {
+    RecompLauncherCSaveImportPreview preview{};
+    if (!launcher_model_save_import_get(m, source, &preview)) return false;
+    const float import_top = ImGui::GetCursorPosY();
+    ImGui::PushID("native_save_import");
+    ImGui::Separator();
+    const LngColor filename_colour = preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID ? th.warn :
+        preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_DONE ? th.good : th.text_muted;
+    ImGui::TextColored(col(filename_colour), "%s", preview.path[0] ? rui_basename(preview.path) : "No file selected");
+    if (preview.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", preview.path);
+    ImGui::Dummy(ImVec2(0, px(10)));
+    ImGui::BeginDisabled(m->in_session || m->setup_preparing || m->save_import_request != 0);
+    const float clear_w = px(70.0f), gap = px(8.0f);
+    if (ImGui::Button("Choose Save", ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
+        request_save_import_picker(m, source, false);
+    ImGui::SameLine(0, gap);
+    ImGui::BeginDisabled(!preview.path[0]);
+    if (ImGui::Button(ui_text("Clear"), ImVec2(clear_w, px(34))))
+        launcher_model_save_import_preview(m, source, "");
+    ImGui::EndDisabled();
+    if (builtin_file_picker_should_be_offered()) {
+        if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
+            request_save_import_picker(m, source, true);
+    }
+    ImGui::EndDisabled();
+    if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID && preview.status_text[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", preview.status_text);
+        ImGui::PopStyleColor();
+    }
+    if (m->save_import_error[0] && m->save_import_source == source &&
+        std::strcmp(m->save_import_error, preview.status_text) != 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->save_import_error);
+        ImGui::PopStyleColor();
+    }
+    if (m->save_import_reveal && m->save_import_source == source &&
+        !provider_job_pending() && !m->save_import_request) {
+        ImGui::SetScrollFromPosY(import_top, 0.0f);
+        m->save_import_reveal = false;
+    }
+    ImGui::PopID();
+    return true;
+}
+
+static void draw_save_import_confirm(LauncherModel* m) {
+    if (m->save_import_confirm_open) ImGui::OpenPopup("Import save?");
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(px(430), 0), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Import save?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        RecompLauncherCRomSource source{};
+        RecompLauncherCSaveImportPreview preview{};
+        const bool available = m->save_import_confirm_open &&
+            launcher_model_rom_source_get(m, m->save_import_source, &source) &&
+            launcher_model_save_import_get(m, m->save_import_source, &preview);
+        if (!available) {
+            launcher_model_save_import_cancel(m);
+            ImGui::CloseCurrentPopup();
+        } else {
+            if (preview.file_count > 1) {
+                for (int i = 0; i < preview.file_count; ++i) {
+                    const auto& file = preview.files[i];
+                    ImGui::PushID(file.number);
+                    ImGui::BeginDisabled(!file.valid);
+                    char fallback[32];
+                    std::snprintf(fallback, sizeof(fallback), "Save %d", file.number);
+                    if (ImGui::RadioButton(file.label[0] ? file.label : fallback,
+                            m->save_import_file[m->save_import_source] == file.number))
+                        launcher_model_save_import_select_file(m, m->save_import_source, file.number);
+                    ImGui::EndDisabled();
+                    if (file.summary[0]) ImGui::TextWrapped("%s", file.summary);
+                    ImGui::PopID();
+                }
+                ImGui::Spacing();
+            }
+            ImGui::TextWrapped(m->save_import_confirm_file ? "Use this save for %s?" : "Choose a saved file for %s.",
+                source.label[0] ? source.label : "this game");
+            ImGui::TextWrapped("%s", preview.target_exists
+                ? "This replaces the selected destination save. Other saved progress is preserved."
+                : "Other saved progress is preserved.");
+            ImGui::Spacing();
+            if (ImGui::Button(ui_text("Cancel"), ImVec2(px(120), 0))) {
+                launcher_model_save_import_cancel(m);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!m->save_import_confirm_file);
+            if (ImGui::Button(preview.target_exists ? "Replace Save" : "Import Save", ImVec2(px(150), 0))) {
+                if (!launcher_model_save_import_confirm(m, m->save_import_source))
+                    std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s", "The save preview changed. Choose the source file again.");
+                launcher_model_save_import_cancel(m);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+static void request_rom_source_picker(LauncherModel* m, int index, bool builtin) {
+    RecompLauncherCRomSource source{};
+    if (!launcher_model_rom_source_get(m, index, &source)) return;
+    if (source.primary) {
+        const SystemProfile* profile = (const SystemProfile*)m->profile;
+        RomFilterSpec filter = active_rom_filter(m, profile);
+        if (source.patterns && source.num_patterns > 0)
+            filter = {source.patterns, source.num_patterns, source.filter_desc};
+        const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+        const std::string title = std::string("Select ") + noun + (m->import_sbi_cb ? " / SBI" : "");
+        PickRequest request = rom_pick_request(m, title.c_str(), filter.patterns, filter.pattern_count, filter.desc, false);
+        request.on_pick = [m](const char* path) { if (path) launcher_model_set_rom(m, path); };
+        if (builtin) open_builtin_picker(m, std::move(request));
+        else ui_pick(m, std::move(request));
+        return;
+    }
+    const std::string title = std::string("Select ") + (source.label[0] ? source.label : "game image");
+    PickRequest request = rom_pick_request(m, title.c_str(), source.patterns,
+        source.num_patterns, source.filter_desc, false);
+    if (source.path[0]) request.start_path = source.path;
+    request.on_pick = [m, index](const char* path) {
+        if (path) launcher_model_set_rom_source(m, index, path);
+    };
+    if (builtin) open_builtin_picker(m, std::move(request));
+    else ui_pick(m, std::move(request));
+}
+
+static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float width) {
+    const int count = launcher_model_rom_source_count(m);
+    if (!count) {
+        ImGui::TextWrapped("The required game images could not be listed.");
+        return;
+    }
+    RecompLauncherCRomSource sources[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    const char* labels[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    bool dots[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    ImU32 colours[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    const LngColor invalid = lng_rgba(0.95f, 0.28f, 0.30f, 1.0f);
+    for (int i = 0; i < count; ++i) {
+        if (!launcher_model_rom_source_get(m, i, &sources[i])) {
+            std::snprintf(sources[i].label, sizeof(sources[i].label), "Game %d", i + 1);
+            sources[i].status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
+        }
+        labels[i] = sources[i].label[0] ? sources[i].label : "Game image";
+        dots[i] = sources[i].status != RECOMP_LAUNCHER_ROM_SOURCE_MISSING;
+        colours[i] = imcol(sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? th.good :
+            sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? invalid : th.text_muted);
+    }
+    m->rom_source_selected = std::clamp(m->rom_source_selected, 0, count - 1);
+    m->rom_source_selected = rui_tab_rows("game_sources", count, m->rom_source_selected,
+        labels, dots, width, dash_tabs_look(th), kRuiPlayerTabsRow, 0, nullptr, colours);
+    const auto& source = sources[m->rom_source_selected];
+    ImGui::Dummy(ImVec2(0, px(10)));
+    const std::string artwork = source.boxart_path;
+    if (artwork != g_source_boxart_path) {
+        launcher_texture_free(&g_source_boxart);
+        g_source_boxart_path = artwork;
+        if (!artwork.empty()) g_source_boxart = launcher_texture_load(asset(artwork.c_str()).c_str());
+    }
+    RecompLauncherCSaveImportPreview save_preview{};
+    const bool save_import = launcher_model_save_import_get(m, m->rom_source_selected, &save_preview);
+    // Native-save setup belongs beneath the ROM picker. Let artwork yield to
+    // the Choose Save control even before a source has been previewed.
+    const float reserve = px(210.0f + (save_import ? 88.0f :
+        m->saves_supported && source.primary ? 90.0f : 0.0f)) +
+        (builtin_file_picker_should_be_offered() ? px(70.0f) : 0.0f) +
+        ImGui::CalcTextSize(source.status_text, nullptr, false, width).y;
+    const float art_h = std::min(px(320.0f), g_game_visible_h - reserve);
+    if (art_h >= px(save_import ? 64.0f : 96.0f)) {
+        const auto& texture = artwork.empty() && source.primary ? g_boxart : g_source_boxart;
+        if (source.primary && m->profile && m->profile->verify.mode == 1) {
+            const ImVec2 corner = ImGui::GetCursorPos(), screen = ImGui::GetCursorScreenPos();
+            draw_artwork_gallery(m, art_h, width);
+            if (cover_applies(m)) {
+                draw_cover_line(th, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), screen.x, screen.x + width);
+                draw_cover_buttons(m, th, corner, width);
+            }
+        } else hero_boxart_centered(texture, art_h / px(1.0f), width);
+        ImGui::Dummy(ImVec2(0, px(10)));
+    }
+    const LngColor status_colour = source.status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? th.good :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? invalid : th.text_muted;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    ImGui::TextColored(col(status_colour), "%s", source.status_text[0] ? source.status_text :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? "Original game image verified" :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? "This game image is not supported" : "Choose this game image");
+    ImGui::TextColored(col(th.text_muted), "%s", source.path[0] ? rui_basename(source.path) : "No file selected");
+    if (source.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", source.path);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, px(10)));
+    ImGui::BeginDisabled(m->in_session || m->setup_preparing);
+    const float clear_w = px(70.0f), gap = px(8.0f);
+    const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+    char browse_label[128];
+    std::snprintf(browse_label, sizeof(browse_label), "%s %s", ui_text("Browse For"), ui_text(noun));
+    if (ImGui::Button(browse_label, ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
+        request_rom_source_picker(m, m->rom_source_selected, false);
+    ImGui::SameLine(0, gap);
+    ImGui::BeginDisabled(!source.path[0]);
+    if (ImGui::Button(ui_text("Clear"), ImVec2(clear_w, px(34))))
+        launcher_model_set_rom_source(m, m->rom_source_selected, "");
+    ImGui::EndDisabled();
+    if (builtin_file_picker_should_be_offered()) {
+        ImGui::TextWrapped("Use the built-in file browser if the desktop picker is unavailable.");
+        if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
+            request_rom_source_picker(m, m->rom_source_selected, true);
+    }
+    ImGui::EndDisabled();
+    if (!launcher_model_rom_sources_ready(m)) {
+        ImGui::Dummy(ImVec2(0, px(6)));
+        ImGui::TextWrapped("Select every required game image to enable Play.");
+    }
+    if (m->setup_error[0]) ImGui::TextWrapped("%s", m->setup_error);
+    draw_save_import(m, th, m->rom_source_selected, width);
+
+}
+
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
     if (!begin_panel("game", 0, fill_h)) { end_panel(); return; }
     // No "GAME" eyebrow: the box art itself tells the user this is the game.
@@ -2840,13 +3113,21 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         end_panel();
         return;
     }
+    if (m->rom_sources) {
+        draw_rom_sources(m, th, availw);
+        RecompLauncherCRomSource selected{};
+        if (!launcher_model_rom_source_get(m, m->rom_source_selected, &selected) || !selected.primary) {
+            end_panel(); return;
+        }
+    }
+    const bool disc_verdict = m->profile && m->profile->verify.mode == 1;
+    if (!m->rom_sources) {
     const ImVec2 corner = ImGui::GetCursorPos();
     const ImVec2 corner_screen = ImGui::GetCursorScreenPos();
 
     // Verify module: verify.mode==1 systems (PSX) render a disc-verdict block
     // (icon + Serial/Region/ISO checklist) here instead of the CRC/SHA line;
     // mode==0 systems (SNES/cart) keep the CRC/SHA line exactly as before.
-    const bool disc_verdict = m->profile && m->profile->verify.mode == 1;
     const bool linked_ps2 = m->profile && m->profile->id && !strcmp(m->profile->id,"ps2");
 
     // Box art on top (centered), everything else BELOW it. Height is derived
@@ -3069,12 +3350,14 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
 
     } else ImGui::TextDisabled("%s", ui_text("This disc was chosen before the game started. To change it, quit and start again."));
 
+    } // Original single-source artwork, metadata and picker.
+
     // Disc to boot: which image of a multi-disc set PLAY boots, in an inset of
     // its own under the Browse button (the tabbed dashboard). It is the Disc
     // Selection list, so the Serial rows above and the number on the Browse
     // button follow it.
-    if (disc_verdict && launcher_model_dashboard_tabbed(m))
-        draw_disc_selector(m, th, availw, true);
+    if (disc_verdict && (m->rom_sources || launcher_model_dashboard_tabbed(m)))
+        draw_disc_selector(m, th, availw, launcher_model_dashboard_tabbed(m));
     // Additional content is optional and distinct from the image PLAY boots.
     // Keep its smaller control on the same card, directly below game browsing.
     if (m->import_dlc_cb) {
@@ -3164,7 +3447,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // Content lives in draw_save_row() (the Save module's shared row-drawer,
     // also used standalone by panel_save's own card — see below); folding it
     // in here, uncarded, is what preserves today's exact GAME-card layout.
-    if (m->saves_supported || m->password_save_path || m->password_sram_path) {
+    if (!m->save_imports && (m->saves_supported || m->password_save_path || m->password_sram_path)) {
         ImGui::Dummy(ImVec2(0, px(8)));
         ImGui::PushStyleColor(ImGuiCol_Separator, col(th.border));
         ImGui::Separator();
@@ -13642,7 +13925,9 @@ static void launch_play_if_due(LauncherModel* m) {
 /* Both the visible button and LNG_SCRIPT use this action. Preparation and
  * provider commit remain in the normal deferred launch path. */
 static int press_play(LauncherModel* m) {
-    if (!m || launcher_model_launch_announced(m)) return 0;
+    if (!m || launcher_model_launch_announced(m) || provider_job_pending() ||
+        m->save_import_request || m->save_import_confirm_open) return 0;
+    if (!launcher_model_rom_sources_ready(m)) return 0;
     if (launcher_model_bios_blocks_play(m)) {
         launcher_model_bios_play_prompt(m);
         return 0;
@@ -15739,7 +16024,8 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
      * loop (launch_play_if_due), and can take seconds. A greyed button takes
      * no second click. */
     const bool launching = launcher_model_launch_announced(m);
-    const bool play_enabled = (can_play || bios_block) && !launching && !launcher_model_custom_content_busy(m);
+    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) &&
+        !launching && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
                            : m->in_session ? "RESUME" : m->system_media_title ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
@@ -15749,7 +16035,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if (launcher_model_custom_content_busy(m)) {
+        if (!launcher_model_rom_sources_ready(m)) {
+            ImGui::SetTooltip("Select and verify every required game image on Home first.");
+        } else if (launcher_model_custom_content_busy(m)) {
             ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
                 ? ui_text("Complete or cancel the content review first.")
                 : ui_text("Wait for the current import to finish."));
@@ -17063,26 +17351,28 @@ void draw_restore_defaults_modal(LauncherModel* m) {
     }
 }
 
-static void draw_launch_commit_progress(const LauncherTheme& th) {
+static void draw_provider_job_progress(const LauncherTheme& th, const char* title,
+                                      const char* message, LauncherModCommitJob& job,
+                                      bool closing) {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     draw_crt_background(vp->Pos, vp->Size);
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(px(420.0f), 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, col(th.background));
-    ImGui::Begin("Preparing game##launch_commit", nullptr,
+    ImGui::Begin(title, nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::TextUnformatted(ui_text("Preparing your game..."));
-    const auto progress=s_launch_commit->job.status();
+    ImGui::TextUnformatted(ui_text(message));
+    const auto progress=job.status();
     ImGui::ProgressBar(progress.fraction>=0 ? progress.fraction : -float(ImGui::GetTime()),
                        ImVec2(-1.0f, px(12.0f)), "");
     if(progress.text[0])ImGui::TextWrapped("%s",progress.text.data());
-    ImGui::TextWrapped("%s", ui_text(s_launch_commit->close_requested
+    ImGui::TextWrapped("%s", ui_text(closing
         ? "Closing when preparation finishes."
-        : "Checking and preparing your selected content. Please wait."));
-    if(s_launch_commit->job.can_cancel() && !s_launch_commit->job.cancelled() &&
-       ImGui::Button(ui_text("Cancel")))s_launch_commit->job.request_cancel();
-    if(s_launch_commit->job.cancelled())ImGui::TextUnformatted(ui_text("Canceling preparation..."));
+        : "Please wait for this operation to finish."));
+    if(job.can_cancel() && !job.cancelled() &&
+       ImGui::Button(ui_text("Cancel")))job.request_cancel();
+    if(job.cancelled())ImGui::TextUnformatted(ui_text("Canceling preparation..."));
     ImGui::End();
     ImGui::PopStyleColor();
 }
@@ -17344,6 +17634,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     draw_netplay_moderation_modal(m, th);
     draw_netplay_report_modal(m, th);
     draw_restore_defaults_modal(m);
+    draw_save_import_confirm(m);
     ImGui::End();
     (void)logical_h;
 }
@@ -17860,10 +18151,14 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                                           LauncherModel* m,
                                           const LauncherTheme* th) {
     LaunchCommitState launch_commit;
+    SaveImportState save_import;
     struct CommitBinding {
-        explicit CommitBinding(LaunchCommitState& state) { s_launch_commit = &state; }
-        ~CommitBinding() { s_launch_commit = nullptr; }
-    } commit_binding(launch_commit);
+        CommitBinding(LaunchCommitState& state, SaveImportState& saves) {
+            s_launch_commit = &state;
+            s_save_import = &saves;
+        }
+        ~CommitBinding() { s_launch_commit = nullptr; s_save_import = nullptr; }
+    } commit_binding(launch_commit, save_import);
     launcher_boot_timing_mark("rui:backend_run:begin");
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -17913,6 +18208,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     g_boxart = launcher_texture_load(
         asset(m->boxart_path && m->boxart_path[0] ? m->boxart_path
                                                   : "assets/img/boxart.tga").c_str());
+    g_source_boxart_path.clear();
     if (m->fixed_controller && m->fixed_controller->image_path && m->fixed_controller->image_path[0])
         g_fixed_controller = launcher_texture_load(asset(m->fixed_controller->image_path).c_str());
     // A cover the player fetched (the cover button) goes in front of it.
@@ -18031,9 +18327,24 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     bool first_present_marked = false;
 
     while ((m->action == LNG_ACTION_NONE && !p->should_quit) ||
-           launch_commit.job.pending() || m->setup_preparing) {
+           provider_job_pending() || m->setup_preparing) {
         /* finish() joins before model/provider access, returning the borrowed
          * ctx to the UI. A queued close wins even when commit succeeded. */
+        if (save_import.job.finish()) {
+            launcher_model_save_import_finished(m, save_import.source, save_import.job.result() != 0);
+            std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s",
+                          save_import.job.result() ? "" : save_import.job.error());
+            if (launcher_debug_active())
+                std::fprintf(stderr, "[dbg] Save %s %s%s%s\n",
+                    save_import.importing ? "import" : "preview",
+                    save_import.job.result() ? "completed" : "failed",
+                    save_import.job.result() ? "" : ": ",
+                    save_import.job.result() ? "" : save_import.job.error());
+            if (save_import.close_requested || p->should_quit) {
+                p->should_quit = true;
+                break;
+            }
+        }
         const auto completion = launch_commit.finish(launch_commit.close_requested || p->should_quit);
         if (completion != LauncherModPreparation::Completion::None) {
             if (completion == LauncherModPreparation::Completion::Closed) {
@@ -18054,6 +18365,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
          * RESUME in session -- the same as a player's close box. */
         if (smoke_frames > 0 && ++frame > smoke_frames) {
             if (launch_commit.job.pending()) launch_commit.close_requested = true;
+            else if (save_import.job.pending()) save_import.close_requested = true;
             else if (m->setup_preparing) p->should_quit = true;
             else { p->should_quit = true; break; }
         }
@@ -18072,9 +18384,10 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (launch_commit.job.pending()) launch_commit.close_requested = true;
+                else if (save_import.job.pending()) save_import.close_requested = true;
                 else p->should_quit = true;
             }
-            if (launch_commit.job.pending()) {
+            if (provider_job_pending()) {
                 LNG_ImplSDL_ProcessEvent(&ev);
                 continue;
             }
@@ -18123,7 +18436,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             LNG_ImplSDL_ProcessEvent(&ev);
         } while (SDL_PollEvent(&ev));
-        if (!launch_commit.job.pending() && p->should_quit && card_manager_ui::has_dirty()) {
+        if (!provider_job_pending() && p->should_quit && card_manager_ui::has_dirty()) {
             p->should_quit = false;
             card_manager_ui::request_close(true);
         }
@@ -18142,7 +18455,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 
         // Re-poll connected gamepads every frame so hot-plugged pads (e.g. a
         // DualSense powered on after launch) appear without a relaunch.
-        if (!launch_commit.job.pending()) {
+        if (!provider_job_pending()) {
             g_pad_count = launcher_input_poll(
                 g_pads, LNG_MAX_PADS, m->has_gyro_controls ? 1 : 0);
             const SystemProfile* physical_profile=(const SystemProfile*)m->profile;
@@ -18224,7 +18537,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 
         // A host may service model actions only while no preparation worker
         // owns the provider. Deferred actions stay queued for a later frame.
-        if (s_host_frame && !launch_commit.job.pending() && !m->setup_preparing)
+        if (s_host_frame && !provider_job_pending() && !m->setup_preparing)
             s_host_frame(s_host_frame_context,m,p,0);
         ImGui_ImplOpenGL3_NewFrame();
         /* Suspend ImGui's GAMEPAD navigation while a bind capture is open.
@@ -18238,17 +18551,17 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
          * and Enter still work while listening. */
         {
             ImGuiIO& nav_io = ImGui::GetIO();
-            if (launch_commit.job.pending() || m->capturing || m->hk_capturing || m->camera_capturing ||
+            if (provider_job_pending() || m->capturing || m->hk_capturing || m->camera_capturing ||
                 automap_in_progress() || !s_pad_nav_armed)
                 nav_io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
             else
                 nav_io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         }
-        launch_play_if_due(m);
+        if (!save_import.job.pending()) launch_play_if_due(m);
         LNG_ImplSDL_NewFrame();
         apply_logical_display(p);   // logical DisplaySize + pixel-density frame
         ImGui::NewFrame();
-        if (m->fixed_controller && m->fixed_controller->test_input &&
+        if (!provider_job_pending() && m->fixed_controller && m->fixed_controller->test_input &&
             (m->view != LNG_VIEW_DASHBOARD ||
              launcher_model_controller_port(m, launcher_model_player_tab(m)) != m->fixed_controller->port)) {
             RecompLauncherCDeviceTest ignored{};
@@ -18257,10 +18570,16 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         }
         if (launch_commit.job.pending() && (launch_commit.close_requested || p->should_quit))
             launch_commit.job.request_cancel();
-        if (launch_commit.job.pending()) draw_launch_commit_progress(*th);
+        if (save_import.job.pending())
+            draw_provider_job_progress(*th, "Native save##save_import",
+                save_import.importing ? "Importing your save..." : "Checking your save...",
+                save_import.job, save_import.close_requested || p->should_quit);
+        else if (launch_commit.job.pending())
+            draw_provider_job_progress(*th, "Preparing game##launch_commit", "Preparing your game...",
+                launch_commit.job, launch_commit.close_requested || p->should_quit);
         else if (m->setup_preparing) draw_setup_wizard_modal(m, *th);
         else draw_ui(m, *th, p->logical_w, p->logical_h);
-        if (!launch_commit.job.pending()) card_manager_ui::draw(m);
+        if (!provider_job_pending()) card_manager_ui::draw(m);
         ImGui::Render();
 
         /* Disc pickers, source/option edits and setup outputs have completed
@@ -18268,7 +18587,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
          * and provider revision here, never an unselected roster slot. A
          * prepared warm plan does not queue a job or flash a progress view.
          * Defer while an edit/popup/setup operation still owns the model. */
-        if (!launch_commit.job.pending() && m->action == LNG_ACTION_NONE &&
+        if (!provider_job_pending() && !m->save_import_request && m->action == LNG_ACTION_NONE &&
             !p->should_quit && m->rom_present && !m->setup_preparing &&
             m->view != LNG_VIEW_NETPLAY && m->view != LNG_VIEW_NETPLAY_MODE &&
             m->view != LNG_VIEW_NETPLAY_SIGNIN && m->view != LNG_VIEW_LOBBY &&
@@ -18296,8 +18615,10 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         glClearColor(bg.r, bg.g, bg.b, bg.a);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        if(s_host_frame) s_host_frame(s_host_frame_context,m,p,1);
-        if (launch_commit.job.pending()) {
+        if(s_host_frame && !save_import.job.pending()) s_host_frame(s_host_frame_context,m,p,1);
+        if (save_import.job.pending() || m->save_import_request) {
+            if (launcher_debug_step_pending(p)) save_import.close_requested = true;
+        } else if (launch_commit.job.pending()) {
             if (launcher_debug_step_pending(p)) launch_commit.close_requested = true;
         } else if (m->setup_preparing) {
             if (launcher_debug_step_pending(p)) p->should_quit = true;
@@ -18306,9 +18627,14 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         }
         // Native pickers can return during draw_ui; start only after its
         // remaining reads and debug commands have released the provider.
-        launcher_model_start_pending_mod_import(m);
+        if (m->save_import_request && !provider_job_pending() && !m->setup_preparing) {
+            save_import.queue(m);
+            if (p->should_quit || m->action == LNG_ACTION_QUIT) save_import.close_requested = true;
+            save_import.job.start();
+        }
+        if (!provider_job_pending()) launcher_model_start_pending_mod_import(m);
         launcher_platform_present(p);
-        if (!launch_commit.job.pending()) card_manager_ui::process_picker();
+        if (!provider_job_pending()) card_manager_ui::process_picker();
         if (card_manager_ui::exit_ready) p->should_quit = true;
         if (!first_present_marked) {
             launcher_boot_timing_mark("rui:first_swap");
@@ -18322,6 +18648,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_boot_timing_mark("rui:input_closed");
     g_artwork.clear();
     launcher_texture_free(&g_boxart);
+    launcher_texture_free(&g_source_boxart);
+    g_source_boxart_path.clear();
     launcher_texture_free(&g_fixed_controller);
     launcher_texture_free(&g_pad);
     launcher_texture_free(&g_pad_analog);

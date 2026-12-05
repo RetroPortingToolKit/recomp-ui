@@ -312,8 +312,27 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             launcher_model_import_mod_resource(m, feature.package_id, feature.id, resource, path + 1);
         }
     } else if (strncmp(c, "import-save:", 12) == 0) {
-        // The Saves row's Import, without its file dialog.
-        launcher_model_import_sram(m, c + 12);
+        // The selected game's real preview action, without a file dialog.
+        if (m->save_imports) {
+            launcher_model_save_import_preview(m, m->rom_source_selected, c + 12);
+            if (!m->save_import_request) fprintf(stderr, "[dbg] Save preview refused\n");
+        } else launcher_model_import_sram(m, c + 12);
+    } else if (strncmp(c, "import-save-source:", 19) == 0) {
+        const int source = atoi(c + 19);
+        if (source >= 0 && source < launcher_model_rom_source_count(m) && !m->save_import_confirm_open)
+            m->rom_source_selected = source;
+        else fprintf(stderr, "[dbg] Save source selection refused\n");
+    } else if (strncmp(c, "import-save-file:", 17) == 0) {
+        if (!launcher_model_save_import_select_file(m, m->rom_source_selected, atoi(c + 17)))
+            fprintf(stderr, "[dbg] Save file selection refused\n");
+    } else if (strcmp(c, "import-save-review") == 0) {
+        if (!launcher_model_save_import_request_confirm(m, m->rom_source_selected))
+            fprintf(stderr, "[dbg] Save import review refused\n");
+    } else if (strcmp(c, "import-save-confirm") == 0) {
+        if (!launcher_model_save_import_request_confirm(m, m->rom_source_selected) || !launcher_model_save_import_confirm(m, m->rom_source_selected))
+            fprintf(stderr, "[dbg] Save import confirmation refused\n");
+    } else if (strcmp(c, "import-save-cancel") == 0) {
+        launcher_model_save_import_cancel(m);
     } else if (strcmp(c, "wait-ready") == 0) {
         if (m->setup_preparing) --g_cmd_index;
     } else if (strncmp(c, "player:", 7) == 0) {
@@ -377,7 +396,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         }
     } else if (strncmp(c, "size:", 5) == 0) {
         int w = 0, h = 0;
-        if (sscanf(c + 5, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+        if (!p->borrowed_window && sscanf(c + 5, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
             SDL_SetWindowSize(p->window, w, h);
             launcher_platform_refresh_metrics(p);
         }

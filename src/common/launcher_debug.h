@@ -14,7 +14,12 @@
 //   resource-import:ID:PATH                import a selected feature resource
 //   wait-ready                            wait for an owned preparation job
 //   play                                  press PLAY through its normal launch gate
-//   import-save:PATH                      import a native save as the Saves row does
+//   import-save:PATH                      preview selected game's native save (legacy: import SRAM)
+//   import-save-source:N                  select Home game tab N (0-based)
+//   import-save-file:N                    choose valid host-listed native source N
+//   import-save-review                    open the normal import confirmation
+//   import-save-confirm                   confirm replacement of the selected destination save
+//   import-save-cancel                    cancel confirmation without changing progress
 //   view:custom_content                  requires host content-provider opt-in
 //   player:0|1                           which player the controller view edits
 //   tab:N                                open player N's tab on the dashboard (0-based)
