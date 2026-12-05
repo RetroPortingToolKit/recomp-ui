@@ -2992,10 +2992,15 @@ static void request_rom_source_picker(LauncherModel* m, int index, bool builtin)
     if (!launcher_model_rom_source_get(m, index, &source)) return;
     if (source.primary) {
         const SystemProfile* profile = (const SystemProfile*)m->profile;
-        const RomFilterSpec filter = active_rom_filter(m, profile);
+        RomFilterSpec filter = active_rom_filter(m, profile);
+        if (source.patterns && source.num_patterns > 0)
+            filter = {source.patterns, source.num_patterns, source.filter_desc};
         const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
         const std::string title = std::string("Select ") + noun + (m->import_sbi_cb ? " / SBI" : "");
-        request_rom_picker(m, title.c_str(), filter.patterns, filter.pattern_count, filter.desc, builtin);
+        PickRequest request = rom_pick_request(m, title.c_str(), filter.patterns, filter.pattern_count, filter.desc, false);
+        request.on_pick = [m](const char* path) { if (path) launcher_model_set_rom(m, path); };
+        if (builtin) open_builtin_picker(m, std::move(request));
+        else ui_pick(m, std::move(request));
         return;
     }
     const std::string title = std::string("Select ") + (source.label[0] ? source.label : "game image");
@@ -3351,8 +3356,8 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // its own under the Browse button (the tabbed dashboard). It is the Disc
     // Selection list, so the Serial rows above and the number on the Browse
     // button follow it.
-    if (disc_verdict && launcher_model_dashboard_tabbed(m))
-        draw_disc_selector(m, th, availw, true);
+    if (disc_verdict && (m->rom_sources || launcher_model_dashboard_tabbed(m)))
+        draw_disc_selector(m, th, availw, launcher_model_dashboard_tabbed(m));
     // Additional content is optional and distinct from the image PLAY boots.
     // Keep its smaller control on the same card, directly below game browsing.
     if (m->import_dlc_cb) {

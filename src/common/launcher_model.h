@@ -1728,7 +1728,7 @@ void launcher_model_finish_setup(LauncherModel* m);
 
 // ---- skip-on-boot (footer switch + confirm modal) ----
 void launcher_model_request_skip_toggle(LauncherModel* m); // opens modal when enabling
-void launcher_model_skip_confirm(LauncherModel* m, int source);
+void launcher_model_skip_confirm(LauncherModel* m);
 void launcher_model_skip_cancel(LauncherModel* m);
 
 // ---- rebind capture (player buttons) ----
