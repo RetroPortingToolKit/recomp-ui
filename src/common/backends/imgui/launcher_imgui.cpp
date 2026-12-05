@@ -2815,7 +2815,8 @@ static void request_system_media(LauncherModel* m, bool folder) {
 
 static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float width) {
     if(m->channel_grid_art) {
-        channel_grid_art(width,px(120));
+        if(g_boxart.id) hero_boxart_centered(g_boxart,120.0f,width);
+        else channel_grid_art(width,px(120));
         ImGui::Dummy(ImVec2(0,px(16)));
     }
     ImGui::TextColored(col(th.accent),"%s",m->system_media_title);
