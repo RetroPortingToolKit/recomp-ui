@@ -2912,11 +2912,6 @@ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int sour
         if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
             request_save_import_picker(m, source, true);
     }
-    int valid_files = 0, only_file = 0;
-    for (int i = 0; i < preview.file_count; ++i)
-        if (preview.files[i].valid) { ++valid_files; only_file = preview.files[i].number; }
-    if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_READY && valid_files == 1)
-        m->save_import_file[source] = only_file;
     ImGui::EndDisabled();
     if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID && preview.status_text[0]) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
@@ -2931,8 +2926,6 @@ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int sour
     }
     if (m->save_import_reveal && m->save_import_source == source &&
         !provider_job_pending() && !m->save_import_request) {
-        if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_READY)
-            launcher_model_save_import_request_confirm(m);
         ImGui::SetScrollFromPosY(import_top, 0.0f);
         m->save_import_reveal = false;
     }
@@ -2963,7 +2956,7 @@ static void draw_save_import_confirm(LauncherModel* m) {
                     std::snprintf(fallback, sizeof(fallback), "File %d", file.number);
                     if (ImGui::RadioButton(file.label[0] ? file.label : fallback,
                             m->save_import_file[m->save_import_source] == file.number))
-                        launcher_model_save_import_select_file(m, file.number);
+                        launcher_model_save_import_select_file(m, m->save_import_source, file.number);
                     ImGui::EndDisabled();
                     if (file.summary[0]) ImGui::TextWrapped("%s", file.summary);
                     ImGui::PopID();
@@ -2983,7 +2976,7 @@ static void draw_save_import_confirm(LauncherModel* m) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!m->save_import_confirm_file);
             if (ImGui::Button(preview.target_exists ? "Replace Save" : "Import Save", ImVec2(px(150), 0))) {
-                if (!launcher_model_save_import_confirm(m))
+                if (!launcher_model_save_import_confirm(m, m->save_import_source))
                     std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s", "The save preview changed. Choose the source file again.");
                 launcher_model_save_import_cancel(m);
                 ImGui::CloseCurrentPopup();
@@ -3023,12 +3016,6 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
         if (!launcher_model_rom_source_get(m, i, &sources[i])) {
             std::snprintf(sources[i].label, sizeof(sources[i].label), "Game %d", i + 1);
             sources[i].status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
-        }
-        if (sources[i].primary && sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED &&
-            launcher_model_rom_has_fingerprint(m) && !launcher_model_rom_verified(m)) {
-            sources[i].status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
-            std::snprintf(sources[i].status_text, sizeof(sources[i].status_text), "%s",
-                m->rom_detail[0] ? m->rom_detail : "The primary game image could not be verified.");
         }
         labels[i] = sources[i].label[0] ? sources[i].label : "Game image";
         dots[i] = sources[i].status != RECOMP_LAUNCHER_ROM_SOURCE_MISSING;
@@ -18319,6 +18306,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         /* finish() joins before model/provider access, returning the borrowed
          * ctx to the UI. A queued close wins even when commit succeeded. */
         if (save_import.job.finish()) {
+            launcher_model_save_import_finished(m, save_import.source, save_import.job.result() != 0);
             std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s",
                           save_import.job.result() ? "" : save_import.job.error());
             if (launcher_debug_active())

@@ -323,13 +323,13 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             m->rom_source_selected = source;
         else fprintf(stderr, "[dbg] Save source selection refused\n");
     } else if (strncmp(c, "import-save-file:", 17) == 0) {
-        if (!launcher_model_save_import_select_file(m, atoi(c + 17)))
+        if (!launcher_model_save_import_select_file(m, m->rom_source_selected, atoi(c + 17)))
             fprintf(stderr, "[dbg] Save file selection refused\n");
     } else if (strcmp(c, "import-save-review") == 0) {
-        if (!launcher_model_save_import_request_confirm(m))
+        if (!launcher_model_save_import_request_confirm(m, m->rom_source_selected))
             fprintf(stderr, "[dbg] Save import review refused\n");
     } else if (strcmp(c, "import-save-confirm") == 0) {
-        if (!launcher_model_save_import_request_confirm(m) || !launcher_model_save_import_confirm(m))
+        if (!launcher_model_save_import_request_confirm(m, m->rom_source_selected) || !launcher_model_save_import_confirm(m, m->rom_source_selected))
             fprintf(stderr, "[dbg] Save import confirmation refused\n");
     } else if (strcmp(c, "import-save-cancel") == 0) {
         launcher_model_save_import_cancel(m);

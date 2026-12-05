@@ -948,8 +948,9 @@ void launcher_model_set_rom_source(LauncherModel* m, int index, const char* path
 bool launcher_model_save_import_get(const LauncherModel* m, int source, RecompLauncherCSaveImportPreview* out);
 void launcher_model_save_import_preview(LauncherModel* m, int source, const char* path);
 bool launcher_model_save_import_select_file(LauncherModel* m, int file);
-bool launcher_model_save_import_request_confirm(LauncherModel* m);
-bool launcher_model_save_import_confirm(LauncherModel* m);
+bool launcher_model_save_import_request_confirm(LauncherModel* m, int source);
+bool launcher_model_save_import_confirm(LauncherModel* m, int source);
+void launcher_model_save_import_finished(LauncherModel* m, int source, bool success);
 void launcher_model_save_import_cancel(LauncherModel* m);
 // Optional pack import. Uses the host callback; never changes ROM/disc state.
 // Cancellation (NULL/empty path) is inert; a failed import keeps the last pack.
@@ -1727,7 +1728,7 @@ void launcher_model_finish_setup(LauncherModel* m);
 
 // ---- skip-on-boot (footer switch + confirm modal) ----
 void launcher_model_request_skip_toggle(LauncherModel* m); // opens modal when enabling
-void launcher_model_skip_confirm(LauncherModel* m);
+void launcher_model_skip_confirm(LauncherModel* m, int source);
 void launcher_model_skip_cancel(LauncherModel* m);
 
 // ---- rebind capture (player buttons) ----

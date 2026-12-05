@@ -1954,6 +1954,12 @@ bool launcher_model_rom_source_get(const LauncherModel* m, int index, RecompLaun
     out->path[sizeof(out->path) - 1] = 0;
     out->status_text[sizeof(out->status_text) - 1] = 0;
     out->boxart_path[sizeof(out->boxart_path) - 1] = 0;
+    if (out->primary && out->status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED &&
+        launcher_model_rom_has_fingerprint(m) && !launcher_model_rom_verified(m)) {
+        out->status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
+        safe_copy(out->status_text, sizeof(out->status_text),
+            m->rom_detail[0] ? m->rom_detail : "The primary game image could not be verified.");
+    }
     return out->status >= RECOMP_LAUNCHER_ROM_SOURCE_MISSING && out->status <= RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
 }
 
@@ -2027,14 +2033,14 @@ void launcher_model_save_import_preview(LauncherModel* m, int source, const char
     m->save_import_request = 1;
 }
 
-bool launcher_model_save_import_select_file(LauncherModel* m, int number) {
+bool launcher_model_save_import_select_file(LauncherModel* m, int source, int number) {
     RecompLauncherCSaveImportPreview preview;
     if (!m || m->save_import_request ||
-        !launcher_model_save_import_get(m, m->rom_source_selected, &preview) ||
+        !launcher_model_save_import_get(m, source, &preview) ||
         preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return false;
     for (int i = 0; i < preview.file_count; ++i) {
         if (preview.files[i].number == number && preview.files[i].valid) {
-            m->save_import_file[m->rom_source_selected] = number;
+            m->save_import_file[source] = number;
             if (m->save_import_confirm_open) m->save_import_confirm_file = number;
             return true;
         }
@@ -2042,17 +2048,17 @@ bool launcher_model_save_import_select_file(LauncherModel* m, int number) {
     return false;
 }
 
-bool launcher_model_save_import_request_confirm(LauncherModel* m) {
+bool launcher_model_save_import_request_confirm(LauncherModel* m, int source) {
     RecompLauncherCSaveImportPreview preview;
     if (!m || m->in_session || m->setup_preparing || launcher_model_launch_announced(m) || m->save_import_request ||
-        !launcher_model_save_import_get(m, m->rom_source_selected, &preview) ||
+        !launcher_model_save_import_get(m, source, &preview) ||
         preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return false;
-    const int number = m->save_import_file[m->rom_source_selected];
+    const int number = m->save_import_file[source];
     bool any_valid = false;
     for (int i = 0; i < preview.file_count; ++i) {
         any_valid |= preview.files[i].valid != 0;
         if (preview.files[i].number == number && preview.files[i].valid) {
-            m->save_import_source = m->rom_source_selected;
+            m->save_import_source = source;
             m->save_import_confirm_file = number;
             safe_copy(m->save_import_path, sizeof(m->save_import_path), preview.path);
             m->save_import_confirm_open = true;
@@ -2061,7 +2067,7 @@ bool launcher_model_save_import_request_confirm(LauncherModel* m) {
         }
     }
     if (!number && any_valid) {
-        m->save_import_source = m->rom_source_selected;
+        m->save_import_source = source;
         m->save_import_confirm_file = 0;
         safe_copy(m->save_import_path, sizeof(m->save_import_path), preview.path);
         m->save_import_confirm_open = true;
@@ -2071,19 +2077,31 @@ bool launcher_model_save_import_request_confirm(LauncherModel* m) {
     return false;
 }
 
-bool launcher_model_save_import_confirm(LauncherModel* m) {
+bool launcher_model_save_import_confirm(LauncherModel* m, int source) {
     RecompLauncherCSaveImportPreview preview;
-    if (!m || !m->save_import_confirm_open || !m->save_import_confirm_file || m->rom_source_selected < 0 ||
-        m->rom_source_selected >= RECOMP_LAUNCHER_MAX_ROM_SOURCES ||
-        m->save_import_source != m->rom_source_selected ||
-        m->save_import_confirm_file != m->save_import_file[m->rom_source_selected] ||
+    if (!m || !m->save_import_confirm_open || !m->save_import_confirm_file || source < 0 ||
+        source >= RECOMP_LAUNCHER_MAX_ROM_SOURCES ||
+        m->save_import_source != source ||
+        m->save_import_confirm_file != m->save_import_file[source] ||
         !launcher_model_save_import_get(m, m->save_import_source, &preview) ||
         strcmp(preview.path, m->save_import_path) != 0 ||
-        !launcher_model_save_import_request_confirm(m)) return false;
+        !launcher_model_save_import_request_confirm(m, source)) return false;
     m->save_import_confirm_open = false;
     m->save_import_request = 2;
     m->save_import_reveal = true;
     return true;
+}
+
+void launcher_model_save_import_finished(LauncherModel* m, int source, bool success) {
+    RecompLauncherCSaveImportPreview preview;
+    if (!success || !launcher_model_save_import_get(m, source, &preview) ||
+        preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return;
+    int valid = 0, only = 0;
+    for (int i = 0; i < preview.file_count; ++i)
+        if (preview.files[i].valid) { ++valid; only = preview.files[i].number; }
+    if (valid == 1) launcher_model_save_import_select_file(m, source, only);
+    if (m->save_import_reveal && m->save_import_source == source)
+        launcher_model_save_import_request_confirm(m, source);
 }
 
 void launcher_model_save_import_cancel(LauncherModel* m) {
