@@ -1355,6 +1355,7 @@ typedef struct RecompLauncherCCustomContentType {
     char file_patterns[128];
     char file_description[128];
     int directory; /* 1 selects a folder; 0 selects a file. */
+    int review_only; /* Optional: begin a host review without an initial source picker. */
 } RecompLauncherCCustomContentType;
 
 typedef struct RecompLauncherCCustomContentEntry {
@@ -1389,6 +1390,7 @@ typedef struct RecompLauncherCCustomContentStatus {
 typedef enum RecompLauncherCCustomContentFieldType {
     RECOMP_CONTENT_FIELD_TEXT = 0,
     RECOMP_CONTENT_FIELD_CHOICE = 1,
+    RECOMP_CONTENT_FIELD_FILE = 2,
 } RecompLauncherCCustomContentFieldType;
 
 typedef struct RecompLauncherCCustomContentField {
@@ -1398,6 +1400,10 @@ typedef struct RecompLauncherCCustomContentField {
     char value[256];
     int type; /* RecompLauncherCCustomContentFieldType */
     int option_count; /* CHOICE only; review_option_get copies each option. */
+    /* FILE only. TEXT/CHOICE continue to use value unchanged. */
+    char path[RECOMP_LAUNCHER_CONTENT_PATH_MAX];
+    char file_patterns[128];
+    char file_description[128];
 } RecompLauncherCCustomContentField;
 
 typedef struct RecompLauncherCCustomContentOption {
@@ -1408,6 +1414,7 @@ typedef struct RecompLauncherCCustomContentOption {
 typedef struct RecompLauncherCCustomContentValue {
     char id[RECOMP_LAUNCHER_CONTENT_ID_MAX];
     char value[256];
+    char path[RECOMP_LAUNCHER_CONTENT_PATH_MAX]; /* FILE only */
 } RecompLauncherCCustomContentValue;
 
 typedef struct RecompLauncherCCustomContentProvider {
@@ -1457,6 +1464,9 @@ typedef struct RecompLauncherCCustomContentProvider {
     int (*review_cancel)(void* ctx);
     /* Explicit user removal; host protects bundled content and validates paths. */
     int (*remove_entry)(void* ctx, const char* entry_id);
+    /* Optional cheap UI-thread query after SUCCEEDED. Refreshes the selected
+     * image through ordinary fingerprinting; never bypasses launch checks. */
+    int (*resolve_image)(void* ctx, char* out, size_t capacity);
 } RecompLauncherCCustomContentProvider;
 
 /* Copy live choices so import refreshes never invalidate UI-owned strings. */

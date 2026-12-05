@@ -86,6 +86,15 @@ static int full_choice(void* ctx, int index, RecompLauncherCMusicChoice* out) {
 }
 #define FULL(field) (strlen(field) == sizeof(field) - 1)
 
+static int file_type_count(void* ctx) { (void)ctx; return 1; }
+static int review_only_type(void* ctx, int index, RecompLauncherCCustomContentType* out) {
+    (void)ctx; if(index) return 0; memset(out,0,sizeof(*out));
+    snprintf(out->id,sizeof(out->id),"%s","console-inputs");out->review_only=1;return 1;
+}
+static int resolved_image(void* ctx,char* out,size_t capacity) {
+    (void)ctx;snprintf(out,capacity,"%s","prepared-profile.json");return 1;
+}
+
 static int review_count(void* ctx) { return ((FakeContent*)ctx)->field_count; }
 static int review_field(void* ctx, int index, RecompLauncherCCustomContentField* out) {
     FakeContent* f = (FakeContent*)ctx;
@@ -309,6 +318,28 @@ int main(void) {
     assert(!launcher_model_custom_content_review_submit(&m));
     assert(launcher_model_custom_content_review_cancel(&m));
     assert(!m.content_review_fields && !m.content_review_values);
+
+    /* File review preserves paths independently of short text values. A
+     * completed host import refreshes normal verification, never bypasses it. */
+    p.type_count=file_type_count;p.type_get=review_only_type;p.resolve_image=resolved_image;
+    f.field_count=1;memset(&f.fields[0],0,sizeof(f.fields[0]));
+    snprintf(f.fields[0].id,sizeof(f.fields[0].id),"%s","original");
+    f.fields[0].type=RECOMP_CONTENT_FIELD_FILE;
+    memset(f.fields[0].path,'a',600);f.fields[0].path[600]=0;
+    assert(launcher_model_custom_content_import(&m,"console-inputs","",""));
+    f.status.state=RECOMP_CONTENT_NEEDS_INPUT;launcher_model_custom_content_poll(&m);
+    assert(m.content_review_initialized && strlen(m.content_review_values[0].path)==600);
+    snprintf(m.content_review_values[0].path,sizeof(m.content_review_values[0].path),"%s","original.bin");
+    assert(launcher_model_custom_content_review_submit(&m));
+    assert(!strcmp(f.submitted[0].path,"original.bin"));
+    m.disc_selection_locked=true;
+    f.status.state=RECOMP_CONTENT_SUCCEEDED;launcher_model_custom_content_poll(&m);
+    assert(strstr(m.rom_full,"prepared-profile.json"));
+    assert(m.disc_selection_locked);
+    launcher_model_set_rom(&m,"unselected.json");
+    assert(strstr(m.rom_full,"prepared-profile.json"));
+    assert(!launcher_model_can_launch(&m));
+    p.type_get=NULL; /* Retain the pre-existing no-type-get check below. */
 
     /* Rows read through the model are always terminated. */
     RecompLauncherCCustomContentType full_t;
