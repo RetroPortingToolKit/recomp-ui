@@ -947,7 +947,7 @@ bool launcher_model_rom_sources_ready(const LauncherModel* m);
 void launcher_model_set_rom_source(LauncherModel* m, int index, const char* path);
 bool launcher_model_save_import_get(const LauncherModel* m, int source, RecompLauncherCSaveImportPreview* out);
 void launcher_model_save_import_preview(LauncherModel* m, int source, const char* path);
-bool launcher_model_save_import_select_file(LauncherModel* m, int file);
+bool launcher_model_save_import_select_file(LauncherModel* m, int source, int file);
 bool launcher_model_save_import_request_confirm(LauncherModel* m, int source);
 bool launcher_model_save_import_confirm(LauncherModel* m, int source);
 void launcher_model_save_import_finished(LauncherModel* m, int source, bool success);
