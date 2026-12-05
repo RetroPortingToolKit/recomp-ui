@@ -334,7 +334,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     } else if (strcmp(c, "import-save-cancel") == 0) {
         launcher_model_save_import_cancel(m);
     } else if (strcmp(c, "wait-ready") == 0) {
-        if (m->setup_preparing) --g_cmd_index;
+        if (m->setup_preparing || launcher_model_custom_content_busy(m)) --g_cmd_index;
     } else if (strncmp(c, "player:", 7) == 0) {
         // Select which player the Controller view configures. Clamp to the
         // launcher's real player range (N64 profiles run up to 4) instead of

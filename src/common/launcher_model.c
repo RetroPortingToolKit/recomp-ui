@@ -2393,7 +2393,14 @@ void launcher_model_custom_content_poll(LauncherModel* m) {
             char path[RECOMP_LAUNCHER_CONTENT_PATH_MAX] = {0};
             if (m->custom_content->resolve_image(m->custom_content->ctx, path, sizeof(path))) {
                 path[sizeof(path)-1] = 0;
-                if (path[0]) launcher_model_set_rom(m, path);
+                if (path[0]) {
+                    /* A host-resolved import may replace a picker-locked
+                     * profile. Keep the lock for ordinary user selections. */
+                    const bool locked = m->disc_selection_locked;
+                    m->disc_selection_locked = false;
+                    launcher_model_set_rom(m, path);
+                    m->disc_selection_locked = locked;
+                }
             }
         }
     }

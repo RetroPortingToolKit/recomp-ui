@@ -332,7 +332,11 @@ int main(void) {
     snprintf(m.content_review_values[0].path,sizeof(m.content_review_values[0].path),"%s","original.bin");
     assert(launcher_model_custom_content_review_submit(&m));
     assert(!strcmp(f.submitted[0].path,"original.bin"));
+    m.disc_selection_locked=true;
     f.status.state=RECOMP_CONTENT_SUCCEEDED;launcher_model_custom_content_poll(&m);
+    assert(strstr(m.rom_full,"prepared-profile.json"));
+    assert(m.disc_selection_locked);
+    launcher_model_set_rom(&m,"unselected.json");
     assert(strstr(m.rom_full,"prepared-profile.json"));
     assert(!launcher_model_can_launch(&m));
     p.type_get=NULL; /* Retain the pre-existing no-type-get check below. */
