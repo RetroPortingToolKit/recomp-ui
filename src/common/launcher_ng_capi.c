@@ -222,7 +222,7 @@ static int run_launcher(SDL_Window* borrowed_window,
     /* Same icon the host's game window carries — see GameInfo.window_icon_path.
      * Applied before the model is built so the window is never briefly shown
      * under the placeholder icon. */
-    launcher_platform_set_icon(&plat, game ? game->window_icon_path : NULL);
+    if (!borrowed_window) launcher_platform_set_icon(&plat, game ? game->window_icon_path : NULL);
 
     /* In session the host seeded *io from the RUNNING game, which can be
      * ahead of the file: fullscreen and volume hotkeys, a config.local.ini

@@ -468,7 +468,7 @@ int         g_pad_count = 0;
 // PLAY button. See the arming note in the event loop.
 static bool s_pad_nav_armed = false;
 
-char        g_pick_buf[512] = {};    // ROM picker result
+char        g_pick_buf[1024] = {};    // ROM picker result
 
 /* ---------------------------------------------------------------------------
  * File pickers: ONE entry point, and a fallback nothing can bypass.
@@ -2953,7 +2953,7 @@ static void draw_save_import_confirm(LauncherModel* m) {
                     ImGui::PushID(file.number);
                     ImGui::BeginDisabled(!file.valid);
                     char fallback[32];
-                    std::snprintf(fallback, sizeof(fallback), "File %d", file.number);
+                    std::snprintf(fallback, sizeof(fallback), "Save %d", file.number);
                     if (ImGui::RadioButton(file.label[0] ? file.label : fallback,
                             m->save_import_file[m->save_import_source] == file.number))
                         launcher_model_save_import_select_file(m, m->save_import_source, file.number);
@@ -2966,8 +2966,8 @@ static void draw_save_import_confirm(LauncherModel* m) {
             ImGui::TextWrapped(m->save_import_confirm_file ? "Use this save for %s?" : "Choose a saved file for %s.",
                 source.label[0] ? source.label : "this game");
             ImGui::TextWrapped("%s", preview.target_exists
-                ? "This replaces this game's saved progress. The other game is unchanged."
-                : "The other game's saved progress is unchanged.");
+                ? "This replaces the selected destination save. Other saved progress is preserved."
+                : "Other saved progress is preserved.");
             ImGui::Spacing();
             if (ImGui::Button(ui_text("Cancel"), ImVec2(px(120), 0))) {
                 launcher_model_save_import_cancel(m);
@@ -2990,6 +2990,14 @@ static void draw_save_import_confirm(LauncherModel* m) {
 static void request_rom_source_picker(LauncherModel* m, int index, bool builtin) {
     RecompLauncherCRomSource source{};
     if (!launcher_model_rom_source_get(m, index, &source)) return;
+    if (source.primary) {
+        const SystemProfile* profile = (const SystemProfile*)m->profile;
+        const RomFilterSpec filter = active_rom_filter(m, profile);
+        const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+        const std::string title = std::string("Select ") + noun + (m->import_sbi_cb ? " / SBI" : "");
+        request_rom_picker(m, title.c_str(), filter.patterns, filter.pattern_count, filter.desc, builtin);
+        return;
+    }
     const std::string title = std::string("Select ") + (source.label[0] ? source.label : "game image");
     PickRequest request = rom_pick_request(m, title.c_str(), source.patterns,
         source.num_patterns, source.filter_desc, false);
@@ -3044,7 +3052,14 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
     const float art_h = std::min(px(320.0f), g_game_visible_h - reserve);
     if (art_h >= px(save_import ? 64.0f : 96.0f)) {
         const auto& texture = artwork.empty() && source.primary ? g_boxart : g_source_boxart;
-        hero_boxart_centered(texture, art_h / px(1.0f), width);
+        if (source.primary && m->profile && m->profile->verify.mode == 1) {
+            const ImVec2 corner = ImGui::GetCursorPos(), screen = ImGui::GetCursorScreenPos();
+            draw_artwork_gallery(m, art_h, width);
+            if (cover_applies(m)) {
+                draw_cover_line(th, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), screen.x, screen.x + width);
+                draw_cover_buttons(m, th, corner, width);
+            }
+        } else hero_boxart_centered(texture, art_h / px(1.0f), width);
         ImGui::Dummy(ImVec2(0, px(10)));
     }
     const LngColor status_colour = source.status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? th.good :
@@ -3059,7 +3074,10 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
     ImGui::Dummy(ImVec2(0, px(10)));
     ImGui::BeginDisabled(m->in_session || m->setup_preparing);
     const float clear_w = px(70.0f), gap = px(8.0f);
-    if (ImGui::Button(ui_text("Browse For ROM"), ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
+    const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+    char browse_label[128];
+    std::snprintf(browse_label, sizeof(browse_label), "%s %s", ui_text("Browse For"), ui_text(noun));
+    if (ImGui::Button(browse_label, ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
         request_rom_source_picker(m, m->rom_source_selected, false);
     ImGui::SameLine(0, gap);
     ImGui::BeginDisabled(!source.path[0]);
@@ -3078,10 +3096,7 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
     }
     if (m->setup_error[0]) ImGui::TextWrapped("%s", m->setup_error);
     draw_save_import(m, th, m->rom_source_selected, width);
-    if (!m->save_imports && source.primary && (m->saves_supported || m->password_save_path || m->password_sram_path)) {
-        ImGui::Separator();
-        draw_save_row(m, th);
-    }
+
 }
 
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
@@ -3095,16 +3110,19 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     }
     if (m->rom_sources) {
         draw_rom_sources(m, th, availw);
-        end_panel();
-        return;
+        RecompLauncherCRomSource selected{};
+        if (!launcher_model_rom_source_get(m, m->rom_source_selected, &selected) || !selected.primary) {
+            end_panel(); return;
+        }
     }
+    const bool disc_verdict = m->profile && m->profile->verify.mode == 1;
+    if (!m->rom_sources) {
     const ImVec2 corner = ImGui::GetCursorPos();
     const ImVec2 corner_screen = ImGui::GetCursorScreenPos();
 
     // Verify module: verify.mode==1 systems (PSX) render a disc-verdict block
     // (icon + Serial/Region/ISO checklist) here instead of the CRC/SHA line;
     // mode==0 systems (SNES/cart) keep the CRC/SHA line exactly as before.
-    const bool disc_verdict = m->profile && m->profile->verify.mode == 1;
     const bool linked_ps2 = m->profile && m->profile->id && !strcmp(m->profile->id,"ps2");
 
     // Box art on top (centered), everything else BELOW it. Height is derived
@@ -3327,6 +3345,8 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
 
     } else ImGui::TextDisabled("%s", ui_text("This disc was chosen before the game started. To change it, quit and start again."));
 
+    } // Original single-source artwork, metadata and picker.
+
     // Disc to boot: which image of a multi-disc set PLAY boots, in an inset of
     // its own under the Browse button (the tabbed dashboard). It is the Disc
     // Selection list, so the Serial rows above and the number on the Browse
@@ -3422,7 +3442,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // Content lives in draw_save_row() (the Save module's shared row-drawer,
     // also used standalone by panel_save's own card — see below); folding it
     // in here, uncarded, is what preserves today's exact GAME-card layout.
-    if (m->saves_supported || m->password_save_path || m->password_sram_path) {
+    if (!m->save_imports && (m->saves_supported || m->password_save_path || m->password_sram_path)) {
         ImGui::Dummy(ImVec2(0, px(8)));
         ImGui::PushStyleColor(ImGuiCol_Separator, col(th.border));
         ImGui::Separator();

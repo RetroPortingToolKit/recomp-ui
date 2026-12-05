@@ -666,7 +666,7 @@ typedef struct {
     const struct SystemProfile* profile;
 
     bool     rom_present;
-    char     rom_full[512];          // absolute path (what we hand to the game)
+    char     rom_full[1024];          // absolute path (what we hand to the game)
     char     rom_sha1_hex[41];       // complete stock-image identity
     char     rom_file[128];          // basename for display, e.g. "mmx.sfc"
     char     rom_size[48];           // "1.50 MB"
@@ -697,7 +697,7 @@ typedef struct {
     // path lives here and shadows discs[i].path. Only the SELECTED slot's
     // path is persisted (settings disc path + disc_index), so an override on
     // an unselected slot is deliberately not remembered across runs.
-    char     disc_path_override[LNG_MAX_DISCS][512];
+    char     disc_path_override[LNG_MAX_DISCS][1024];
     // Formatted "Disc N" fallback text for a host that supplied no label.
     // One slot per disc rather than one shared buffer, so a caller may hold
     // two rows' labels at once (the combo does: preview plus the row it is

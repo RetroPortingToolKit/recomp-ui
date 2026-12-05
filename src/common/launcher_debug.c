@@ -396,7 +396,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         }
     } else if (strncmp(c, "size:", 5) == 0) {
         int w = 0, h = 0;
-        if (sscanf(c + 5, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+        if (!p->borrowed_window && sscanf(c + 5, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
             SDL_SetWindowSize(p->window, w, h);
             launcher_platform_refresh_metrics(p);
         }

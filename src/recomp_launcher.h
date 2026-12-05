@@ -2132,7 +2132,6 @@ typedef struct RecompLauncherCRomSourceProvider {
 } RecompLauncherCRomSourceProvider;
 
 #define RECOMP_LAUNCHER_HAS_SAVE_IMPORTS 1
-#define RECOMP_LAUNCHER_MAX_SAVE_IMPORT_FILES 3
 enum {
     RECOMP_LAUNCHER_SAVE_IMPORT_EMPTY = 0,
     RECOMP_LAUNCHER_SAVE_IMPORT_INVALID = 1,
@@ -2140,7 +2139,7 @@ enum {
     RECOMP_LAUNCHER_SAVE_IMPORT_DONE = 3
 };
 typedef struct RecompLauncherCSaveImportFile {
-    int number;                 /* source game's native file number, 1..3 */
+    int number;                 /* positive host-defined native source number */
     int valid;
     char label[128];
     char summary[256];
@@ -2148,11 +2147,11 @@ typedef struct RecompLauncherCSaveImportFile {
 typedef struct RecompLauncherCSaveImportPreview {
     int available;              /* this ROM source supports native import */
     int state;
-    int target_exists;          /* destination is this game's project File 1 */
+    int target_exists;          /* destination saved progress already exists */
     char path[1024];
     char status_text[512];
     int file_count;
-    RecompLauncherCSaveImportFile files[RECOMP_LAUNCHER_MAX_SAVE_IMPORT_FILES];
+    const RecompLauncherCSaveImportFile* files; /* host-owned span of file_count entries */
     const char* const* patterns;
     int num_patterns;
     const char* filter_desc;
@@ -2163,9 +2162,11 @@ typedef struct RecompLauncherCSaveImportPreview {
  * launcher's existing owned preparation worker, with all other provider
  * access excluded until it joins. preview with an empty path clears only the
  * cached picker selection. preview never changes native progress;
- * commit revalidates and changes only this game's project File 1. A started
+ * commit revalidates and changes only the declared destination save. A started
  * commit must finish its transaction even if the player closes the window.
- * The provider and borrowed filter strings outlive the launcher call. */
+ * The provider and borrowed filter strings outlive the launcher call. The files
+ * span remains valid until the next preview/commit begins; release all views
+ * before starting that worker. Labels and summaries are NUL-terminated. */
 typedef struct RecompLauncherCSaveImportProvider {
     void* ctx;
     int (*get)(void* ctx, int source, RecompLauncherCSaveImportPreview* out);

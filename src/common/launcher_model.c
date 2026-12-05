@@ -1997,19 +1997,16 @@ bool launcher_model_save_import_get(const LauncherModel* m, int source, RecompLa
         source < 0 || source >= launcher_model_rom_source_count(m)) return false;
     memset(out, 0, sizeof(*out));
     if (!provider->get(provider->ctx, source, out) || !out->available ||
-        out->file_count < 0 || out->file_count > RECOMP_LAUNCHER_MAX_SAVE_IMPORT_FILES ||
+        out->file_count < 0 || (out->file_count && !out->files) ||
         out->state < RECOMP_LAUNCHER_SAVE_IMPORT_EMPTY || out->state > RECOMP_LAUNCHER_SAVE_IMPORT_DONE) return false;
     out->path[sizeof(out->path) - 1] = 0;
     out->status_text[sizeof(out->status_text) - 1] = 0;
     if (out->state == RECOMP_LAUNCHER_SAVE_IMPORT_READY && !out->path[0]) return false;
-    unsigned numbers = 0;
     for (int i = 0; i < out->file_count; ++i) {
-        RecompLauncherCSaveImportFile* file = &out->files[i];
-        if (file->number < 1 || file->number > RECOMP_LAUNCHER_MAX_SAVE_IMPORT_FILES ||
-            (numbers & (1u << file->number))) return false;
-        numbers |= 1u << file->number;
-        file->label[sizeof(file->label) - 1] = 0;
-        file->summary[sizeof(file->summary) - 1] = 0;
+        const RecompLauncherCSaveImportFile* file = &out->files[i];
+        if (file->number < 1 || !memchr(file->label, 0, sizeof(file->label)) ||
+            !memchr(file->summary, 0, sizeof(file->summary))) return false;
+        for (int j = 0; j < i; ++j) if (out->files[j].number == file->number) return false;
     }
     return true;
 }

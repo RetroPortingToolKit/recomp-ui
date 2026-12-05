@@ -181,7 +181,7 @@ bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
         return false;
     }
     p->borrowed_subsystems = missing;
-    set_gl_attributes();
+    /* The host retains process GL attributes for this borrowed window. */
     p->gl = SDL_GL_CreateContext(window);
     if (!p->gl || !SDL_GL_MakeCurrent(window, p->gl)) {
         fprintf(stderr, "[launcher] SDL GL attachment failed: %s\n", SDL_GetError());
@@ -334,7 +334,6 @@ void launcher_platform_close(LauncherPlatform* p) {
             SDL_GL_MakeCurrent(p->window, NULL);
         if (p->gl) SDL_GL_DestroyContext(p->gl);
         if (p->borrowed_subsystems) SDL_QuitSubSystem(p->borrowed_subsystems);
-        SDL_GL_ResetAttributes();
         SDL_zerop(p);
         return;
     }
