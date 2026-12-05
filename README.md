@@ -148,7 +148,8 @@ sets `RECOMP_UI_SDL3=ON` or supplies the ecosystem-level
 and the definitions produced on the target.
 
 `CONSOLE` is required and selects the runtime asset manifest for that target:
-`psx`, `snes`, `n64`, `nes`, `gba`, `genesis`, `gb`, or `gbc`. Common fonts
+The supported IDs are listed in `src/consoles/` and `cmake/recomp_ui_assets.cmake`,
+including `3ds` and `psvita`. Common fonts
 and launcher chrome are always included; controller, brand, memory-card, and
 cartridge art comes only from the selected console family. `CONSOLE all` is
 reserved for targets that intentionally switch between multiple console
@@ -872,3 +873,5 @@ Matthew Stanley.
 
 Bundled third-party code (Dear ImGui, stb, tinyfiledialogs) retains its own
 licenses under `src/third_party/`.
+
+Custom-content hosts can opt into `review_only` types and `RECOMP_CONTENT_FIELD_FILE` review rows for native file selection. File rows use the appended `path` fields; existing text/choice values are unchanged. An optional `resolve_image` callback refreshes the selected image after a successful import through normal verification. Existing hosts leave these additions zero and require no adapter changes.

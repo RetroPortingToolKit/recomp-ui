@@ -15341,6 +15341,11 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
  * conversion is possible. The title is collected before any files are written. */
 static void content_pick(LauncherModel* m,
                          const RecompLauncherCCustomContentType& type) {
+    if (type.review_only) {
+        launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
+        launcher_model_custom_content_import(m, type.id, "", "");
+        return;
+    }
     PickRequest request;
     request.mode = type.directory ? PickMode::Folder : PickMode::OpenFile;
     request.title = type.directory ? "Import custom content folder"
@@ -15492,6 +15497,35 @@ static void draw_content_review(LauncherModel* m, const LauncherTheme& th) {
             }
             if (row) ImGui::EndTable();
             ImGui::PopStyleVar();
+        } else if (field.type == RECOMP_CONTENT_FIELD_FILE) {
+            ImGui::TextWrapped("%s", field.label[0] ? field.label : field.id);
+            ImGui::SetNextItemWidth(std::max(px(100), std::min(ImGui::GetContentRegionAvail().x-px(100),px(520))));
+            ImGui::InputText("##review_path", edit.path, sizeof(edit.path));
+            ImGui::SameLine();
+            if (ImGui::Button(ui_text("Browse..."))) {
+                PickRequest pick; pick.mode=PickMode::OpenFile; pick.title=field.label;
+                pick.description=field.file_description;
+                std::string patterns=field.file_patterns;
+                while (!patterns.empty()) {
+                    auto comma=patterns.find(',');
+                    pick.patterns.push_back(patterns.substr(0,comma));
+                    if (comma==std::string::npos) break;
+                    patterns.erase(0,comma+1);
+                }
+                const std::string id=field.id;
+                pick.on_pick=[m,id](const char* path) {
+                    if (!path) return;
+                    for (int n=0;n<m->content_review_count;++n) {
+                        auto& value=m->content_review_values[n];
+                        if (id!=value.id) continue;
+                        if (std::strlen(path)>=sizeof(value.path)) {
+                            std::snprintf(m->content_error,sizeof(m->content_error),"%s","The selected path is too long.");
+                            return;
+                        }
+                        std::snprintf(value.path,sizeof(value.path),"%s",path); return;
+                    }
+                }; ui_pick(m,std::move(pick));
+            }
         } else {
             ImGui::TextWrapped("%s", field.label[0] ? field.label : field.id);
             ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, px(620)));

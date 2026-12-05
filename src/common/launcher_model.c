@@ -2342,8 +2342,11 @@ static void content_review_load(LauncherModel* m) {
         f->label[sizeof(f->label) - 1] = '\0';
         f->description[sizeof(f->description) - 1] = '\0';
         f->value[sizeof(f->value) - 1] = '\0';
+        f->path[sizeof(f->path) - 1] = '\0';
+        f->file_patterns[sizeof(f->file_patterns) - 1] = '\0';
+        f->file_description[sizeof(f->file_description) - 1] = '\0';
         if (!f->id[0] ||
-            (f->type != RECOMP_CONTENT_FIELD_TEXT && f->type != RECOMP_CONTENT_FIELD_CHOICE) ||
+            (f->type != RECOMP_CONTENT_FIELD_TEXT && f->type != RECOMP_CONTENT_FIELD_CHOICE && f->type != RECOMP_CONTENT_FIELD_FILE) ||
             (f->type == RECOMP_CONTENT_FIELD_CHOICE &&
              (f->option_count <= 0 || !p->review_option_get))) {
             safe_copy(m->content_error, sizeof(m->content_error),
@@ -2359,6 +2362,7 @@ static void content_review_load(LauncherModel* m) {
         }
         safe_copy(m->content_review_values[i].id, sizeof(m->content_review_values[i].id), f->id);
         safe_copy(m->content_review_values[i].value, sizeof(m->content_review_values[i].value), f->value);
+        safe_copy(m->content_review_values[i].path, sizeof(m->content_review_values[i].path), f->path);
     }
     m->content_review_count = count;
     m->content_review_initialized = true;
@@ -2385,6 +2389,13 @@ void launcher_model_custom_content_poll(LauncherModel* m) {
     if (previous_state != status.state) {
         content_review_reset(m);
         if (status.state == RECOMP_CONTENT_NEEDS_INPUT) content_review_load(m);
+        if (status.state == RECOMP_CONTENT_SUCCEEDED && m->custom_content->resolve_image) {
+            char path[RECOMP_LAUNCHER_CONTENT_PATH_MAX] = {0};
+            if (m->custom_content->resolve_image(m->custom_content->ctx, path, sizeof(path))) {
+                path[sizeof(path)-1] = 0;
+                if (path[0]) launcher_model_set_rom(m, path);
+            }
+        }
     }
 }
 
@@ -2435,15 +2446,26 @@ bool launcher_model_custom_content_import(LauncherModel* m, const char* type_id,
                       : "Wait for the current import to finish.");
         return false;
     }
+    bool review_only = false;
+    if (type_id && p->type_count && p->type_get) {
+        const int count = p->type_count(p->ctx);
+        for (int i=0; i<count; ++i) {
+            RecompLauncherCCustomContentType type = {0};
+            if (p->type_get(p->ctx, i, &type)) {
+                type.id[sizeof(type.id)-1] = 0;
+                if (!strcmp(type.id,type_id)) { review_only = type.review_only != 0; break; }
+            }
+        }
+    }
     if (!p->import_start || !p->import_status || !type_id || !type_id[0] ||
-        !source_path || !source_path[0]) {
+        ((!source_path || !source_path[0]) && !review_only)) {
         safe_copy(m->content_error, sizeof(m->content_error),
                   "Choose a supported file or folder to import.");
         return false;
     }
     m->content_error[0] = '\0';
     content_review_reset(m);
-    if (!p->import_start(p->ctx, type_id, source_path,
+    if (!p->import_start(p->ctx, type_id, source_path ? source_path : "",
                           launcher_model_rom_path(m),
                           display_name ? display_name : "")) {
         content_note_error(m, "The importer could not start.");
