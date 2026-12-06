@@ -1,6 +1,6 @@
 #include "launcher_mod_integer.h"
 #include "launcher_mod_text.h"
-// launcher_imgui.cpp — Dear ImGui (MIT) backend for the next-gen launcher.
+// launcher_imgui.cpp â€” Dear ImGui (MIT) backend for the next-gen launcher.
 //
 // Draws the shared LauncherModel with Dear ImGui + SDL3 + OpenGL3, at parity
 // with the shipping legacy MMX launcher (box art, controller art, and all
@@ -83,7 +83,7 @@ extern "C" void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hoo
 // ImGui copy via recomp_ui.cmake HOST_IMGUI (e.g. gb-recompiled vendors 1.90.4;
 // an rt64 host links 1.90.x). Map the few 1.91-renamed identifiers this file
 // uses onto their 1.90 spellings so the same source compiles against either.
-// (ConfigNavCursorVisibleAlways has no 1.90 equivalent — it is #if-guarded at
+// (ConfigNavCursorVisibleAlways has no 1.90 equivalent â€” it is #if-guarded at
 // its use site.)
 #if !defined(IMGUI_VERSION_NUM) || IMGUI_VERSION_NUM < 19100
   #ifndef ImGuiChildFlags_Borders
@@ -225,8 +225,8 @@ namespace {
 // ImGui coordinates are DPI-independent: the platform layer reports the window
 // in LOGICAL units and the GL backend applies DisplayFramebufferScale when it
 // submits vertices to the (Retina/HiDPI) drawable. Where the OS has no
-// point/pixel split of its own (Windows, X11) that split is synthesized —
-// see apply_logical_display below — so this holds on every platform.
+// point/pixel split of its own (Windows, X11) that split is synthesized â€”
+// see apply_logical_display below â€” so this holds on every platform.
 // Scaling widget geometry here too would DOUBLE every size on HiDPI (and make
 // labels collide with their controls), so keep all layout tokens logical.
 // Font SIZES are logical too; only their raster density follows the display
@@ -239,7 +239,7 @@ ImVec4 col(const LngColor& c) { return ImVec4(c.r, c.g, c.b, c.a); }
  *
  * The platform layer hands us a logical size and a pixel size (see
  * launcher_platform_refresh_metrics). Where SDL reports no point/pixel split
- * of its own — Windows, X11 — it synthesizes one from the display scale, and
+ * of its own â€” Windows, X11 â€” it synthesizes one from the display scale, and
  * p->input_scale is then the number of SDL window coordinates per logical
  * unit. Everything below is a no-op at input_scale 1.0, which is every
  * platform that carries its density in the pixel size (macOS retina, Wayland).
@@ -279,7 +279,7 @@ void scale_mouse_event(SDL_Event& e, float coords) {
 }
 
 /* True where the SDL backend re-asserts the cursor from the global mouse
- * state every frame (the same driver whitelist it uses). Elsewhere — Wayland —
+ * state every frame (the same driver whitelist it uses). Elsewhere â€” Wayland â€”
  * there is no global cursor and motion events are the only source, so asking
  * for one would pin the pointer to the window origin. */
 bool sdl_has_global_mouse(void) {
@@ -293,8 +293,8 @@ bool sdl_has_global_mouse(void) {
 
 /* Install the logical coordinate space for the frame about to be built.
  *
- * Runs after the SDL backend's NewFrame — which fills io.DisplaySize with the
- * WINDOW size and queues an unscaled cursor position — and before
+ * Runs after the SDL backend's NewFrame â€” which fills io.DisplaySize with the
+ * WINDOW size and queues an unscaled cursor position â€” and before
  * ImGui::NewFrame(), so the values here are the ones that take effect. The GL
  * backend multiplies DisplaySize by FramebufferScale for its viewport and
  * scissor rects, which is what turns a logical-sized layout into a
@@ -447,14 +447,14 @@ struct ArtworkGallery {
     }
 } g_artwork;
 
-// Optional platform wordmark (SystemProfile.wordmark_image) — rendered in the
+// Optional platform wordmark (SystemProfile.wordmark_image) â€” rendered in the
 // header instead of the platform text when the asset is present. Absent => text.
 LauncherTexture g_wordmark;
 // N64 Transfer Pak cartridge art, indexed by host cart_kind: [0] empty/unknown
 // (gray GB shell), [1] red, [2] blue, [3] yellow, [4] green. Loaded only for a
 // tpak game; real GB cart PNGs from the legacy launchers (assets/consoles/n64).
 LauncherTexture g_cart[5];
-// Disc-verdict icons (verify.mode==1 systems, e.g. PSX) — keyed by
+// Disc-verdict icons (verify.mode==1 systems, e.g. PSX) â€” keyed by
 // VerifyResult.verdict (0 none,1 ok,2 warn,3 bad); see draw_verdict_block().
 LauncherTexture g_verdict_ok, g_verdict_warn, g_verdict_bad, g_verdict_none;
 ImTextureID tid(const LauncherTexture& t) { return (ImTextureID)(intptr_t)t.id; }
@@ -1057,7 +1057,7 @@ static void draw_standalone_builtin_rom_picker(LauncherModel* m,
 }
 
 // Context flag the dashboard composer sets just before invoking the "game"
-// panel's registered draw() — the LauncherPanelDrawFn signature (Model*,
+// panel's registered draw() â€” the LauncherPanelDrawFn signature (Model*,
 // const Theme*) has no room for the layout-context fill_h flag that
 // draw_game_panel needs (fill the column height in the wide 2-column
 // dashboard vs hug its content in the narrow stacked layout). Same pattern as
@@ -1067,7 +1067,7 @@ bool g_game_fill_h = false;
 // Using a card's previous content height would keep hidden artwork from ever
 // returning when the user makes the window larger again.
 float g_game_visible_h = 0.0f;
-// SAVE (memory-card) fill-height: multitap (3+) only — cards stretch in a
+// SAVE (memory-card) fill-height: multitap (3+) only â€” cards stretch in a
 // reserved band under a scrolling controller stack. 2P hugs content; edge
 // inset comes from Child WindowPadding (same top/bottom as other panels).
 bool g_save_fill_h = false;
@@ -1076,7 +1076,7 @@ bool g_save_fill_h = false;
 // Resolve `id` against a SystemProfile's NULL-terminated composition array:
 // the panel must both be LISTED (this system composes it at all) and
 // AVAILABLE (this game instance offers it) to be drawn. Returns nullptr
-// otherwise — the caller simply skips that slot.
+// otherwise â€” the caller simply skips that slot.
 const LauncherPanel* find_composed(const char* const* ids, const char* id, LauncherModel* m) {
     if (!ids || !id) return nullptr;
     for (int i = 0; ids[i]; ++i) {
@@ -1103,7 +1103,7 @@ const LauncherPanel* find_composed(const char* const* ids, const char* id, Launc
  * and the next frame rebuilds fonts once (apply_scale). One hitch per new
  * emoji, then never again. Where no provider exists (no FreeType, a console
  * port) registration fails, nothing is substituted, and the outline glyphs
- * draw exactly as before — that is the fallback. */
+ * draw exactly as before â€” that is the fallback. */
 struct EmojiSprite {
     std::string seq;
     ImWchar     cp;
@@ -1468,7 +1468,7 @@ static void emoji_atlas_reserve(ImFontAtlas* atlas, ImFont* font, float body) {
     g_emoji_font = font;
     if (px != g_emoji_px) {
         /* Rendered at another size: re-render in place. The codepoints must
-         * stay put — an input box may be holding them mid-edit. */
+         * stay put â€” an input box may be holding them mid-edit. */
         g_emoji_px = px;
         /* A bigger px is a bigger sprite, so the byte budget is re-measured
          * from scratch here: a cache that fit at 16px may not at 64. Sprites
@@ -1558,7 +1558,7 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
     ImFontConfig cfg; cfg.OversampleH = 2; cfg.OversampleV = 2;
     // Glyph SIZES stay logical (the layout is DPI-independent); only the
     // raster density follows the display, so text is sharp rather than a
-    // magnified 100% atlas. Style is not re-scaled either — the frame is,
+    // magnified 100% atlas. Style is not re-scaled either â€” the frame is,
     // via io.DisplayFramebufferScale (see apply_logical_display).
     const float density = (scale > 0.0f) ? scale : 1.0f;
     set_raster_density(cfg, density);
@@ -1592,7 +1592,7 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
         }
     }
 
-    // Symbol / emoji fallbacks (kick 🥾, lock 🔒, etc.). Outline fonts only —
+    // Symbol / emoji fallbacks (kick ðŸ¥¾, lock ðŸ”’, etc.). Outline fonts only â€”
     // CBDT color emoji (Noto Color Emoji) is not supported by stb_truetype.
     static const ImWchar kSymbolRanges[] = {
         0x2000, 0x206F,   // General Punctuation
@@ -1607,10 +1607,10 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
     };
 #ifdef IMGUI_USE_WCHAR32
     static const ImWchar kEmojiRanges[] = {
-        0x1F300, 0x1F5FF, // Misc Symbols and Pictographs (incl. 🔒)
+        0x1F300, 0x1F5FF, // Misc Symbols and Pictographs (incl. ðŸ”’)
         0x1F600, 0x1F64F, // Emoticons
         0x1F680, 0x1F6FF, // Transport and Map
-        0x1F900, 0x1F9FF, // Supplemental Symbols and Pictographs (incl. 🥾)
+        0x1F900, 0x1F9FF, // Supplemental Symbols and Pictographs (incl. ðŸ¥¾)
         0,
     };
     merge_font_if_present(symbols_font_path, body, density, kSymbolRanges);
@@ -1622,7 +1622,7 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
     /* Color emoji sprites ride in the same atlas as custom glyphs. They stay
      * at LOGICAL resolution: a custom atlas rect draws at its texel size, so
      * rendering them denser would make them bigger, not sharper. Correct size,
-     * a little soft on a HiDPI display — the one thing density cannot fix. */
+     * a little soft on a HiDPI display â€” the one thing density cannot fix. */
     emoji_atlas_reserve(io.Fonts, base_font, body);
     io.Fonts->Build();
     emoji_atlas_blit(io.Fonts);
@@ -1750,7 +1750,7 @@ void draw_crt_background(ImVec2 origin, ImVec2 size) {
         }
     }
 
-    // scanlines over everything, very subtle — only for CRT-style themes (the PSX
+    // scanlines over everything, very subtle â€” only for CRT-style themes (the PSX
     // theme sets scanlines = 0 for a flat, disc-era look).
     if (th.scanlines) {
         ImDrawList* fg = ImGui::GetForegroundDrawList();
@@ -1804,15 +1804,15 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
 }
 // The primary neon CTA (PLAY): glow + violet gradient + play triangle. Fully
 // custom-drawn over an InvisibleButton so it looks nothing like a stock button.
-// `arrow` draws the ▶. PLAY wants it; a primary action that is not "start the
-// game" does not -- an Automatch button that already carries ⚡ would show two
+// `arrow` draws the â–¶. PLAY wants it; a primary action that is not "start the
+// game" does not -- an Automatch button that already carries âš¡ would show two
 // glyphs arguing about what it does.
 bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = true,
               bool arrow = true) {
     const LauncherTheme& th = *g_th;
     ImVec2 p = ImGui::GetCursorScreenPos();
     // EnableNav is REQUIRED: ImGui::InvisibleButton() adds ImGuiItemFlags_NoNav by
-    // default, which silently excludes the CTA from gamepad/keyboard nav — that was
+    // default, which silently excludes the CTA from gamepad/keyboard nav â€” that was
     // why PLAY could never be focused at runtime (only via boot SetItemDefaultFocus)
     // while normal widgets (Skip, Settings) always could.
     if (!enabled) ImGui::BeginDisabled();
@@ -1833,14 +1833,14 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     grad_rect(dl, mn, mx, r, top, bot);
     dl->AddRect(mn, mx, enabled ? imcol(th.accent, hov ? 0.9f : 0.5f) : imcol(th.border),
                 r, 0, px(1.0f));  // crisp edge
-    // InvisibleButton draws no nav highlight itself — paint the cyan focus ring
+    // InvisibleButton draws no nav highlight itself â€” paint the cyan focus ring
     // when nav-focused so the CTA reads as selectable via controller/keyboard.
     if (foc) {
         ImVec2 om = ImVec2(mn.x - px(2), mn.y - px(2)), ox = ImVec2(mx.x + px(2), mx.y + px(2));
         dl->AddRect(om, ox, imcol(th.focus_ring), r + px(2), 0, px(th.focus_ring_width));
     }
 
-    // centered "▶ label"
+    // centered "â–¶ label"
     float th_h = ImGui::GetTextLineHeight();
     float tw = ImGui::CalcTextSize(label).x;
     float tri = arrow ? px(11.0f) : 0.0f, gap = arrow ? px(10.0f) : 0.0f;
@@ -1856,13 +1856,13 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 }
 
 // Uppercase section eyebrow with letter-spacing + a short accent tick, e.g.
-//   ▎ CONTROLLERS   — encodes "this is a section header", arcade panel style.
+//   â–Ž CONTROLLERS   â€” encodes "this is a section header", arcade panel style.
 void eyebrow_tracked(const char* s) {
     const LauncherTheme& th = *g_th;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = ImGui::GetTextLineHeight();
-    // accent tick (secondary accent — section headings read in the theme's
+    // accent tick (secondary accent â€” section headings read in the theme's
     // heading color, distinct from the primary CTA on dual-accent themes)
     dl->AddRectFilled(ImVec2(p.x, p.y + h*0.12f), ImVec2(p.x + px(3.0f), p.y + h*0.9f),
                       imcol(th.accent2), px(1.5f));
@@ -1889,7 +1889,7 @@ void image_fit(const LauncherTexture& t, float box_w, float box_h) {
 
 // Like image_fit, but horizontally centers the FITTED image within avail_w.
 // image_fit alone centers on the box width, so a near-square art (the N64 pad)
-// fit into a landscape box draws narrow and sits left-of-center — this offsets
+// fit into a landscape box draws narrow and sits left-of-center â€” this offsets
 // by the real fitted width instead.
 void image_fit_centered(const LauncherTexture& t, float box_w, float box_h, float avail_w) {
     float fitted_w = px(box_w);
@@ -1911,7 +1911,7 @@ bool begin_panel(const char* id, float logical_w = 0.0f, bool fill_h = false,
                  bool no_scroll = false) {
     ImGuiChildFlags flags = ImGuiChildFlags_Borders;
     if (!fill_h) flags |= ImGuiChildFlags_AutoResizeY;
-    // A fill-height card (e.g. GAME) must SCROLL when the window is too short —
+    // A fill-height card (e.g. GAME) must SCROLL when the window is too short â€”
     // otherwise its folded-in content (SAVES) clips out of reach. Only the
     // fixed-size settings cards, which are sized to fit, suppress the scrollbar
     // (no_scroll) to avoid a stray bar. Content-hugging cards (AutoResizeY) never
@@ -1957,7 +1957,7 @@ void kv_row(const char* k, const char* v, const LauncherTheme& th,
 }
 
 // Key/value row, drawn full width: muted label column, value, and an optional
-// right-aligned badge. No wrapping — the row owns the whole panel width, so
+// right-aligned badge. No wrapping â€” the row owns the whole panel width, so
 // long values (CRC/SHA) have room instead of being clipped or char-wrapped.
 void kv(const char* k, const char* v, const LauncherTheme& th,
         const char* badge = nullptr, bool good = true) {
@@ -1975,7 +1975,7 @@ void kv(const char* k, const char* v, const LauncherTheme& th,
     }
 }
 // `total_w` > 0 stretches the value field so the whole widget measures exactly
-// that — which is what lets a right-anchored stepper line its LEFT edge up
+// that â€” which is what lets a right-anchored stepper line its LEFT edge up
 // with the dropdowns above it instead of floating a few pixels inside them.
 // 0 keeps the natural width every other caller has always had.
 void stepper(const char* id, int value, const char* suffix, int* out_delta,
@@ -2004,7 +2004,7 @@ void stepper(const char* id, int value, const char* suffix, int* out_delta,
 
 // "Label ......... [control]" row: label baseline-aligned to the control.
 // col_w > 0 reserves a FIXED label column so the control starts at the same x
-// on every row — the caller passes the widest label's width (+gap) to line all
+// on every row â€” the caller passes the widest label's width (+gap) to line all
 // the controls up into a clean grid. col_w == 0 keeps the legacy flow layout
 // (control hugs the label with a fixed gap).
 void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
@@ -2013,14 +2013,14 @@ void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
     ImGui::TextColored(col(th.text_muted), "%s", ui_text(text));
     if (col_w > 0.0f) {
         ImGui::SameLine(0.0f, 0.0f);
-        ImGui::SetCursorPosX(x0 + col_w);          // fixed label column → controls align
+        ImGui::SetCursorPosX(x0 + col_w);          // fixed label column â†’ controls align
     } else {
         ImGui::SameLine(0.0f, px(th.spacing_md));  // flow from label width (no fixed-x overlap)
     }
 }
 
 /*
- * "Label ....................... [control]" — the label at the card's left
+ * "Label ....................... [control]" â€” the label at the card's left
  * edge, the control pushed out to its RIGHT edge.
  *
  * The settings cards used to align on the LEFT of the control column
@@ -2144,7 +2144,7 @@ float settings_cycle_w(const LauncherModel* m, const char* row_label,
 /*
  * False while the window is too narrow to run DISPLAY and AUDIO side by side,
  * so the settings cards stack in one column. draw_settings sets it each frame;
- * the card drawers read it, because a STACKED card must hug its content — the
+ * the card drawers read it, because a STACKED card must hug its content â€” the
  * legacy fixed band exists only to make two side-by-side cards the same
  * height, and pinning it in one column leaves a tall empty region under a
  * short card.
@@ -2260,7 +2260,7 @@ void row_run_ahead(LauncherModel* m, const LauncherTheme& th) {
 }
 
 // ---- views -----------------------------------------------------------------
-// Box art, centered, framed. No neon glow — the art is photographic content and
+// Box art, centered, framed. No neon glow â€” the art is photographic content and
 // a violet halo around it reads as a bug, not a design. Glow is reserved for
 // the PLAY CTA, where it means "this is the action".
 void hero_boxart_centered(const LauncherTexture& t, float box_h, float avail_w) {
@@ -2279,7 +2279,7 @@ void hero_boxart_centered(const LauncherTexture& t, float box_h, float avail_w) 
         dl->AddRect(mn, mx, imcol(th.border), px(4.0f), 0, px(1.0f));
         ImGui::Dummy(ImVec2(iw, ih));
     } else {
-        // No box art was supplied for this game — draw a tasteful SNES-cartridge
+        // No box art was supplied for this game â€” draw a tasteful SNES-cartridge
         // placeholder so the GAME card never shows dead space. Game-agnostic: any
         // title that declares no boxart.tga gets this instead of an empty slot.
         float iw = bh * 0.72f;               // match a box-art portrait aspect
@@ -2398,7 +2398,7 @@ void draw_disc_selector(LauncherModel* m, const LauncherTheme& th, float availw,
 // Disc-verdict block (verify.mode==1 systems, e.g. PSX): a verdict icon +
 // headline, followed by a Serial/Region/ISO-header checklist. Replaces the
 // CRC/SHA "verified" line that mode==0 (cart/ROM-hash) systems draw instead
-// (see draw_game_panel) — same slot in the card, different module. Reads
+// (see draw_game_panel) â€” same slot in the card, different module. Reads
 // m->verify, populated by launcher_model_set_rom()/run_verify() in
 // launcher_model.c (real probe when the SystemProfile has one, a synthesized
 // placeholder verdict otherwise).
@@ -2431,7 +2431,7 @@ void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
         v.verdict == 3   ? "Disc verification failed" :
                            "Disc not recognized";
     const char* headline_text = ui_text(headline);
-    // th has no dedicated "bad"/error slot (only good/warn) — reuse warn for
+    // th has no dedicated "bad"/error slot (only good/warn) â€” reuse warn for
     // the warn AND none cases (both are cautionary, matching the ROM-hash
     // line's existing amber-for-"not recognized" convention) and fall back to
     // a plain red only for the explicit "bad" verdict. Pending = muted.
@@ -2459,7 +2459,7 @@ void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
     ImGui::Dummy(ImVec2(0, px(8)));
 
     // Disc Selection: which image of a multi-disc set Play boots. It sits
-    // ABOVE the identity checklist on purpose — Serial / Region / ISO header
+    // ABOVE the identity checklist on purpose â€” Serial / Region / ISO header
     // describe the SELECTED disc (each disc of a set carries its own serial),
     // so the control that decides which disc that is has to read first.
     // Single-disc titles never compose this. The tabbed dashboard has the
@@ -2847,6 +2847,35 @@ static void draw_system_media_keys(LauncherModel* m, const LauncherTheme& th) {
     if(!required)ImGui::TreePop();
 }
 
+static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float availw) {
+    // Additional content is optional and distinct from the image PLAY boots.
+    // Keep its smaller control on the same card, directly below game browsing.
+    if (m->import_dlc_cb) {
+        ImGui::Dummy(ImVec2(0, px(8)));
+        ImGui::Separator();
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("DLC (optional)"));
+        ImGui::BeginDisabled(m->setup_preparing);
+        if (ImGui::Button(ui_text("Add DLC pack..."), ImVec2(availw, px(28))))
+            request_dlc_picker(m);
+        ImGui::EndDisabled();
+        if (m->dlc_path[0]) {
+            const char* filename = m->dlc_path;
+            for (const char* p = filename; *p; ++p)
+                if (*p == '/' || *p == '\\') filename = p + 1;
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+            ImGui::TextColored(col(th.text_muted), "%s", filename);
+            ImGui::PopTextWrapPos();
+        }
+        if (m->dlc_status[0]) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+            ImGui::TextColored(col(m->dlc_failed ? th.warn : th.text_muted),
+                               "%s", m->dlc_status);
+            ImGui::PopTextWrapPos();
+        }
+    }
+
+}
+
 static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float width) {
     if(m->channel_grid_art || (m->system_media_keys_required && g_boxart.id)) {
         if(g_boxart.id) hero_boxart_centered(g_boxart,120.0f,width);
@@ -2874,6 +2903,7 @@ static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float w
     if(ImGui::Button(import_label,ImVec2(width,px(34))))
         request_system_media(m,false);
     if(m->system_media_keys_required) {
+        draw_dlc_import(m,th,width);
         if(m->system_media_folders && ImGui::TreeNode("Advanced: original system data")) {
             ImGui::TextWrapped("Use an original console backup or extracted system folder. Matching console keys must be beside nand.bin or included in its footer. Existing profiles and saves are preserved.");
             if(ImGui::Button("Import system backup...",ImVec2(width,px(34))))request_system_media(m,false,true);
@@ -3293,7 +3323,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     }
     ImGui::Dummy(ImVec2(0, px(10)));
 
-    // Metadata a PLAYER cares about — just Region + File. The "is my ROM good?"
+    // Metadata a PLAYER cares about â€” just Region + File. The "is my ROM good?"
     // question is answered by the ROM-verified line above; raw size and CRC/SHA
     // digests are developer noise, so they're not shown.
     if (ImGui::BeginTable("meta", 2, ImGuiTableFlags_SizingStretchProp)) {
@@ -3301,7 +3331,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
         // The disc-verdict block already reports Region in its checklist, so
         // don't repeat it here. Otherwise show Region only when the host gave
-        // one — an empty value would render a bare "Region" label with nothing
+        // one â€” an empty value would render a bare "Region" label with nothing
         // beside it, which reads as a bug.
         if (!disc_verdict && m->region[0])
             kv_row("Region", m->region, th, false, false);
@@ -3310,8 +3340,8 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     }
     ImGui::Dummy(ImVec2(0, px(12)));
     // "Browse For Disc 2", not "Change Disc": on a multi-disc set the button
-    // does not swap which disc the game is on — the Disc Selection dropdown
-    // above does that — it re-points the SELECTED disc at a file on this
+    // does not swap which disc the game is on â€” the Disc Selection dropdown
+    // above does that â€” it re-points the SELECTED disc at a file on this
     // machine. Naming the disc number is what keeps those two apart. A
     // single-image title has nothing to number, so it reads "Browse For Disc"
     // ("Browse For ROM" on cartridge consoles, from the profile's rom_noun).
@@ -3331,7 +3361,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         std::strncat(change_label, " / SBI", sizeof(change_label) - std::strlen(change_label) - 1);
     if (ImGui::Button(change_label, ImVec2(availw, px(34)))) {
         // Native file dialog filter comes from the active console's
-        // SystemProfile.rom_filter — never a hardcoded per-system set. Every
+        // SystemProfile.rom_filter â€” never a hardcoded per-system set. Every
         // shipped profile supplies one; the fallback is console-NEUTRAL (all
         // files, titled with this console's own rom_noun) so a profile that
         // forgets rom_filter degrades to "any file" rather than prompting for
@@ -3390,31 +3420,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // button follow it.
     if (disc_verdict && (m->rom_sources || launcher_model_dashboard_tabbed(m)))
         draw_disc_selector(m, th, availw, launcher_model_dashboard_tabbed(m));
-    // Additional content is optional and distinct from the image PLAY boots.
-    // Keep its smaller control on the same card, directly below game browsing.
-    if (m->import_dlc_cb) {
-        ImGui::Dummy(ImVec2(0, px(8)));
-        ImGui::Separator();
-        ImGui::TextColored(col(th.text_muted), "%s", ui_text("DLC (optional)"));
-        ImGui::BeginDisabled(m->setup_preparing);
-        if (ImGui::Button(ui_text("Add DLC pack..."), ImVec2(availw, px(28))))
-            request_dlc_picker(m);
-        ImGui::EndDisabled();
-        if (m->dlc_path[0]) {
-            const char* filename = m->dlc_path;
-            for (const char* p = filename; *p; ++p)
-                if (*p == '/' || *p == '\\') filename = p + 1;
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
-            ImGui::TextColored(col(th.text_muted), "%s", filename);
-            ImGui::PopTextWrapPos();
-        }
-        if (m->dlc_status[0]) {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
-            ImGui::TextColored(col(m->dlc_failed ? th.warn : th.text_muted),
-                               "%s", m->dlc_status);
-            ImGui::PopTextWrapPos();
-        }
-    }
+    draw_dlc_import(m,th,availw);
 
     // A required system file the host could not find (GameInfo.bios_name):
     // say so where the player is looking and point at Settings, which owns the
@@ -3442,7 +3448,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // converts the verified vanilla ROM into its MSU-1 streamed-audio variant.
     // Ported from the legacy launcher's dashboard "MSU-1 patch available" card
     // (snesrecomp/runner/src/launcher/launcher_gui.cpp: msu1_patch_available +
-    // do_patch()/patch_rom/skip_patch). "warn" amber styling — this is a
+    // do_patch()/patch_rom/skip_patch). "warn" amber styling â€” this is a
     // choice the player should notice, not a routine control.
     if (m->msu1_patch_available) {
         ImGui::Dummy(ImVec2(0, px(10)));
@@ -3475,9 +3481,9 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     }
 
     // SAVES lives in the GAME card as a compact row (no separate card / eyebrow).
-    // Present only for games with battery SRAM — data-driven, never by name.
+    // Present only for games with battery SRAM â€” data-driven, never by name.
     // Content lives in draw_save_row() (the Save module's shared row-drawer,
-    // also used standalone by panel_save's own card — see below); folding it
+    // also used standalone by panel_save's own card â€” see below); folding it
     // in here, uncarded, is what preserves today's exact GAME-card layout.
     if (!m->save_imports && (m->saves_supported || m->password_save_path || m->password_sram_path)) {
         ImGui::Dummy(ImVec2(0, px(8)));
@@ -3490,7 +3496,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     end_panel();
 }
 
-// Save module (docs/ARCHITECTURE.md): one reusable picker row — label + path +
+// Save module (docs/ARCHITECTURE.md): one reusable picker row â€” label + path +
 // Import/Clear. SAVE_SRAM and (until the block-grid UI lands) SAVE_MEMCARD
 // both render this same compact row: kind-switched data, one widget.
 void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
@@ -3509,7 +3515,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
         ImGui::TextUnformatted(label);
         ImGui::PopStyleColor();
         // Value sits right after the label's actual end with comfortable
-        // padding — a RELATIVE gap, not an absolute column, so a wider label
+        // padding â€” a RELATIVE gap, not an absolute column, so a wider label
         // ("Password") never clips under the value regardless of row indent.
         ImGui::SameLine(0.0f, px(th.spacing_lg));
         const float bw = px(84);
@@ -3546,7 +3552,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
 
     // Reflect the ACTUAL save file state, not just the configured path. Showing
     // the filename unconditionally made a present and an absent save look
-    // identical — so Clear (which correctly no-ops when there's nothing to
+    // identical â€” so Clear (which correctly no-ops when there's nothing to
     // delete) read as "broken". Stat the file each frame: show its size when it
     // exists, "no save yet" when it doesn't, and disable Clear when empty so the
     // button's effect is always visible.
@@ -3561,7 +3567,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     ImGui::SameLine(px(76));
     ImGui::AlignTextToFramePadding();
     if (has_save) {
-        // Just the file name (no size annotation) — right-elided with "…" so a
+        // Just the file name (no size annotation) â€” right-elided with "â€¦" so a
         // long name never runs under the Import/Clear buttons to its right.
         const float buttons_w = bw * 2 + px(th.spacing_sm);
         const float avail = ImGui::GetContentRegionAvail().x - buttons_w - px(th.spacing_md);
@@ -3571,7 +3577,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
             size_t n = strlen(base);
             while (n > 0) {
                 char tmp[132];
-                snprintf(tmp, sizeof tmp, "%.*s\xE2\x80\xA6", (int)n, base);  // "<head>…"
+                snprintf(tmp, sizeof tmp, "%.*s\xE2\x80\xA6", (int)n, base);  // "<head>â€¦"
                 if (ImGui::CalcTextSize(tmp).x <= avail) { snprintf(shown, sizeof shown, "%s", tmp); break; }
                 --n;
             }
@@ -3625,7 +3631,7 @@ static RuiPlayerTabsLook dash_tabs_look(const LauncherTheme& th) {
 // ---- Save module, SAVE_MEMCARD half (PSX) -----------------------------------
 // SAVE_SRAM keeps the compact row above, folded into the GAME card (SNES,
 // unchanged). SAVE_MEMCARD (PSX) is a standalone WIDE dashboard panel (see
-// kPanelsDashboardPsx in launcher_system.h): one sub-section per card slot —
+// kPanelsDashboardPsx in launcher_system.h): one sub-section per card slot â€”
 // icon + path picker (Browse/New) + a real 15-block usage grid, matching PS1
 // memory-card conventions (each card holds 15 save blocks).
 
@@ -3672,7 +3678,7 @@ static void memcard_browse_new(LauncherModel* m, const LauncherTheme& th, int sl
     }
     ImGui::SameLine(0, px(th.spacing_sm));
     if (ImGui::Button(ui_text("New"), ImVec2(bw, btn_h))) {
-        // "New" picks a DESTINATION (the file need not exist yet — a save
+        // "New" picks a DESTINATION (the file need not exist yet â€” a save
         // dialog, not the open dialog Browse uses), then writes a real,
         // freshly formatted blank 128KB card there and adopts it.
         ui_pick_save_file(m, "Create new memory card",
@@ -3716,7 +3722,7 @@ void draw_memcard_slot(LauncherModel* m, const LauncherTheme& th, int slot) {
     float img_h;
     if (g_save_fill_h) {
         const float avail_h = ImGui::GetContentRegionAvail().y;
-        // Grid + gap + Browse/New + bottom pad — keep buttons clear of the frame.
+        // Grid + gap + Browse/New + bottom pad â€” keep buttons clear of the frame.
         img_h = avail_h - px(110.0f);
         const float img_h_by_w = (0.50f * slotw) * (164.0f / 148.0f);  // cap width ~half
         if (img_h > img_h_by_w) img_h = img_h_by_w;
@@ -3738,7 +3744,7 @@ void draw_memcard_slot(LauncherModel* m, const LauncherTheme& th, int slot) {
     const float frame_h = ImGui::GetFrameHeight();
     const float line_h  = ImGui::GetTextLineHeight();
 
-    // Enabled toggle at the top of the right column — left-aligned at rc_x so
+    // Enabled toggle at the top of the right column â€” left-aligned at rc_x so
     // it lines up vertically with the card name and block count below it.
     {
         ImGui::SetCursorPos(ImVec2(rc_x, top_y));
@@ -3773,7 +3779,7 @@ void draw_memcard_slot(LauncherModel* m, const LauncherTheme& th, int slot) {
     // 15-block usage grid, full width under the image.
     memcard_block_strip(th, used);
 
-    // Gap above Browse/New only — bottom inset is Child WindowPadding (same as
+    // Gap above Browse/New only â€” bottom inset is Child WindowPadding (same as
     // the top). An extra bottom Dummy doubled the pad and looked top-heavy.
     static const char* kCardPatterns[] = { "*.mcd", "*.mcr", "*.mc" };
     const float cw = ImGui::GetContentRegionAvail().x;
@@ -3846,8 +3852,8 @@ static void draw_memcard_slot_wide(LauncherModel* m, const LauncherTheme& th, in
 }
 
 // Available whenever this system's SaveSpec says there's something to show:
-// SAVE_MEMCARD (PSX) always offers the panel — the memory-card slots exist
-// independent of whether the GAME itself also has legacy SRAM — while
+// SAVE_MEMCARD (PSX) always offers the panel â€” the memory-card slots exist
+// independent of whether the GAME itself also has legacy SRAM â€” while
 // SAVE_SRAM keeps the original per-GAME gate (sram_path != NULL) and
 // SAVE_NONE stays hidden.
 int avail_save(const LauncherModel* m) {
@@ -4036,7 +4042,7 @@ void panel_save_draw(LauncherModel* m, const LauncherTheme* th) {
         if (const int tabs = launcher_model_card_tabs(m)) {
             // Tabbed dashboard: a strip with one tab per card, and the open
             // tab's card under it. A tab carries the used count
-            // ("Card 1 · 3/15") and, as its dot, whether the card is enabled,
+            // ("Card 1 Â· 3/15") and, as its dot, whether the card is enabled,
             // so nobody has to open a tab to see either.
             const float avail = ImGui::GetContentRegionAvail().x;
             char text[2][48];
@@ -4121,7 +4127,7 @@ void panel_save_draw(LauncherModel* m, const LauncherTheme* th) {
 // Two surfaces, and the split IS the design (owner decision, 2026-09):
 //
 //   1. The pak-KIND picker sits on the player card itself, directly under that
-//      card's Configure button — one dropdown per controller the dashboard
+//      card's Configure button â€” one dropdown per controller the dashboard
 //      draws. A pak is a thing you put INTO a controller, so the choice belongs
 //      on that controller's card rather than in a panel of its own.
 //
@@ -4133,7 +4139,7 @@ void panel_save_draw(LauncherModel* m, const LauncherTheme* th) {
 //      None the panel does not compose at all (avail_tpak).
 //
 // The picker exists because the console's pads HAVE an accessory slot
-// (ControllerSpec.has_pak, resolved by launcher_model_pak_ports) — not because
+// (ControllerSpec.has_pak, resolved by launcher_model_pak_ports) â€” not because
 // a title declared tpak_slots. A host that reports 0 slots still shows four N64
 // players four pak pickers, because that is what the hardware is.
 //
@@ -4160,7 +4166,7 @@ static void pak_body_transfer(LauncherModel* m, const LauncherTheme& th, int por
 // the panel below, and the body that draws the kind's controls.
 //
 // ADDING A KIND IS ADDING A ROW plus its body function. Neither the dropdown
-// nor the mixed panel branches on a kind — they iterate this table — so neither
+// nor the mixed panel branches on a kind â€” they iterate this table â€” so neither
 // has to be rewritten to gain one. A row with a null body is a kind that needs
 // no controls (None), and it contributes no section to the panel.
 //
@@ -4193,7 +4199,7 @@ static int pak_kind_of(const LauncherModel* m, int port) {
 
 // The pak panel composes only while at least one player has picked a kind that
 // HAS controls. "Every player on None" therefore isn't an empty panel with a
-// heading and nothing under it — the panel is simply not in the layout, and
+// heading and nothing under it â€” the panel is simply not in the layout, and
 // draw_dashboard's gap before it goes with it.
 int avail_tpak(const LauncherModel* m) {
     // The pak cards ride the controller panel (draw_controllers_row: the
@@ -4392,7 +4398,7 @@ static void pak_body_transfer(LauncherModel* m, const LauncherTheme& th, int por
 }
 
 // "PLAYER 3 - TRANSFER PAK" for a section heading. eyebrow_tracked letter-spaces
-// BYTE by byte, so the separator and the label have to stay ASCII — an em dash
+// BYTE by byte, so the separator and the label have to stay ASCII â€” an em dash
 // would come out as two mojibake glyphs.
 static void pak_section_heading(int port, const char* kind_label) {
     char head[64];
@@ -4405,10 +4411,10 @@ static void pak_section_heading(int port, const char* kind_label) {
 
 // The MIXED pak panel: one CARD per player who has picked a kind, in player
 // order, each framed the same way a controller card is (begin_container +
-// begin_panel — bordered, content-hugging, its own eyebrow) rather than one
+// begin_panel â€” bordered, content-hugging, its own eyebrow) rather than one
 // shared panel with sections separated by a line. A player on None
-// contributes no card at all — switching one player back to None removes
-// just that card and the row reflows — and when nobody has a pak the panel
+// contributes no card at all â€” switching one player back to None removes
+// just that card and the row reflows â€” and when nobody has a pak the panel
 // never composes (avail_tpak), so the dashboard shows no empty card.
 //
 // Laid out with the SAME wrap rule as draw_controllers_row (gap, a preferred
@@ -4528,7 +4534,7 @@ void panel_tpak_draw(LauncherModel* m, const LauncherTheme* th) {
 
 // PSX-style pad-mode selector: Analog / D-Pad segmented row. Caller only draws
 // this when pad_mode_supported && pad_mode_selectable (a locked mode draws
-// nothing — there's nothing to pick). Hybrid is deliberately absent: it is a
+// nothing â€” there's nothing to pick). Hybrid is deliberately absent: it is a
 // mod-only mode a trusted game plugin requests at runtime, never a player
 // choice.
 struct PadModeOpt { int mode; const char* label; };
@@ -4559,7 +4565,7 @@ static int pad_mode_options(const LauncherModel* m, PadModeOpt* segs) {
     return n;
 }
 
-// Keyboard has no analog sticks — Analog is unavailable (PSX modes).
+// Keyboard has no analog sticks â€” Analog is unavailable (PSX modes).
 static bool pad_mode_keyboard_is_digital(const LauncherModel* m, int p) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     return m->s.player_src[p] == 1 &&
@@ -4925,7 +4931,7 @@ static int np_guess_local_seat(const LauncherModel* m) {
 }
 
 // The pad picture of a player card: PSX-style games swap analog/digital art
-// with the mode; consoles without a mode-swap art PAIR (SNES, and Genesis —
+// with the mode; consoles without a mode-swap art PAIR (SNES, and Genesis â€”
 // which has pad modes but a SINGLE pad image) always show the generic
 // g_pad. The swap only happens when the profile actually ships the pair.
 static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_seat) {
@@ -4933,7 +4939,7 @@ static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_sea
     const bool has_swap_art = aprof && aprof->controller.image_analog != nullptr;
     // The art follows the SELECTED mode. The Analog / D-Pad pair right
     // below this image is a two-state control with no other feedback, so
-    // the pad picture is the answer to "which did I just pick?" — leaving
+    // the pad picture is the answer to "which did I just pick?" â€” leaving
     // it on the DualShock while D-Pad is lit reads as a broken control.
     //
     // This deliberately replaces the earlier rule (art keyed only to a
@@ -4943,7 +4949,7 @@ static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_sea
     //
     // s.pad_mode already carries the locked value for a non-selectable
     // title (launcher_model_init), so a locked D-Pad game keeps exactly
-    // the art it showed before. Mode 2 is D-Pad; 1 Analog, 0 Hybrid — both
+    // the art it showed before. Mode 2 is D-Pad; 1 Analog, 0 Hybrid â€” both
     // of those are stick-bearing pads and keep the analog image. A console
     // with its own mode vocabulary (Genesis 3/6-Button) never reaches here:
     // it ships a single pad image, so has_swap_art is false.
@@ -5015,7 +5021,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     }
     ImGui::Dummy(ImVec2(0, px(4)));
     // Configure + connection status share ONE half/half row (Configure left,
-    // status right) so the card stays short — that keeps the memory cards below
+    // status right) so the card stays short â€” that keeps the memory cards below
     // it from being pushed off the bottom. (Analog-stick deadzone lives on the
     // Configure page's per-player Deadzone stepper, not on this card.)
     {
@@ -5039,7 +5045,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
 
     // Controller pak, directly under Configure (owner decision, 2026-09): the
     // accessory goes INTO this controller, so the pick belongs on this card.
-    // Present for every port whose pads have an accessory slot — on N64 that
+    // Present for every port whose pads have an accessory slot â€” on N64 that
     // is the hardware, not a title's declaration, so this does NOT depend on
     // the host declaring tpak_slots (launcher_model_pak_ports). Consoles whose
     // pads take no accessory report 0 ports and draw nothing here, so their
@@ -5399,9 +5405,9 @@ static void draw_dashboard_tabbed(LauncherModel* m, const LauncherTheme& th,
 }
 
 // The dashboard COMPOSES whichever panels this game's SystemProfile lists in
-// panels_dashboard — it does not hardcode a fixed set. GAME is always
+// panels_dashboard â€” it does not hardcode a fixed set. GAME is always
 // present; the side column stacks CONTROLLERS plus any optional modules
-// (SAVES only when the game has SRAM, folded into the GAME card — see
+// (SAVES only when the game has SRAM, folded into the GAME card â€” see
 // draw_save_row). A different system's profile simply contributes a
 // different panel list.
 void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
@@ -5412,7 +5418,7 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
     const LauncherPanel* save_p = find_composed(prof->panels_dashboard, "save", m);
     const LauncherPanel* tpak_p = find_composed(prof->panels_dashboard, "tpak", m);
     // Online identity: stacks directly under the controller card in the
-    // right column (double opt-in — see avail_identity).
+    // right column (double opt-in â€” see avail_identity).
     const LauncherPanel* ident_p =
         find_composed(prof->panels_dashboard, "identity", m);
 
@@ -5420,15 +5426,15 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
         const float gap = px(th.spacing_md);
         // When a WIDE panel (save) follows this row, the columns must hug
         // their own content (AutoResizeY) instead of stretching to fill the
-        // whole scrollable "body" — otherwise there's never any room left
+        // whole scrollable "body" â€” otherwise there's never any room left
         // below them and the WIDE panel silently draws off the bottom edge.
         // SNES's composition never lists "save" here (save_p == nullptr), so
         // it keeps the original fill-to-height columns byte-identical.
         //
         // The N64 pak panel used to need a branch of its own here for exactly
         // that reason (it was a full-width row under both columns). It is a
-        // SIDE panel now — it stacks inside the right column with the
-        // controller cards — so N64 takes the ordinary else-branch below and
+        // SIDE panel now â€” it stacks inside the right column with the
+        // controller cards â€” so N64 takes the ordinary else-branch below and
         // the fill-to-height columns are back for it too.
         const bool has_save = (save_p != nullptr);
         if (has_save && launcher_model_dashboard_tabbed(m)) {
@@ -5538,15 +5544,15 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
     }
 }
 
-// Trim a path from the LEFT to fit max_w, prefixing "…" so the meaningful tail
-// stays visible (e.g. "…\build\bin-x64-Release\msu"). Same idea as the old hash
+// Trim a path from the LEFT to fit max_w, prefixing "â€¦" so the meaningful tail
+// stays visible (e.g. "â€¦\build\bin-x64-Release\msu"). Same idea as the old hash
 // ellipsis.
 static const char* elide_left(const char* s, float max_w, char* out, size_t cap) {
     if (ImGui::CalcTextSize(s).x <= max_w) { snprintf(out, cap, "%s", s); return out; }
     size_t n = strlen(s);
     for (size_t start = 1; start < n; ++start) {
         char tmp[320];
-        snprintf(tmp, sizeof(tmp), "\xE2\x80\xA6%s", s + start);   // "…" + tail
+        snprintf(tmp, sizeof(tmp), "\xE2\x80\xA6%s", s + start);   // "â€¦" + tail
         if (ImGui::CalcTextSize(tmp).x <= max_w) { snprintf(out, cap, "%s", tmp); return out; }
     }
     snprintf(out, cap, "\xE2\x80\xA6");
@@ -5594,7 +5600,7 @@ static void draw_aspect_row(LauncherModel* m, const LauncherTheme& th) {
 // SNES (and any console leaving every has_* flag 0) takes the legacy-only
 // branch below and gets the fixed-band DISPLAY card. Fullscreen is NOT part
 // of this predicate: it is a universal row drawn on BOTH branches (the ABI's
-// has_fullscreen_toggle no longer gates anything — see recomp_launcher.h).
+// has_fullscreen_toggle no longer gates anything â€” see recomp_launcher.h).
 bool any_deep_display(const LauncherModel* m) {
     return m->has_window_size || launcher_model_renderer_offered(m) ||
            m->has_supersampling || m->has_automatic_quality ||
@@ -5614,7 +5620,7 @@ bool any_deep_display(const LauncherModel* m) {
 // Whether the DISPLAY card should grow to fit its content (AutoResizeY) rather
 // than sit at the legacy fixed band height. True for the deep PSX surface, and
 // also for a console that renders the extra widescreen-cells row (Genesis) once
-// widescreen is on — that row is a 4th line the 3-row fixed height would clip.
+// widescreen is on â€” that row is a 4th line the 3-row fixed height would clip.
 // Gated exactly like the row itself so the SNES legacy surface stays pinned to
 // the fixed height (byte-identical to before this console existed).
 bool video_card_grows(const LauncherModel* m) {
@@ -5854,8 +5860,8 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 launcher_model_toggle_vsync(m);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                 ImGui::SetTooltip(
-                    "On: the swap waits for the panel — no tearing.\n"
-                    "Off: swap immediately — lowest display latency, may "
+                    "On: the swap waits for the panel â€” no tearing.\n"
+                    "Off: swap immediately â€” lowest display latency, may "
                     "tear.\n\n"
                     "The runtime still paces frames to the console's own "
                     "rate either way, so Off does not run the game fast.");
@@ -5864,8 +5870,8 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         // that already fills to the card's right edge, so it flows from its
         // label rather than reserving a fixed control width.
         draw_shader_row(m, th);
-        // HD texture packs (NES module, Mesen hires.txt format): one line —
-        //   [x] HD texture pack   …folder tail   [Browse]
+        // HD texture packs (NES module, Mesen hires.txt format): one line â€”
+        //   [x] HD texture pack   â€¦folder tail   [Browse]
         // Mirrors the MSU-1 row in Audio (same enable + folder pattern).
         if (m->hdpack_supported) {
             bool on = m->s.hdpack_enabled != 0;
@@ -6015,7 +6021,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         }
     }
 
-    // Universal fullscreen row (every console — no longer gated on the
+    // Universal fullscreen row (every console â€” no longer gated on the
     // vestigial has_fullscreen_toggle). A tri-state dropdown, so Exclusive is
     // both reachable and visible without pressing through the other two.
     row_fullscreen(m, th);
@@ -6124,7 +6130,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     }
 
     // Scanlines: darken every other display line for a CRT look. Independent of
-    // the Screen model colour filter above — the two compose. The strength row
+    // the Screen model colour filter above â€” the two compose. The strength row
     // only appears once it is on.
     if (m->has_scanlines) {
         row_label("Scanlines", th);
@@ -6179,8 +6185,8 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
             ImGui::SetTooltip(
                 "VRR: software-paced presentation for variable-refresh displays.\n"
-                "On: the swap waits for the panel — no tearing.\n"
-                "Off: swap immediately — lowest display latency, may tear.\n"
+                "On: the swap waits for the panel â€” no tearing.\n"
+                "Off: swap immediately â€” lowest display latency, may tear.\n"
                 "Adaptive: vsync while the game keeps up, immediate when it "
                 "drops below the refresh rate.\n\n"
                 "The runtime still paces frames to the console's own rate "
@@ -6245,13 +6251,13 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
      * Settings.turbo_loads remain in the ABI for hosts that still persist the
      * value; they simply no longer draw a control. */
 
-    // HD texture packs — toggle plus the ACTIVE pack's name, read-only.
+    // HD texture packs â€” toggle plus the ACTIVE pack's name, read-only.
     //
     // Unlike the legacy NES row above, there is no folder picker here: which
     // pack is active is a per-title decision owned by the host's pack manager
     // (Retro Launcher's Texture Packs modal), which can list installed packs and show
     // per-pack coverage. A second, blinder picker in this panel could only
-    // fight it — so this panel does the one thing it is better placed to do,
+    // fight it â€” so this panel does the one thing it is better placed to do,
     // which is flip the pack off and on without leaving the game.
     if (m->hdpack_supported) {
         bool on = m->s.hdpack_enabled != 0;
@@ -6275,13 +6281,13 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
 }
 
 // Video/Display module (docs/ARCHITECTURE.md): base window-scale/fullscreen
-// row set, specialized per system — SNES adds linear-filter + widescreen,
+// row set, specialized per system â€” SNES adds linear-filter + widescreen,
 // PSX adds the full deep surface (window size/renderer/supersampling/aspect/
 // texture-filter/AA/screen-model/frame-interp/skip-fmv/turbo/fullscreen).
 // draw_display_controls() gates each row on the model's has_* caps (sourced
 // from the ABI, unchanged); this adapter supplies the card chrome, choosing
 // AutoResizeY (deep surface, more rows than the fixed band fits) vs a fixed
-// row_h band with no_scroll (legacy minimal surface) — exactly the sizing
+// row_h band with no_scroll (legacy minimal surface) â€” exactly the sizing
 // draw_settings used to pick inline, now co-located with its own content.
 void panel_video_draw(LauncherModel* m, const LauncherTheme* th) {
     // video_card_grows() folds in NES's legacy-surface additions (Integer
@@ -6325,7 +6331,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     // column is flush on both sides.
     const float cb = ImGui::GetFrameHeight();   // a checkbox is square
     // Sample rate: hidden for consoles whose runtime has no audio-frequency
-    // setting (SystemProfile.hide_audio_freq — NES has Volume only).
+    // setting (SystemProfile.hide_audio_freq â€” NES has Volume only).
     if (s_host_controls && s_host_controls->show_audio_enable) {
         row_label_right("Enable sound", th, cb);
         bool enabled=m->s.enable_audio!=0;
@@ -6347,7 +6353,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     if (dv) launcher_model_volume_delta(m, dv);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adjust the game's output volume.");
 
-    // Output-device pick (host-enumerated names; N64/RT64 hosts) — "(system
+    // Output-device pick (host-enumerated names; N64/RT64 hosts) â€” "(system
     // default)" first, committing "" so an unplugged device degrades sanely.
     // A device name is far longer than a setting value, so this row keeps the
     // full-width combo on its own rather than squeezing into the column.
@@ -6375,12 +6381,12 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enhance supported SPU voices after verification. CD/XA movie audio immediately uses the full original mix; other unsupported mixes fall back after verification. No extra delay is added.");
     }
 
-    // NOTE: analog deadzone is NOT here — it belongs to the input device, so it
+    // NOTE: analog deadzone is NOT here â€” it belongs to the input device, so it
     // lives on each controller card (draw_player_panel), gated on
     // has_deadzone_pct. Kept out of Audio deliberately.
 
-    // MSU-1: no header/subsection — just one line under the rows above:
-    //   [x] Enable MSU-1 music (?)   …folder tail     [Browse]
+    // MSU-1: no header/subsection â€” just one line under the rows above:
+    //   [x] Enable MSU-1 music (?)   â€¦folder tail     [Browse]
     if (m->msu1_supported) {
         bool on = m->s.msu1_enabled != 0;
         if (ImGui::Checkbox(ui_text("Enable MSU-1 music"), &on))
@@ -6507,7 +6513,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
 
 }
 
-// Audio module adapter — same AutoResizeY-vs-fixed-row_h sizing pattern as
+// Audio module adapter â€” same AutoResizeY-vs-fixed-row_h sizing pattern as
 // panel_video_draw, decided from the same "deep" predicate draw_settings used
 // to compute inline.
 void panel_audio_draw(LauncherModel* m, const LauncherTheme* th) {
@@ -6521,7 +6527,7 @@ void panel_audio_draw(LauncherModel* m, const LauncherTheme* th) {
     }
 }
 
-// INPUT module: multitap / pad-bus options — half-width card stacked under
+// INPUT module: multitap / pad-bus options â€” half-width card stacked under
 // AUDIO and above SYSTEM in the right column (see draw_settings). Composed
 // for PSX; shown when the title can use multitap seats or the analog hack.
 int avail_input(const LauncherModel* m) {
@@ -6561,7 +6567,7 @@ void draw_input_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::BeginTooltip();
             ImGui::PushTextWrapPos(px(320));
             ImGui::TextUnformatted(
-                "Allow DualShock sticks on multitap tap seats (not faithful — "
+                "Allow DualShock sticks on multitap tap seats (not faithful â€” "
                 "many titles expect digital taps). Saved to game.toml / "
                 "settings. Netplay hosts can enforce this for the lobby.");
             ImGui::PopTextWrapPos();
@@ -6582,10 +6588,10 @@ void panel_input_draw(LauncherModel* m, const LauncherTheme* th) {
     end_panel();
 }
 
-// SYSTEM module: BIOS path picker — a half-width card stacked under AUDIO in
+// SYSTEM module: BIOS path picker â€” a half-width card stacked under AUDIO in
 // the right column (see draw_settings), composed only for systems whose
 // profile lists "system" (PSX, GBA) AND only shown for a game instance that
-// needs one (has_bios) — composition + availability, both layers, matching
+// needs one (has_bios) â€” composition + availability, both layers, matching
 // the architecture.
 int avail_system(const LauncherModel* m) { return (s_host_controls && s_host_controls->field_count>0) || launcher_model_bios_applies(m); }
 
@@ -6644,7 +6650,7 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     const bool is_gba = prof && prof->id && std::strcmp(prof->id, "gba") == 0;
     const bool is_psx = prof && prof->id && std::strcmp(prof->id, "psx") == 0;
-    // Empty means "use the BIOS this build ships with" — not "unset". Runtimes
+    // Empty means "use the BIOS this build ships with" â€” not "unset". Runtimes
     // that bundle a redistributable BIOS (PSX/OpenBIOS, GBA) boot straight from
     // it, so the row states that outcome instead of the old "(default)", which
     // read as a missing setting the player still had to deal with.
@@ -6714,7 +6720,7 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
         ImGui::TextColored(col(th.text_muted),
                            "Train this PC on the intro FMV, then rebuild with "
                            "profile-guided optimization. Safe for rollback "
-                           "netplay — each peer may optimize independently.");
+                           "netplay â€” each peer may optimize independently.");
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, px(8)));
         const bool can_pgo = m->rom_present && m->rom_full[0] &&
@@ -6731,7 +6737,7 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
                                       : "Select a disc image first.");
         } else if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(
-                "Instrument → play intro (~3 min) → rebuild with PGO. "
+                "Instrument â†’ play intro (~3 min) â†’ rebuild with PGO. "
                 "Uses existing generated C (no setup wizard).");
         }
     }
@@ -6763,12 +6769,12 @@ void draw_solar_controls(LauncherModel* m, const LauncherTheme& th) {
         ImGui::SameLine(ImGui::GetCursorPosX() +
                         ImGui::GetContentRegionAvail().x - bw * 2 -
                         px(th.spacing_sm));
-        if (ImGui::Button(manual ? "Live" : "Live ✓", ImVec2(bw, px(28))))
+        if (ImGui::Button(manual ? "Live" : "Live âœ“", ImVec2(bw, px(28))))
             launcher_model_set_solar_source(m, 0);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Read the current sunlight where you are.");
         ImGui::SameLine(0.0f, px(th.spacing_sm));
-        if (ImGui::Button(manual ? "Fixed ✓" : "Fixed", ImVec2(bw, px(28))))
+        if (ImGui::Button(manual ? "Fixed âœ“" : "Fixed", ImVec2(bw, px(28))))
             launcher_model_set_solar_source(m, 1);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Hold a chosen level. Makes no network request.");
@@ -6799,7 +6805,7 @@ void draw_solar_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::AlignTextToFramePadding();
             const bool set = m->s.solar_zip[0] != 0;
             ImGui::TextColored(col(set ? th.text : th.text_muted), "%s",
-                               set ? m->s.solar_zip : "(not set — sensor stays dark)");
+                               set ? m->s.solar_zip : "(not set â€” sensor stays dark)");
             ImGui::SameLine(ImGui::GetCursorPosX() +
                             ImGui::GetContentRegionAvail().x - bw);
             if (ImGui::Button(ui_text("Edit"), ImVec2(bw, px(28)))) {
@@ -6872,7 +6878,7 @@ void draw_solar_controls(LauncherModel* m, const LauncherTheme& th) {
         ImGui::SameLine(ImGui::GetCursorPosX() +
                         ImGui::GetContentRegionAvail().x - sw);
         ImGui::SetNextItemWidth(sw);
-        if (ImGui::SliderInt("##solarfullsun", &wm2, 300, 1200, "%d W/m²"))
+        if (ImGui::SliderInt("##solarfullsun", &wm2, 300, 1200, "%d W/mÂ²"))
             launcher_model_set_solar_full_sun(m, wm2);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Irradiance that reads as a full gauge. Lower it "
@@ -6886,10 +6892,10 @@ void panel_solar_draw(LauncherModel* m, const LauncherTheme* th) {
 }
 
 // Hotkeys module: the universal emulator-hotkeys catalog, opt-in per system
-// via SystemProfile.hotkeys_mask. SNES opts into LNG_HOTKEYS_ALL — the full
+// via SystemProfile.hotkeys_mask. SNES opts into LNG_HOTKEYS_ALL â€” the full
 // catalog, grid byte-identical to the original hardcoded panel. PSX opts into
 // a narrower everyday-transport subset (launcher_system.h), so its grid packs
-// only the set bits — no holes, columns re-wrap around the smaller count.
+// only the set bits â€” no holes, columns re-wrap around the smaller count.
 void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
     eyebrow("HOTKEYS");
     const SystemProfile* prof = (const SystemProfile*)m->profile;
@@ -6907,7 +6913,7 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
     int cols = (int)(ImGui::GetContentRegionAvail().x / cell_w);
     cols = cols < 1 ? 1 : (cols > 3 ? 3 : cols);
     // Uniform label column: measure the widest bound hotkey name up front so
-    // every bind button in the grid starts at the same x within its cell —
+    // every bind button in the grid starts at the same x within its cell â€”
     // aligned left edges (and, since the buttons are fixed-width, aligned right
     // edges too), instead of hugging each variable-width label.
     float label_w = 0.0f;
@@ -6926,7 +6932,7 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(col(th.text_muted), "%s", hkname);
             // Pad with RELATIVE spacing (not absolute x) so the bind button
-            // starts at a uniform offset within every table cell — absolute
+            // starts at a uniform offset within every table cell â€” absolute
             // SameLine() fights ImGui's per-cell cursor tracking and spills
             // buttons into the wrong column.
             ImGui::SameLine(0.0f, label_w - ImGui::CalcTextSize(hkname).x);
@@ -6965,9 +6971,9 @@ void panel_hotkeys_draw(LauncherModel* m, const LauncherTheme* th) {
 
 // The settings VIEW composes whichever panels this game's SystemProfile
 // lists in panels_settings, in order: DISPLAY (MAIN) + AUDIO (SIDE) share the
-// top band; further SIDE cards (INPUT, SYSTEM, SOLAR, …) then stack under
+// top band; further SIDE cards (INPUT, SYSTEM, SOLAR, â€¦) then stack under
 // AUDIO in the same right column in composition order; WIDE panels (HOTKEYS)
-// still stack full-width below that — driven by the composition array + the
+// still stack full-width below that â€” driven by the composition array + the
 // registry's available() gate.
 static void draw_psx_settings_page(LauncherModel* m, const LauncherTheme& th, int page);
 static bool psx_has_pgxp_page(LauncherModel* m);
@@ -7001,14 +7007,14 @@ void draw_settings(LauncherModel* m, const LauncherTheme& th) {
         ImGui::Spacing();
     }
     // Row 1: DISPLAY | AUDIO share the top band. For the legacy minimal
-    // surface (no deep caps set — e.g. SNES) both cards are pinned to the
+    // surface (no deep caps set â€” e.g. SNES) both cards are pinned to the
     // SAME fixed height, exactly as before, so that screenshot is unchanged.
     // A PSX-style game with the deeper capability set has far more rows than
-    // that fixed height fits — rather than clip (or reintroduce a stray
+    // that fixed height fits â€” rather than clip (or reintroduce a stray
     // scrollbar via no_scroll on an overflowing fixed-height card), those
     // cards switch to AutoResizeY so they simply grow to fit their content.
     // (Same "deep" predicates panel_video_draw/panel_audio_draw use for their
-    // OWN inner card — computed twice, independently, so outer/inner sizing
+    // OWN inner card â€” computed twice, independently, so outer/inner sizing
     // never has to be threaded through the generic draw(model,theme) signature.)
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     const float gap  = px(th.spacing_md);
@@ -7045,13 +7051,13 @@ void draw_settings(LauncherModel* m, const LauncherTheme& th) {
     const LauncherPanel* hotkeys_p = find_composed(prof->panels_settings, "hotkeys", m);
     const bool psx_settings = prof && prof->id && std::strcmp(prof->id, "psx") == 0;
 
-    // Left content edge in SCREEN space — where DISPLAY starts and where any
+    // Left content edge in SCREEN space â€” where DISPLAY starts and where any
     // full-width content (HOTKEYS) below both columns must resume.
     const float content_left_x = ImGui::GetCursorScreenPos().x;
 
     /* The legacy fixed band exists ONLY so the two side-by-side cards share a
      * height. Stacked, there is nothing to line up with, and pinning the band
-     * would leave a tall empty region under a two-row AUDIO card — so in one
+     * would leave a tall empty region under a two-row AUDIO card â€” so in one
      * column both cards hug their content instead. */
     const bool pin_band = two_col;
     float left_bottom = 0.0f;   // DISPLAY's bottom edge (screen space)
@@ -7069,7 +7075,7 @@ void draw_settings(LauncherModel* m, const LauncherTheme& th) {
         else ImGui::SetCursorScreenPos(ImVec2(content_left_x, left_bottom + gap));
     }
     // Capture the column's SCREEN x BEFORE opening AUDIO's child, so additional
-    // SIDE cards (INPUT/SYSTEM/…) can reopen at the same x once AUDIO's child
+    // SIDE cards (INPUT/SYSTEM/â€¦) can reopen at the same x once AUDIO's child
     // ends (a finished child returns the cursor to the LEFT edge of the row on
     // the next line, not to its own column). In one-column mode this is simply
     // the content's left edge, so the stacking code below needs no second case.
@@ -7083,7 +7089,7 @@ void draw_settings(LauncherModel* m, const LauncherTheme& th) {
         audio_bottom = ImGui::GetItemRectMax().y;
     }
 
-    // Remaining SIDE-slot cards (INPUT, SYSTEM, SOLAR, …) stack under AUDIO
+    // Remaining SIDE-slot cards (INPUT, SYSTEM, SOLAR, â€¦) stack under AUDIO
     // in panels_settings order. Falls back to full width only if a profile
     // composes them without "audio".
     float stack_bottom = audio_bottom;
@@ -7126,7 +7132,7 @@ void draw_settings(LauncherModel* m, const LauncherTheme& th) {
         }
     }
     if (stacked_side && audio_p) {
-        // Manual SetCursorScreenPos pulled SIDE cards out of row flow — resume
+        // Manual SetCursorScreenPos pulled SIDE cards out of row flow â€” resume
         // below the taller column so HOTKEYS never overlaps DISPLAY.
         const float below_y =
             (left_bottom > stack_bottom) ? left_bottom : stack_bottom;
@@ -7850,7 +7856,7 @@ static void draw_kb_profile_notes(const LauncherTheme& th) {
 }
 
 // CONTROLLER-view rebind page: input source + deadzone, and the keyboard
-// bindings grid — reached from the dashboard CONTROLLER panel's Configure
+// bindings grid â€” reached from the dashboard CONTROLLER panel's Configure
 // button. The bindings grid walks the ACTIVE SystemProfile's
 // ControllerSpec.buttons[]/button_count (launcher_system.h) so each system
 // renders its own real vocabulary (SNES: A/B/X/Y/L/R/...; PSX: Triangle/
@@ -8095,8 +8101,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
 
     // Pak for THIS controller port, so it's reachable from the Controller page
     // without going back to the dashboard. Literally the same picker and the
-    // same kind body the dashboard draws — one pak surface, one set of
-    // controls — with the port fixed to the player being configured. The body
+    // same kind body the dashboard draws â€” one pak surface, one set of
+    // controls â€” with the port fixed to the player being configured. The body
     // is absent here for the same reason the dashboard panel skips the player:
     // None has no controls.
     if (p < launcher_model_pak_ports(m)) {
@@ -8113,7 +8119,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
         } end_panel();
     }
 
-    // MOUSE card (opt-in, has_mouse_controls games only — Snap): shown whenever
+    // MOUSE card (opt-in, has_mouse_controls games only â€” Snap): shown whenever
     // this player's source is a keyboard family. Sensitivity + Invert X/Y +
     // three rebindable mouse buttons, each mapping to an N64 action. Placed
     // after the source/deadzone card and before the bindings card. Entirely
@@ -8353,7 +8359,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
             (!strcmp(prof->id, "ps2") && prof->controller.has_pad_binds));
 
         // ---- PSX: bindings for whatever the player's input SOURCE is -------
-        // Column-major layout (top→bottom then next column) matching
+        // Column-major layout (topâ†’bottom then next column) matching
         // kPsxGamepadBindOrder, for the gamepad grid and the keyboard grid
         // alike so switching source does not reshuffle the vocabulary.
         //
@@ -8529,7 +8535,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                         m->capture_slot == 1 ? "an alternate key / mouse button"
                                              : "a key",
                         label,
-                        m->map_all_active ? " — Map All" : "");
+                        m->map_all_active ? " â€” Map All" : "");
                 }
                 draw_kb_profile_notes(th);
             } else {
@@ -8592,7 +8598,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                 ImGui::SameLine();
                 if (ImGui::Button("Reset to Defaults"))
                     launcher_binds_reset_player(m, m->cfg_player + 1);
-                // Save Profile — name, choice, mappings, and deadzone for this GUID.
+                // Save Profile â€” name, choice, mappings, and deadzone for this GUID.
                 static double s_profile_saved_until = 0.0;
                 {
                     const float save_w = px(120.0f);
@@ -8611,12 +8617,12 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                     if (m->map_all_wait_release) {
                         ImGui::TextColored(col(th.warn),
                             "Release Button (Esc cancels, Backspace unbinds)%s",
-                            m->map_all_active ? " — Map All" : "");
+                            m->map_all_active ? " â€” Map All" : "");
                     } else {
                         ImGui::TextColored(col(th.warn),
                             "Map an input to %s (Esc cancels, Backspace unbinds)%s",
                             label,
-                            m->map_all_active ? " — Map All" : "");
+                            m->map_all_active ? " â€” Map All" : "");
                     }
                 }
                 if (ImGui::GetTime() < s_profile_saved_until)
@@ -8646,7 +8652,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
         launcher_binds_refresh(m);
 
         // A pad-bind console (Genesis) offers a KEY chip AND a GAMEPAD chip per
-        // row — the legacy launcher's "Set key" / "Set pad" pair. Otherwise the
+        // row â€” the legacy launcher's "Set key" / "Set pad" pair. Otherwise the
         // grid is keyboard-only, exactly as before.
         const bool has_pad = spec.has_pad_binds != 0 || settings_player_binds;
 
@@ -8673,7 +8679,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
 
         // Label column width is sized to the WIDEST label this system's spec
         // actually uses (e.g. PSX's "Triangle") instead of a constant tuned
-        // for SNES's shorter names ("Select") — otherwise longer per-system
+        // for SNES's shorter names ("Select") â€” otherwise longer per-system
         // vocab overlaps the bind-chip button next to it.
         float label_col_w = px(70.0f);
         for (int b = 0; b < nbtn; ++b) {
@@ -8748,8 +8754,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                 if (bpi >= 2) {
                     // Two chips per input: slot 0 primary, slot 1 alternate,
                     // both keyboard binds in the console's own store. No
-                    // console ships this today — N64 left it when its gamepad
-                    // half moved to the per-GUID store — but the store shape it
+                    // console ships this today â€” N64 left it when its gamepad
+                    // half moved to the per-GUID store â€” but the store shape it
                     // serves (alternates per input) is not N64-specific.
                     for (int slot = 0; slot < bpi; ++slot) {
                         if (slot) ImGui::SameLine(0, chip_gap);
@@ -8919,7 +8925,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
         } // !is_psx
     } end_panel();
 
-    // Zapper (light gun) block — NES Zapper games only (gi.zapper). The mouse
+    // Zapper (light gun) block â€” NES Zapper games only (gi.zapper). The mouse
     // is the gun on a PC: position aims, left click pulls the trigger. Both
     // switches persist to keybinds.ini's [zapper] section immediately (same
     // file the game's runtime reads; the rest of the file is preserved).
@@ -8954,7 +8960,7 @@ void panel_controller_config_draw(LauncherModel* m, const LauncherTheme* th) {
 }
 
 // The CONTROLLER view composes whichever panel(s) this game's SystemProfile
-// lists in panels_controller — today always the single "controller_config"
+// lists in panels_controller â€” today always the single "controller_config"
 // page (source+deadzone card, then the bindings grid card), matching the
 // architecture's "Binds ... page reached from the Controller panel's
 // Configure" note.
@@ -9017,7 +9023,7 @@ void np_connect_and_list(LauncherModel* m) {
     m->netplay_list_fresh = true;
     if (!already)
         std::snprintf(m->netplay_status, sizeof(m->netplay_status),
-                      "Connecting to lobby server…");
+                      "Connecting to lobby serverâ€¦");
 }
 
 /* Reload server lobby table + UDP-browse LAN hosts (BEACON) / file registry. */
@@ -9034,7 +9040,7 @@ void np_refresh_lobby_list(LauncherModel* m) {
     }
     np_connect_and_list(m);
     m->netplay_selected_lobby = -1;
-    /* Keep Connecting… status from np_connect_and_list; clear only when
+    /* Keep Connectingâ€¦ status from np_connect_and_list; clear only when
      * the caller is an explicit Refresh after a prior error. */
 }
 
@@ -9270,8 +9276,8 @@ static bool mod_commit_netplay_launch(LauncherModel* m) {
             return true;
         mod_note_error(m);
         /* A refused mod commit cancels the launch. mod_status only shows on
-         * the Mods page, so mirror it where the player actually is — the
-         * lobby — or the game just never starts with no explanation. */
+         * the Mods page, so mirror it where the player actually is â€” the
+         * lobby â€” or the game just never starts with no explanation. */
         std::snprintf(m->netplay_status, sizeof(m->netplay_status),
                       "Cannot start: %s",
                       m->mod_status[0] ? m->mod_status
@@ -9541,7 +9547,7 @@ static bool draw_account_section(LauncherModel* m, const LauncherTheme& th) {
             m->netplay_name_error[0] = '\0';
         }
     } else if (st == RECOMP_LAUNCHER_ACCOUNT_WAITING) {
-        ImGui::TextColored(col(th.accent2), "Waiting for Discord…");
+        ImGui::TextColored(col(th.accent2), "Waiting for Discordâ€¦");
         ImGui::PushTextWrapPos(px(360));
         ImGui::TextColored(col(th.text_muted),
                            "Finish signing in on the page that opened in your "
@@ -9613,8 +9619,8 @@ void draw_netplay_player_modal(LauncherModel* m, const LauncherTheme& th) {
              * signed-in player's name is the account handle; s.netplay_player_name
              * is only the guest/LAN fallback and is routinely empty for them. Asking
              * the fallback made Cancel read as "no name yet, netplay is not usable"
-             * and bounce them to the dashboard — losing the lobby page behind the
-             * modal — even though they were signed in as someone. */
+             * and bounce them to the dashboard â€” losing the lobby page behind the
+             * modal â€” even though they were signed in as someone. */
             const char* effective = np_effective_name(m);
             const bool required_name = !effective || effective[0] == '\0';
             std::snprintf(m->netplay_name_edit, sizeof(m->netplay_name_edit), "%s",
@@ -9697,16 +9703,16 @@ static int np_delay_frames_from_rtt_ms(int rtt_ms) {
     return launcher_delay_sync_frames_from_rtt_ms(rtt_ms);
 }
 
-/* Rollback D from measured lobby RTT (§59: WAN-aware tiers).
+/* Rollback D from measured lobby RTT (Â§59: WAN-aware tiers).
  *
- * Pre-§59 table was BattleShip-feel aggressive (50–80 ms → D=3). MotK §56/§57
- * soaks showed a TURN WAN link with lobby RTT in that band still needs D=5–6
- * once transit+jitter are counted (lead ≈ D−1−transit), and the session spent
+ * Pre-Â§59 table was BattleShip-feel aggressive (50â€“80 ms â†’ D=3). MotK Â§56/Â§57
+ * soaks showed a TURN WAN link with lobby RTT in that band still needs D=5â€“6
+ * once transit+jitter are counted (lead â‰ˆ Dâˆ’1âˆ’transit), and the session spent
  * its first minute invent-storming until arrival-driven auto-delay caught up.
  * Tiers are +1..+2 vs the old table; floor 3. Callers apply an extra TURN
  * floor (see Play) because lobby UDP RTT underestimates the game path.
  *
- * §60: +1 on every tier at RTT ≥ 80 so non-TURN WAN matches start closer to
+ * Â§60: +1 on every tier at RTT â‰¥ 80 so non-TURN WAN matches start closer to
  * arrival-driven D instead of invent-grace hitching for the first ~5s eval.
  *
  * 2026-10-01 (Alex): +1 on every tier again, and everything from 200 ms
@@ -10089,7 +10095,7 @@ void draw_netplay_direct_modal(LauncherModel* m, const LauncherTheme& th) {
     if (ImGui::BeginPopupModal("Join Direct", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped(
             "Join a LAN/Direct IP lobby by IP (or pick a LAN row from the "
-            "lobby list after Refresh — hosts announce via UDP broadcast). "
+            "lobby list after Refresh â€” hosts announce via UDP broadcast). "
             "The host must create with LAN/Direct IP Only checked and keep "
             "the waiting room open. Use their LAN IP on the same network, or "
             "their Public IP with UDP port-forwarded to the host PC. Online "
@@ -10193,7 +10199,7 @@ void draw_netplay_network_modal(LauncherModel* m, const LauncherTheme& th) {
 }
 
 void draw_netplay_host_modal(LauncherModel* m, const LauncherTheme& th) {
-    /* Create errors stay in this modal — not m->netplay_status (list banner). */
+    /* Create errors stay in this modal â€” not m->netplay_status (list banner). */
     static char host_create_status[160] = "";
     if (m->netplay_host_modal_open) ImGui::OpenPopup("Host Lobby");
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
@@ -10224,17 +10230,17 @@ void draw_netplay_host_modal(LauncherModel* m, const LauncherTheme& th) {
             ImGui::SetNextItemWidth(px(220));
             /* A link-capable title has no multitap mode: one console seats
              * 2 players, four players means two linked consoles. So the type
-             * IS the seat count — offering a 4-seat "Standard" room would put
+             * IS the seat count â€” offering a 4-seat "Standard" room would put
              * P3/P4 on console A with a multitap the game cannot use. */
             const char* kind_label = lobby_kind == 1
-                                         ? "PSX-Link — 2 consoles, 4 players"
-                                         : "Standard — 1 console, 2 players";
+                                         ? "PSX-Link â€” 2 consoles, 4 players"
+                                         : "Standard â€” 1 console, 2 players";
             if (ImGui::BeginCombo("##host_lobby_kind", kind_label)) {
-                if (ImGui::Selectable("Standard — 1 console, 2 players",
+                if (ImGui::Selectable("Standard â€” 1 console, 2 players",
                                       lobby_kind == 0) &&
                     np_cb_host->lobby_kind_set)
                     np_cb_host->lobby_kind_set(np_cb_host->ctx, 0);
-                if (ImGui::Selectable("PSX-Link — 2 consoles, 4 players",
+                if (ImGui::Selectable("PSX-Link â€” 2 consoles, 4 players",
                                       lobby_kind == 1) &&
                     np_cb_host->lobby_kind_set)
                     np_cb_host->lobby_kind_set(np_cb_host->ctx, 1);
@@ -10434,7 +10440,7 @@ void draw_netplay_host_modal(LauncherModel* m, const LauncherTheme& th) {
             const auto* np = np_cb(m);
             if (np && np->create) {
                 /* Online create needs the lobby WebSocket. LAN/Direct IP only
-                 * publishes the local registry — do not connect or advertise
+                 * publishes the local registry â€” do not connect or advertise
                  * there, or the same room would appear twice in the list. */
                 if (!m->netplay_lan_only)
                     np_connect_and_list(m);
@@ -10571,7 +10577,7 @@ void draw_netplay_password_modal(LauncherModel* m, const LauncherTheme& th) {
                                       sizeof(m->netplay_host_endpoint), "%s",
                                       row.lobby_id + 4);
                     } else {
-                        /* Server list join — never inherit LAN header state. */
+                        /* Server list join â€” never inherit LAN header state. */
                         m->netplay_local_room = false;
                         m->netplay_host_endpoint[0] = '\0';
                     }
@@ -10654,7 +10660,7 @@ static void np_ingest_last_error(LauncherModel* m, const RecompLauncherCNetplayC
                       "Need two players before starting.");
     else if (std::strcmp(err, "missing_endpoints") == 0)
         std::snprintf(m->netplay_status, sizeof(m->netplay_status),
-                      "Peer connection info missing — have guests rejoin, then "
+                      "Peer connection info missing â€” have guests rejoin, then "
                       "retry Play.");
     else if (const char* relay_txt = launcher_model_relay_error_text(
                  err, np->relay_via_ice_get &&
@@ -10876,7 +10882,7 @@ static void draw_lobby_memcard_toggle(LauncherModel* m, const LauncherTheme& th,
             (void)np->memcard_offer_set(np->ctx, has_card > 0 ? 1 : 0,
                                         p2.memcard_share ? 0 : 1);
         } else if (np->guest_memcard_set) {
-            /* active → turn off; off because of us → allow again. Off
+            /* active â†’ turn off; off because of us â†’ allow again. Off
              * because P2 has not offered is P2's to change, not ours. */
             (void)np->guest_memcard_set(np->ctx, active ? 0 : 1);
         }
@@ -10890,7 +10896,7 @@ static void draw_lobby_memcard_toggle(LauncherModel* m, const LauncherTheme& th,
             can_click ? "\nClick to turn it off." : "");
     } else if (!allow && !legacy) {
         ImGui::SetTooltip(
-            "Guest memory cards are turned off by the host — the match uses the\n"
+            "Guest memory cards are turned off by the host â€” the match uses the\n"
             "host's slot choices only.%s",
             is_host ? "\nClick to allow P2's card." : "");
     } else if (legacy) {
@@ -10940,7 +10946,7 @@ static void draw_lobby_seat_row(LauncherModel* m,
                           ImGuiSelectableFlags_SpanAllColumns |
                           ImGuiSelectableFlags_AllowOverlap,
                           ImVec2(0, member_row_h));
-        /* Any seat — including P1/host — is a valid drop target: the host's
+        /* Any seat â€” including P1/host â€” is a valid drop target: the host's
          * seat identifies whoever is hosting (host_slot / host_player_id),
          * not a fixed index, so it can move or be traded into like any
          * other. */
@@ -11019,7 +11025,7 @@ static void draw_lobby_seat_row(LauncherModel* m,
                     } else if (self_drag) {
                         /* Moving yourself: a free seat is yours to take; an
                          * occupied one needs that player's consent. Say so
-                         * when the backend refuses — a drag that silently
+                         * when the backend refuses â€” a drag that silently
                          * does nothing is indistinguishable from a bug. */
                         int rc = -1;
                         if (!occ) {
@@ -11098,7 +11104,7 @@ static void draw_lobby_seat_row(LauncherModel* m,
          * chat still goes, and the menu is how you get here from a name you
          * only meet once you are seated. */
         if (occ && !row.is_local) np_player_menu(m, th, row.account, row.display_name);
-        /* Seat 1 (P2) — by seat, not by who hosts: seat 0 is always the sim
+        /* Seat 1 (P2) â€” by seat, not by who hosts: seat 0 is always the sim
          * authority whose cards are the match cards. */
         if (!view.spectator && wire == 1 && occ && np->memcard_offer_set &&
             np_local_memcard_has_card(m) >= 0)
@@ -11143,11 +11149,11 @@ static void draw_lobby_seat_row(LauncherModel* m,
         }
         ImGui::TableSetColumnIndex(4);
         table_row_vcenter(member_row_h, text_h);
-        /* RTT to that seat from local peer — never on the local row. */
+        /* RTT to that seat from local peer â€” never on the local row. */
         if (occ && !row.is_local && row.latency_ms >= 0) {
             ImGui::Text("%d ms", row.latency_ms);
         } else {
-            ImGui::TextColored(col(th.text_muted), "—");
+            ImGui::TextColored(col(th.text_muted), "â€”");
         }
         ImGui::TableSetColumnIndex(5);
         {
@@ -11179,7 +11185,7 @@ static void draw_lobby_seat_row(LauncherModel* m,
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Kick player");
             } else {
-                /* Non-interactive placeholder — BeginDisabled still animates. */
+                /* Non-interactive placeholder â€” BeginDisabled still animates. */
                 ImGui::Dummy(ImVec2(kick_btn, kick_btn));
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 const ImVec2 rmin = ImGui::GetItemRectMin();
@@ -11214,15 +11220,15 @@ static void draw_lobby_seat_row(LauncherModel* m,
  *
  * The room used to be a fixed 640px popup drawn over whatever view was up.
  * It is now a view of its own (LNG_VIEW_LOBBY) that the frame enters and
- * leaves by SEAT STATE — seated in a lobby means you are looking at the room,
- * not seated means you are not — so every profile that opens a lobby gets the
+ * leaves by SEAT STATE â€” seated in a lobby means you are looking at the room,
+ * not seated means you are not â€” so every profile that opens a lobby gets the
  * same full-screen page and nothing has to remember to open or close it.
  *
  * Layout: the body is two columns. Left, the seat tables (players, PSX-Link
  * consoles, spectators) with the notices that belong to them. Right, the room
  * panel (where peers connect), the match settings inline (host edits, guests
- * see what the host chose), and the mod plan. The action row — Leave, Mods,
- * Play — lives in the fixed footer like every other view's primary actions,
+ * see what the host chose), and the mod plan. The action row â€” Leave, Mods,
+ * Play â€” lives in the fixed footer like every other view's primary actions,
  * so it never scrolls out of reach. Narrow windows stack the columns. */
 
 struct LobbySnapshot {
@@ -11390,12 +11396,12 @@ static bool np_lobby_start(LauncherModel* m,
         m->netplay_rollback = np->rollback_get(np->ctx) != 0;
     const bool use_rb = m->netplay_rollback;
     const int max_rtt = np_lobby_max_peer_rtt_ms(m, np);
-    /* Auto D: rollback uses §59 WAN-aware tiers; delay-sync covers the full
+    /* Auto D: rollback uses Â§59 WAN-aware tiers; delay-sync covers the full
      * input/confirmation round trip. Manual keeps the settings panel's value.
      *
      * No TURN penalty. force_turn is a delay-floor HINT that does not change
-     * online transport (§108: online is always the lobby SFU), and TURN is
-     * deployed co-located with that SFU — so relaying through it costs a
+     * online transport (Â§108: online is always the lobby SFU), and TURN is
+     * deployed co-located with that SFU â€” so relaying through it costs a
      * localhost hop, not a second WAN leg. The old padding (RTT floored to
      * 80ms, +40ms, then D floored at 6) compensated for a cost that is not
      * paid: it inflated D on every relayed session, and since P = 4 + D it
@@ -11431,12 +11437,12 @@ static bool np_lobby_start(LauncherModel* m,
         /* LAN arms launch_pending inside request_start so host can
          * leave this frame. Online must wait for the server's
          * op:launch (drawn frames keep calling launch_pending) so
-         * every peer boots together — do not fill from lobby seat. */
+         * every peer boots together â€” do not fill from lobby seat. */
         if (np->launch_pending && np->launch_pending(np->ctx))
             np_try_launch(m);
         else
             std::snprintf(m->netplay_status, sizeof(m->netplay_status),
-                          "Starting match…");
+                          "Starting matchâ€¦");
     }
     return rc == 0;
 }
@@ -11456,7 +11462,7 @@ static void np_lobby_leave(LauncherModel* m,
 }
 
 /* Where peers connect. Only file-backed LAN/Direct rooms show IP/Port.
- * Server-list joins always show the lobby URL — do not use Host Lobby's LAN
+ * Server-list joins always show the lobby URL â€” do not use Host Lobby's LAN
  * checkbox or a stale host_endpoint (e.g. from a prior LAN host) as a
  * signal. Stacked, not tabular: this sits in a side column. */
 static void draw_lobby_room_panel(LauncherModel* m, const LauncherTheme& th,
@@ -11654,9 +11660,9 @@ static void draw_lobby_match_settings(LauncherModel* m, const LauncherTheme& th,
                     ImGui::TextUnformatted(
                         "Committed input delay D (send lead / buffer).\n\n"
                         "With rollback (Disable Rollback off), auto D from "
-                        "max peer RTT (§59/§60 WAN-aware):\n"
-                        "  0–50 ms → 4, 50–80 → 5, 80–120 → 7,\n"
-                        "  120–160 → 8, 160–200 → 9, 200+ → 10.\n"
+                        "max peer RTT (Â§59/Â§60 WAN-aware):\n"
+                        "  0â€“50 ms â†’ 4, 50â€“80 â†’ 5, 80â€“120 â†’ 7,\n"
+                        "  120â€“160 â†’ 8, 160â€“200 â†’ 9, 200+ â†’ 10.\n"
                         "Forced TURN floors at 6 (lobby RTT underestimates "
                         "the relay path).\n\n"
                         "With delay-sync (Disable Rollback on), auto D covers "
@@ -11817,7 +11823,7 @@ static void draw_lobby_game_rom_popup(LauncherModel* m, const LauncherTheme& th,
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     char label[64];
-    std::snprintf(label, sizeof(label), "Select %s…", noun);
+    std::snprintf(label, sizeof(label), "Select %sâ€¦", noun);
     if (ImGui::Button(label, ImVec2(px(180), 0)))
         lobby_pick_game_rom(m);
     ImGui::SameLine();
@@ -11904,14 +11910,14 @@ static void draw_lobby_mod_files_popup(LauncherModel* m, const LauncherTheme& th
 
 /* Lobby mod picker: the HOST owns the session plan. Every peer applies the
  * host's required-mod list at launch (match_caps.mods), so guests get a
- * read-only view of what they are about to run. Compact by design — the full
+ * read-only view of what they are about to run. Compact by design â€” the full
  * Mods page stays the place to install packages and read details. */
 static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                                   const RecompLauncherCNetplayCallbacks* np,
                                   bool is_host) {
     /* Lobby mod picker: the HOST owns the session plan. Every peer applies
      * the host's required-mod list at launch (match_caps.mods), so guests get
-     * a read-only view of what they are about to run. Compact by design — the
+     * a read-only view of what they are about to run. Compact by design â€” the
      * full Mods page stays the place to install packages and read details. */
     /* Not while the in-app file browser is up: it is a root-level modal
      * too, and opening this one would close it (enabling a mod here can ask
@@ -11940,7 +11946,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
 
         /* GUEST: the plan is the host's published package list, which may
          * name packages this peer does not have. Those must be visible (and
-         * downloadable) — they are exactly why the match cannot start. */
+         * downloadable) â€” they are exactly why the match cannot start. */
         if (!is_host) {
             const int plan_n =
                 np->lobby_mods_count ? np->lobby_mods_count(np->ctx) : 0;
@@ -11959,7 +11965,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
              * above it. Unwrapped, one long sentence sets the dialog's width
              * and stretches it past the window. */
             const float kModTextWrap = px(520);
-            /* One row per package: [status] name  version  — reason   [get]
+            /* One row per package: [status] name  version  â€” reason   [get]
              * The download control is per row rather than one button for the
              * whole plan, so a peer missing one package of five does not
              * re-fetch four it already has, and so the control sits next to
@@ -12001,7 +12007,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                                                     : "not installed";
                     ImGui::TextColored(col(th.text_muted), "%s%s%s%s",
                                        lm.version,
-                                       note[0] ? "  — " : "",
+                                       note[0] ? "  â€” " : "",
                                        note,
                                        lm.builtin ? "  [built-in]" : "");
 
@@ -12030,7 +12036,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                             ImGui::ProgressBar(row_prog / 100.0f,
                                                ImVec2(icon, icon), "");
                             if (ImGui::IsItemHovered())
-                                ImGui::SetTooltip("Downloading… %d%%", row_prog);
+                                ImGui::SetTooltip("Downloadingâ€¦ %d%%", row_prog);
                         } else {
                             char tip[224];
                             std::snprintf(tip, sizeof(tip),
@@ -12039,7 +12045,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                                                 "from the host in this build"
                                           : lm.installed
                                               ? "Get %s %s from the host again "
-                                                "(replaces your copy — use this "
+                                                "(replaces your copy â€” use this "
                                                 "if the mod is not working)"
                                               : "Download %s %s from the host",
                                           lm.name, lm.version);
@@ -12055,7 +12061,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                                      * a fault that is not there. */
                                     std::snprintf(m->mod_status,
                                                   sizeof(m->mod_status),
-                                                  "Already downloading — let "
+                                                  "Already downloading â€” let "
                                                   "it finish, then get %s.",
                                                   lm.name);
                                 else if (rc != 0)
@@ -12098,7 +12104,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                 }
                 if (plan_n == 0) {
                     ImGui::TextColored(col(th.text_muted),
-                                       "The host has not enabled any mods — "
+                                       "The host has not enabled any mods â€” "
                                        "vanilla match.");
                 }
             }
@@ -12125,7 +12131,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + kModTextWrap);
                     ImGui::TextColored(col(th.warn),
                         "One or more mods target a different dump of this game "
-                        "than yours. Downloading will not help — the host and "
+                        "than yours. Downloading will not help â€” the host and "
                         "you need the same disc image.");
                     ImGui::PopTextWrapPos();
                 }
@@ -12134,7 +12140,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                     ImGui::TextColored(col(th.text_muted),
                         "This build cannot download mods from the host yet. "
                         "Install them yourself to play. You can stay in the "
-                        "lobby — the match simply will not start until every "
+                        "lobby â€” the match simply will not start until every "
                         "player has them.");
                     ImGui::PopTextWrapPos();
                 } else {
@@ -12144,7 +12150,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                                        "mod(s) one after another; the arrow "
                                        "beside a row fetches just that one. "
                                        "Downloading runs the host's code on "
-                                       "your machine — only accept mods from "
+                                       "your machine â€” only accept mods from "
                                        "a host you trust.", missing_n);
                     ImGui::PopTextWrapPos();
                     if (progress >= 0 && progress < 100) {
@@ -12237,7 +12243,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                 }
 
                 /* Options of an ENABLED feature are part of the plan, so they
-                 * belong here — a divergent option value is exactly the kind
+                 * belong here â€” a divergent option value is exactly the kind
                  * of mismatch that only shows up as a mid-race desync. */
                 if (enabled && f.option_count > 0 && mods->feature_option_get) {
                     ImGui::Indent(px(24));
@@ -12257,7 +12263,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
             if (shown == 0) {
                 ImGui::TextColored(col(th.text_muted),
                                    launcher_mod_listed_feature_count(mods)
-                                       ? "No mods enabled — vanilla match."
+                                       ? "No mods enabled â€” vanilla match."
                                        : "No mod features installed.");
             }
         }
@@ -12304,9 +12310,9 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
         ImGui::TextColored(col(th.accent2), "%s", first_name);
     else
         ImGui::TextColored(col(th.accent2), "%s +%d more", first_name, enabled_n - 1);
-    /* Mods — host picks the lobby's set; guests get the read-only view of
+    /* Mods â€” host picks the lobby's set; guests get the read-only view of
      * what they will run (the host's plan is authoritative at launch). */
-    if (ImGui::Button(s.is_host ? "Choose mods…" : "View mods…",
+    if (ImGui::Button(s.is_host ? "Choose modsâ€¦" : "View modsâ€¦",
                       ImVec2(px(150), px(30))))
         m->netplay_lobby_mods_open = true;
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
@@ -12314,7 +12320,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
             ? "Pick the mods everyone in this lobby will run"
             : "See the mods the host has enabled for this lobby");
     /* Readiness: the host cannot start until every peer can run the plan,
-     * so say plainly which state the room is in — and warn about what
+     * so say plainly which state the room is in â€” and warn about what
      * downloading a mod actually means (it is code from another player). */
     if (np->lobby_mods_count) {
         const int lobby_mod_n = np->lobby_mods_count(np->ctx);
@@ -12322,7 +12328,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
         ImGui::PushTextWrapPos(0.0f);
         if (lobby_mod_n <= 0) {
             ImGui::TextColored(col(th.text_muted),
-                               "No mods required — vanilla match.");
+                               "No mods required â€” vanilla match.");
         } else if (s.peers_not_ready == 0 && s.peers_missing_files == 0 &&
                    s.local_missing_files == 0) {
             ImGui::TextColored(col(th.good),
@@ -12331,7 +12337,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
         } else {
             if (s.peers_not_ready > 0)
                 ImGui::TextColored(col(th.warn),
-                                   "Waiting on: %s — not ready yet: their copy "
+                                   "Waiting on: %s â€” not ready yet: their copy "
                                    "of the game is not selected, or this "
                                    "lobby's mods are not installed there (they "
                                    "can open 'View mods' to download them from "
@@ -12341,7 +12347,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                                                         : "another player");
             if (s.peers_missing_files > 0)
                 ImGui::TextColored(col(th.warn),
-                                   "Waiting on: %s — the mods need files from "
+                                   "Waiting on: %s â€” the mods need files from "
                                    "their own copy of those games, which they "
                                    "have not selected yet. The match cannot "
                                    "start until then.",
@@ -12351,7 +12357,7 @@ static void draw_lobby_mods_popup(LauncherModel* m, const LauncherTheme& th,
                                    "You need to select: %s. These mods use "
                                    "files from your own copy of those games.",
                                    s.local_missing_labels);
-                if (ImGui::Button("Select files…"))
+                if (ImGui::Button("Select filesâ€¦"))
                     s_lobby_files_open = true;
             }
         }
@@ -12415,11 +12421,11 @@ static void draw_lobby_seats(LauncherModel* m, const LauncherTheme& th,
         ImGui::TextColored(col(th.accent), "PSX-Link lobby");
         ImGui::SameLine();
         ImGui::TextColored(col(th.text_muted),
-                           " — two linked consoles, 2 players each");
-        seat_table("lobby_players_a", "Console A — Players 1 & 2", player_view,
+                           " â€” two linked consoles, 2 players each");
+        seat_table("lobby_players_a", "Console A â€” Players 1 & 2", player_view,
                    0, 2);
         ImGui::Spacing();
-        seat_table("lobby_players_b", "Console B — Players 3 & 4", player_view,
+        seat_table("lobby_players_b", "Console B â€” Players 3 & 4", player_view,
                    2, s.max_slots < 4 ? s.max_slots : 4);
         {
             bool b_occupied = false;
@@ -12427,7 +12433,7 @@ static void draw_lobby_seats(LauncherModel* m, const LauncherTheme& th,
                 if (s.occupied[i]) b_occupied = true;
             if (!b_occupied)
                 ImGui::TextColored(col(th.text_muted),
-                    "Console B is empty — the match will start as a standard "
+                    "Console B is empty â€” the match will start as a standard "
                     "2-player race.");
         }
     } else {
@@ -12442,7 +12448,7 @@ static void draw_lobby_seats(LauncherModel* m, const LauncherTheme& th,
         s.slots[1].memcard_has_card && s.slots[1].memcard_share &&
         (!np->guest_memcard_get || np->guest_memcard_get(np->ctx))) {
         ImGui::TextColored(col(th.text_muted),
-                           "P2 (%s) brings their memory card — it is slot 2 for "
+                           "P2 (%s) brings their memory card â€” it is slot 2 for "
                            "everyone this match.",
                            s.slots[1].display_name);
     }
@@ -12468,7 +12474,7 @@ static void draw_lobby_seats(LauncherModel* m, const LauncherTheme& th,
             ImGui::PopTextWrapPos();
         }
     }
-    /* Session BIOS notice (OpenBIOS vs SCPH1001). Keep copy plain — hosts care
+    /* Session BIOS notice (OpenBIOS vs SCPH1001). Keep copy plain â€” hosts care
      * about save-state compatibility, not kernel-RAM details.
      * Orange OpenBIOS override only when a peer cannot run SCPH; host retail
      * preference otherwise settles SCPH (even if a guest prefers OpenBIOS).
@@ -12530,7 +12536,7 @@ static void draw_lobby_seats(LauncherModel* m, const LauncherTheme& th,
         if (st == 1) {
             ImGui::TextColored(col(th.text_muted),
                                "Waiting for the other player to accept the seat "
-                               "swap…");
+                               "swapâ€¦");
         } else if (st == -1) {
             ImGui::TextColored(col(th.warn),
                                "That player kept their seat.");
@@ -12556,7 +12562,7 @@ static void draw_lobby_seats(LauncherModel* m, const LauncherTheme& th,
     }
 }
 
-/* "Vanilla match." / "Widescreen (16:9) +1 more" — the plan every peer will
+/* "Vanilla match." / "Widescreen (16:9) +1 more" â€” the plan every peer will
  * run (host-authoritative). False when this build has no mod provider, so
  * the caller can fall back to a plain label. */
 static bool np_lobby_mods_summary(const LauncherModel* m, char* out, size_t cap) {
@@ -12713,8 +12719,8 @@ static void draw_lobby_chat(LauncherModel* m, const LauncherTheme& th,
     }
     const ChatPanelIo io{np->ctx, np->chat_send, np->chat_count, np->chat_get};
     draw_chat_panel(m, th, io, "lobby_chat", tab_content ? nullptr : "CHAT",
-                    "Say hello — everyone in the room sees this.",
-                    "Message the lobby…", "Chat is not available in this room.",
+                    "Say hello â€” everyone in the room sees this.",
+                    "Message the lobbyâ€¦", "Chat is not available in this room.",
                     m->netplay_chat_edit, sizeof(m->netplay_chat_edit),
                     &m->netplay_chat_seen_seq, &m->netplay_chat_focus);
 }
@@ -12732,16 +12738,16 @@ static void draw_server_chat(LauncherModel* m, const LauncherTheme& th,
     const ChatPanelIo io{np->ctx, np->server_chat_send, np->server_chat_count,
                          np->server_chat_get};
     draw_chat_panel(m, th, io, "server_chat", "SERVER CHAT",
-                    "Everyone online for this game sees this — no history, "
+                    "Everyone online for this game sees this â€” no history, "
                     "only what is said while you are here.",
-                    "Message everyone playing this game…",
+                    "Message everyone playing this gameâ€¦",
                     "Server chat is not available right now.",
                     m->netplay_schat_edit, sizeof(m->netplay_schat_edit),
                     &m->netplay_schat_seen_seq, &m->netplay_schat_focus);
 }
 
 /* Lobby Settings popup: the room address, the match settings, and the mod
- * plan — the things a host tunes, and a guest looks up. Opened from the
+ * plan â€” the things a host tunes, and a guest looks up. Opened from the
  * footer. The mod picker is its own modal, and ImGui does not nest two
  * modals, so choosing mods from here closes this one first. */
 static bool np_lobby_chat_unread(LauncherModel* m, const RecompLauncherCNetplayCallbacks* np) {
@@ -12831,7 +12837,7 @@ void draw_lobby(LauncherModel* m, const LauncherTheme& th) {
     if (!np_lobby_seated(m, np)) {
         /* The frame flips the view on its next pass; say why this is blank
          * for the frame in between rather than drawing a stale room. */
-        ImGui::TextColored(col(th.text_muted), "Leaving lobby…");
+        ImGui::TextColored(col(th.text_muted), "Leaving lobbyâ€¦");
         return;
     }
 
@@ -12941,7 +12947,7 @@ static void draw_lobby_footer(LauncherModel* m, const LauncherTheme& th,
     const float play_w = px(210);
     const float gap = px(10);
 
-    /* Leave — red, pinned left. */
+    /* Leave â€” red, pinned left. */
     const LngColor leave_bg = {0.72f, 0.20f, 0.24f, 1.0f};
     const LngColor leave_hov = {0.84f, 0.28f, 0.32f, 1.0f};
     const LngColor leave_act = {0.58f, 0.14f, 0.18f, 1.0f};
@@ -12954,7 +12960,7 @@ static void draw_lobby_footer(LauncherModel* m, const LauncherTheme& th,
         np_lobby_leave(m, np);
     ImGui::PopStyleColor(4);
 
-    /* Settings — the room address, match settings and mod plan. The host
+    /* Settings â€” the room address, match settings and mod plan. The host
      * edits there; a guest gets the same page read-only, which is where it
      * finds the room's address and what the host has chosen. */
     const float settings_w = px(130);
@@ -13019,7 +13025,7 @@ static void draw_lobby_footer(LauncherModel* m, const LauncherTheme& th,
          * host's PLAY would be, not after the match has started. */
         const char* noun = (m->rom_noun && m->rom_noun[0]) ? m->rom_noun : "ROM";
         char label[64];
-        std::snprintf(label, sizeof(label), "Select %s…", noun);
+        std::snprintf(label, sizeof(label), "Select %sâ€¦", noun);
         ImGui::SetCursorScreenPos(ImVec2(origin.x + fullw - play_w, cta_y));
         if (neon_cta("##lobby_select_rom", label, ImVec2(play_w, play_h), true))
             lobby_pick_game_rom(m);
@@ -13030,7 +13036,7 @@ static void draw_lobby_footer(LauncherModel* m, const LauncherTheme& th,
         ImGui::SetCursorScreenPos(ImVec2(
             origin.x + fullw - play_w,
             cta_y + (play_h - ImGui::GetTextLineHeight()) * 0.5f));
-        ImGui::TextColored(col(th.text_muted), "Waiting for the host to start…");
+        ImGui::TextColored(col(th.text_muted), "Waiting for the host to startâ€¦");
     }
     (void)th;
 }
@@ -13332,7 +13338,7 @@ static void np_enter_netplay(LauncherModel* m, int mode) {
     m->netplay_list_fresh = false;
     if (mode == 2) {
         std::snprintf(m->netplay_status, sizeof(m->netplay_status),
-                      "Connecting to lobby server…");
+                      "Connecting to lobby serverâ€¦");
     } else {
         m->netplay_status[0] = '\0';
     }
@@ -13522,7 +13528,7 @@ void draw_netplay_signin_page(LauncherModel* m, const LauncherTheme& th) {
     ImGui::Spacing();
     ImGui::TextColored(col(th.text_muted),
                        "Online play on this server needs an account. LAN and "
-                       "Direct IP do not — go back and pick those to play "
+                       "Direct IP do not â€” go back and pick those to play "
                        "without signing in.");
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, px(16)));
@@ -13535,7 +13541,7 @@ void draw_netplay_signin_page(LauncherModel* m, const LauncherTheme& th) {
         if (s_signin_waiting_since <= 0.0) s_signin_waiting_since = now;
         const bool stalled = now - s_signin_waiting_since > 10.0;
 
-        ImGui::TextColored(col(th.accent2), "Waiting for Discord…");
+        ImGui::TextColored(col(th.accent2), "Waiting for Discordâ€¦");
         ImGui::PushTextWrapPos(wrap);
         ImGui::TextColored(col(th.text_muted),
                            "Finish signing in on the page that opened in your "
@@ -13705,7 +13711,7 @@ void draw_netplay(LauncherModel* m, const LauncherTheme& th) {
             ImGui::TableSetColumnIndex(0);
             ImVec2 row_pos = ImGui::GetCursorScreenPos();
             const bool selected = (m->netplay_selected_lobby == i);
-            /* Anonymous selectable for hit-testing only — a labeled Selectable
+            /* Anonymous selectable for hit-testing only â€” a labeled Selectable
              * was rendering like a full-width text field ("Lobby"). */
             if (ImGui::Selectable("##lobby_row", selected,
                                   ImGuiSelectableFlags_SpanAllColumns |
@@ -13745,7 +13751,7 @@ void draw_netplay(LauncherModel* m, const LauncherTheme& th) {
             else if (row.latency_ms >= 0)
                 ImGui::Text("%d ms", row.latency_ms);
             else
-                ImGui::TextColored(col(th.text_muted), "—");
+                ImGui::TextColored(col(th.text_muted), "â€”");
             ImGui::TableSetColumnIndex(4);
             {
                 ImVec2 cell = ImGui::GetCursorScreenPos();
@@ -15737,7 +15743,7 @@ void draw_custom_content(LauncherModel* m, const LauncherTheme& th) {
 // up here via find_composed() and draw whatever's both listed and available().
 // Online identity card (dashboard, under the controller card). Double
 // opt-in like the BIOS row: the console profile must LIST "identity" in
-// panels_dashboard AND the game must set GameInfo.has_player_name — most
+// panels_dashboard AND the game must set GameInfo.has_player_name â€” most
 // titles have no online play and never see this card (owner directive:
 // shared launcher features are per-game opt-in).
 int avail_identity(const LauncherModel* m) { return m->has_player_name; }
@@ -15781,7 +15787,7 @@ const LauncherPanel kPanelRegistry[] = {
 // Footer: a fixed-height band with the neon divider pinned to its TOP and the
 // CTA vertically centred inside it. Laid out from an explicit origin (not the
 // running cursor) so it is pixel-identical on every view and the CTA's glow
-// always has clearance below the divider — Settings has less body content, and
+// always has clearance below the divider â€” Settings has less body content, and
 // a cursor-relative footer let the glow ride up into the rule.
 void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -15860,7 +15866,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
                                 ? np_am->automatch_pool(np_am->ctx) : 0;
         const int am_secs = (np_am && np_am->automatch_queued_secs)
                                 ? np_am->automatch_queued_secs(np_am->ctx) : 0;
-        /* The label owns text the launcher itself writes, so the ⚡ goes
+        /* The label owns text the launcher itself writes, so the âš¡ goes
          * through the atlas the same way a chat line's emoji does -- without
          * this it draws as the merged OpenMoji outline. The emoji is kept out
          * of the translated string so a translator carries words, not a
@@ -15872,10 +15878,10 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
                 /* The elapsed time IS the button: a queue with no visible
                  * clock reads as a hang, and this is also the only control
                  * that leaves the queue. */
-                std::snprintf(raw, sizeof(raw), "⚡ %s %d:%02d", ui_text("Queued"),
+                std::snprintf(raw, sizeof(raw), "âš¡ %s %d:%02d", ui_text("Queued"),
                               am_secs / 60, am_secs % 60);
             } else {
-                std::snprintf(raw, sizeof(raw), "⚡ %s", ui_text("Automatch"));
+                std::snprintf(raw, sizeof(raw), "âš¡ %s", ui_text("Automatch"));
             }
             emoji_display(raw, automatch_label, sizeof(automatch_label));
         }
@@ -16046,9 +16052,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     // windows is easy to wander out of with no way back; these are the forcing
     // functions that snap the highlight back to the primary action. Start
     // deliberately only HIGHLIGHTS PLAY (does not launch), so it can't fire the
-    // game by accident — the launch is the activate button (A/Cross) on the
+    // game by accident â€” the launch is the activate button (A/Cross) on the
     // focused PLAY, or a mouse click. SetKeyboardFocusHere() targets the NEXT
-    // submitted item — PLAY's button.
+    // submitted item â€” PLAY's button.
     // Not while the player is typing, and not over an open modal --
     // rui_nav_rehome_to_play() carries the why.
     if (rui_nav_rehome_to_play())
@@ -16154,7 +16160,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     (void)win;
 }
 
-/* Compact progress-only modal while a setup job runs — closes the full
+/* Compact progress-only modal while a setup job runs â€” closes the full
  * first-run form so nothing else is interactive. */
 enum SetupPlatKind {
     SETUP_PLAT_GENERIC = 0,
@@ -16202,7 +16208,7 @@ static const char* kRetcommToolchainsReleasesUrl =
     "https://github.com/TechnicallyComputers/retcomm-toolchains/releases";
 #endif
 
-/* TextLinkOpenURL is 1.91+; HOST_IMGUI may be older — fall back to a button. */
+/* TextLinkOpenURL is 1.91+; HOST_IMGUI may be older â€” fall back to a button. */
 static void setup_url_link(const char* label, const char* url) {
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19100
     ImGui::TextLinkOpenURL(label, url);
@@ -16214,7 +16220,7 @@ static void setup_url_link(const char* label, const char* url) {
         ImGui::SetTooltip("%s", url);
 }
 
-/* Compact progress-only modal while a setup job runs — closes the full
+/* Compact progress-only modal while a setup job runs â€” closes the full
  * first-run form so nothing else is interactive. */
 static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th) {
     static const char* kProgPopup = "Setup progress";
@@ -16240,7 +16246,7 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
     ImGui::TextColored(col(th.accent), "%s", job);
     ImGui::PushTextWrapPos(wrap_x);
     ImGui::TextColored(col(th.text_muted),
-                       "Please wait — %s is working. Do not close this window.",
+                       "Please wait â€” %s is working. Do not close this window.",
                        game);
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, px(14)));
@@ -16250,7 +16256,7 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
      * grew to fit, the next short line shrank it back -- a window that
      * bounced in height on every ninja step. Reserve exactly two lines and
      * elide anything that would need a third, so the frame never moves. */
-    const char* st = m->setup_status[0] ? m->setup_status : "Working…";
+    const char* st = m->setup_status[0] ? m->setup_status : "Workingâ€¦";
     const bool warn_st =
         (strncmp(st, "WARNING", 7) == 0) ||
         (strstr(st, "Do not close") != nullptr) ||
@@ -16269,13 +16275,13 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
             while (mid > 0 && mid < hi && (static_cast<unsigned char>(st[mid]) & 0xC0) == 0x80)
                 --mid;
             if (mid <= lo) { hi = lo; break; }
-            std::snprintf(probe, sizeof(probe), "%.*s…", static_cast<int>(mid), st);
+            std::snprintf(probe, sizeof(probe), "%.*sâ€¦", static_cast<int>(mid), st);
             if (ImGui::CalcTextSize(probe, nullptr, false, wrap_w).y <= two_lines)
                 lo = mid;
             else
                 hi = mid - 1;
         }
-        std::snprintf(shown, sizeof(shown), "%.*s…", static_cast<int>(lo), st);
+        std::snprintf(shown, sizeof(shown), "%.*sâ€¦", static_cast<int>(lo), st);
     }
     const ImVec2 status_pos = ImGui::GetCursorPos();
     ImGui::PushTextWrapPos(wrap_x);
@@ -16533,8 +16539,8 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
             char ver_line[160];
             std::snprintf(
                 ver_line, sizeof(ver_line), "Installed: %s   Latest: %s",
-                m->setup_tc_local_ver[0] ? m->setup_tc_local_ver : "—",
-                m->setup_tc_remote_ver[0] ? m->setup_tc_remote_ver : "—");
+                m->setup_tc_local_ver[0] ? m->setup_tc_local_ver : "â€”",
+                m->setup_tc_remote_ver[0] ? m->setup_tc_remote_ver : "â€”");
             ImGui::TextColored(col(want_update ? th.warn : th.good), "%s",
                                ver_line);
         }
@@ -16577,7 +16583,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                 zelided);
             ImGui::SameLine();
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(6)));
-            if (ImGui::Button("Browse zip…##tc", ImVec2(px(128), px(32)))) {
+            if (ImGui::Button("Browse zipâ€¦##tc", ImVec2(px(128), px(32)))) {
                 PickRequest req;
                 req.title = "Select cmake-clang-v1 toolchain zip";
                 req.patterns = {"*.zip"};
@@ -16736,11 +16742,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
         } else if (m->has_bios) {
             ImGui::TextColored(col(th.text_muted),
                 "This build is already ready. Confirm a BIOS image and a "
-                "playable %s below — previous picks were cleared from settings.",
+                "playable %s below â€” previous picks were cleared from settings.",
                 noun);
         } else {
             ImGui::TextColored(col(th.text_muted),
-                "This build is already ready. Confirm a playable %s below — "
+                "This build is already ready. Confirm a playable %s below â€” "
                 "the previous pick was cleared from settings.",
                 noun);
         }
@@ -16797,7 +16803,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
         const char* bios_help =
             (plat == SETUP_PLAT_GBA)
                 ? "Browse for your gba_bios.bin dump (16 KB, SHA-1 "
-                  "300c20df… — dumped from a Game Boy Advance). Setup packages "
+                  "300c20dfâ€¦ â€” dumped from a Game Boy Advance). Setup packages "
                   "do not ship a redistributable GBA BIOS."
             : (plat == SETUP_PLAT_PSX)
                 ? (offers_bundled
@@ -16845,7 +16851,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
         ImGui::PopStyleVar();
         if (m->setup_bios_detail[0]) {
             /* "not compiled into this build" is the reason the footer button
-             * changed — it must not read as a muted aside. */
+             * changed â€” it must not read as a muted aside. */
             const bool detail_warn =
                 m->setup_bios_warn || m->setup_bios_needs_regen;
             ImGui::PushTextWrapPos(wrap_x);
@@ -16884,7 +16890,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                               kPsxDiscNote);
         ImGui::PushTextWrapPos(wrap_x);
     } else if (plat == SETUP_PLAT_PSX) {
-        /* Keep the note as one wrapped TextColored block — SameLine +
+        /* Keep the note as one wrapped TextColored block â€” SameLine +
          * TextLinkOpenURL after a wrapped line leaves a huge empty gap in
          * BeginPopupModal (Windows first-run wizard regression). */
         ImGui::TextColored(col(th.text_muted),
@@ -16961,8 +16967,8 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
     }
 
     /* Full first-run only: Generate & rebuild. Media-confirm (cleared disc/
-     * BIOS with sources already present) skips this — regenerate stays in
-     * Settings → SYSTEM when the host exposes it. */
+     * BIOS with sources already present) skips this â€” regenerate stays in
+     * Settings â†’ SYSTEM when the host exposes it. */
     if (!media_confirm &&
         (m->prepare_disc_cb || m->prepare_with_progress_cb)) {
         ImGui::Dummy(ImVec2(0, px(12)));
@@ -16999,10 +17005,10 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                                    ? m->prepare_disc_label
                                    : ((m->rebuild_after_prepare &&
                                        m->rebuild_with_progress_cb)
-                                          ? "Generate & rebuild…"
+                                          ? "Generate & rebuildâ€¦"
                                           : (plat == SETUP_PLAT_PSX
-                                                 ? "Prepare disc…"
-                                                 : "Convert raw dump…"));
+                                                 ? "Prepare discâ€¦"
+                                                 : "Convert raw dumpâ€¦"));
         const bool use_selected = m->prepare_use_selected_rom;
         /* In a build that holds no BIOS of its own, Generate with no BIOS
          * chosen ran the disc check and then stopped with the command line's
@@ -17082,7 +17088,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
     }
     if (bios_regen && !prep_section_shown) {
         /* The staged BIOS has no linked backend, so Confirm/Continue could
-         * never succeed. Same button, same place — it just does the thing the
+         * never succeed. Same button, same place â€” it just does the thing the
          * player was told they need. */
         const char* blocker = launcher_model_setup_bios_regen_blocker(m);
         const char* regen_lbl = launcher_model_bios_prepare_available(m)
@@ -17199,7 +17205,7 @@ void draw_bios_confirm_modal(LauncherModel* m, const LauncherTheme& th) {
             "This retail BIOS is not compiled into the current build yet. "
             "Generate & rebuild will emit its BIOS C and rebuild the game binary "
             "with your current disc and toolchain. OpenBIOS switches never need "
-            "this — use Use OpenBIOS instead.");
+            "this â€” use Use OpenBIOS instead.");
     else
         ImGui::TextWrapped(
             "This retail BIOS is not compiled into the current build yet. "
@@ -17227,7 +17233,7 @@ void draw_bios_confirm_modal(LauncherModel* m, const LauncherTheme& th) {
                           (m->prepare_with_progress_cb || m->prepare_disc_cb));
     if (!can_gen) ImGui::BeginDisabled();
     if (ImGui::Button(bios_prep ? launcher_model_bios_prepare_button(m)
-                                : "Generate & rebuild…", ImVec2(px(200), px(32))))
+                                : "Generate & rebuildâ€¦", ImVec2(px(200), px(32))))
         launcher_model_bios_confirm_accept(m);
     if (!can_gen) {
         ImGui::EndDisabled();
@@ -17291,7 +17297,7 @@ void draw_bios_play_modal(LauncherModel* m, const LauncherTheme& th) {
                           (m->prepare_with_progress_cb || m->prepare_disc_cb));
     if (!can_gen) ImGui::BeginDisabled();
     if (ImGui::Button(bios_prep ? launcher_model_bios_prepare_button(m)
-                                : "Generate & rebuild…", ImVec2(px(200), px(32))))
+                                : "Generate & rebuildâ€¦", ImVec2(px(200), px(32))))
         launcher_model_bios_play_generate(m);
     if (!can_gen) {
         ImGui::EndDisabled();
@@ -17320,7 +17326,7 @@ void draw_pgo_confirm_modal(LauncherModel* m, const LauncherTheme& th) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(460));
     ImGui::TextWrapped(
         "This will rebuild an instrumented binary, run the intro FMV in PGO "
-        "training mode (video window open — do not close or interact with it), "
+        "training mode (video window open â€” do not close or interact with it), "
         "then rebuild the game with those profiles. Existing generated C is "
         "reused; the setup wizard is not run.");
     ImGui::Dummy(ImVec2(0, px(8)));
@@ -17479,7 +17485,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         }
     }
 
-    // ---- Marquee header: brand · GAME TITLE · subtitle .......... [nav] ----
+    // ---- Marquee header: brand Â· GAME TITLE Â· subtitle .......... [nav] ----
     ImVec2 hp = ImGui::GetCursorScreenPos();
     // Vertically center the brand mark against the two-line title block (game
     // title at 1.55x + platform at 1.0x). Computed from the mark's fitted height
@@ -17491,7 +17497,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     // case g_brand never loads and the title block starts flush-left with no
     // reserved gap. When present, the shared default is a 44x33 square mark; a
     // console that ships its OWN (typically wide) wordmark (SystemProfile.brand
-    // — the NES pill, the Genesis logo) draws it larger, sized to a target
+    // â€” the NES pill, the Genesis logo) draws it larger, sized to a target
     // HEIGHT with proportional width so the logo reads clearly.
     if (is_ps2_host(m)) {
         const float line_h=ImGui::GetTextLineHeight();
@@ -17611,7 +17617,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
             }
             if (m->view == LNG_VIEW_LOBBY) {
                 /* No Back: you are seated, and the only way out of a seat is
-                 * the footer's Leave Lobby — a Back that quietly kept the seat
+                 * the footer's Leave Lobby â€” a Back that quietly kept the seat
                  * would leave a ghost in the room. */
                 char summary[192];
                 const char* label =
@@ -17719,7 +17725,7 @@ bool is_modifier_scancode(SDL_Scancode sc) {
  * pad whose SDL_GameController mapping could not express the input (PSR issue
  * #15, the 8BitDo 64's C-buttons). N64 gamepad binds now live in the shared
  * per-GUID store, whose vocabulary is SDL gamepad names, so a raw field can no
- * longer be captured or written — see consoles/n64/n64_pad_binds.h. Kept as a
+ * longer be captured or written â€” see consoles/n64/n64_pad_binds.h. Kept as a
  * note rather than dead code, because "why can I not bind this pad's C-buttons
  * any more" deserves an answer at the place the answer used to live. */
 
@@ -17752,7 +17758,7 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
     const bool host_player_binds = m->settings_bindings &&
         !(capture_profile && capture_profile->id && !std::strcmp(capture_profile->id, "psx"));
 
-    // ESC cancels any capture — keyboard, pad, or hotkey.
+    // ESC cancels any capture â€” keyboard, pad, or hotkey.
     if (ev.type == SDL_EVENT_KEY_DOWN && LNG_EVKEY(ev) == SDLK_ESCAPE) {
         launcher_model_cancel_capture(m);
         launcher_model_cancel_hk_capture(m);
@@ -17884,7 +17890,7 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
         auto try_clear_release_wait = [&](uint32_t which) {
             if (!m->map_all_wait_release) return;
             if (!from_selected(which)) return;
-            // Require the whole pad at rest — clearing on a single idle axis
+            // Require the whole pad at rest â€” clearing on a single idle axis
             // let a held stick re-commit on every subsequent AXIS_MOTION.
             if (launcher_input_gamepad_at_rest(which))
                 m->map_all_wait_release = false;
@@ -17960,7 +17966,7 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
                 // PSX: every pad slot is a digital bit. Stick axes belong on
                 // L-Stick/R-Stick direction rows (indices 16..23); ignore them
                 // on face/shoulder slots so a twitchy stick cannot steal
-                // L1/Cross/etc. Trigger axes (L2/R2) are always OK — the
+                // L1/Cross/etc. Trigger axes (L2/R2) are always OK â€” the
                 // runtime thresholds them to digital. Buttons still win when
                 // SDL emits GAMEPAD_BUTTON_DOWN for the same physical control.
                 if (psx_cap) {
@@ -18029,7 +18035,7 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
         // by scancode, so it is named here; every other alternate-slot store
         // (PSX, Game Boy) goes through the slot-aware scancode setter, which
         // dispatches per profile. Single-bind stores (SNES/GBA/NES/Genesis) use
-        // the legacy setter — capture_slot is always 0 for them.
+        // the legacy setter â€” capture_slot is always 0 for them.
         const SystemProfile* prof = (const SystemProfile*)m->profile;
         const bool alt_slots = prof && prof->controller.binds_per_input >= 2;
         if (m->capture_assist || host_player_binds) {
@@ -18097,7 +18103,7 @@ std::string asset(const char* rel) {
 } // namespace
 
 // ---- launcher_panels.h contract implementation -------------------------------
-// The panel registry is defined above (kPanelRegistry, anonymous namespace) —
+// The panel registry is defined above (kPanelRegistry, anonymous namespace) â€”
 // only this backend's draw functions can populate it (they call ImGui::*), so
 // this is the sole implementation, matching today's single-backend reality.
 extern "C" const LauncherPanel* launcher_panels_all(void) {
@@ -18188,9 +18194,9 @@ extern "C" int recomp_launcher_run_loading(const char* window_title,
         }
         ImGui::TextUnformatted(window_title ? window_title : "Nintendo 64");
         ImGui::Spacing();
-        ImGui::TextWrapped("%s", status[0] ? status : "Starting game…");
+        ImGui::TextWrapped("%s", status[0] ? status : "Starting gameâ€¦");
         ImGui::ProgressBar(-float(ImGui::GetTime()), ImVec2(-1, 12), "");
-        if (cancel) ImGui::TextUnformatted("Canceling startup…");
+        if (cancel) ImGui::TextUnformatted("Canceling startupâ€¦");
         else if (ImGui::Button(ui_text("Cancel"))) cancel = true;
         ImGui::End();
         ImGui::Render();
@@ -18252,7 +18258,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 
     // Force `th` to be materialized before the store. Under the host -Os build,
     // GCC 15.2 otherwise miscompiled `g_th = th` (the value never reached the
-    // global — read back as NULL). This barrier + the `volatile` on g_th make
+    // global â€” read back as NULL). This barrier + the `volatile` on g_th make
     // the store reliably observable. Do not remove without re-verifying on the
     // gb-recompiled (-Os + ANGLE) build.
 #if defined(_MSC_VER)
@@ -18279,7 +18285,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         g_fixed_controller = launcher_texture_load(asset(m->fixed_controller->image_path).c_str());
     // A cover the player fetched (the cover button) goes in front of it.
     if (cover_applies(m)) cover_show(m);
-    // Controller art comes from the active SystemProfile's ControllerSpec —
+    // Controller art comes from the active SystemProfile's ControllerSpec â€”
     // never hardcoded console filenames in this common backend. Conventions:
     // a 32-bit TGA carries real alpha -> the plain alpha-respecting loader;
     // a 24-bit TGA has a flat backdrop baked in -> keyed out (top-left pixel)
@@ -18329,7 +18335,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             g_brand = launcher_texture_load(
                 asset((std::string("assets/img/") + brand_file).c_str()).c_str());
         // Optional platform wordmark: loads only if the profile names one AND
-        // the file is present (recomp-ui ships none — a console wordmark may be
+        // the file is present (recomp-ui ships none â€” a console wordmark may be
         // a third-party trademark). Missing file => header falls back to text.
         if (bprof && bprof->wordmark_image && bprof->wordmark_image[0])
             g_wordmark = launcher_texture_load(
