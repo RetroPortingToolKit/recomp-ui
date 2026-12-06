@@ -2798,11 +2798,14 @@ static void channel_grid_art(float width, float height) {
     ImGui::Dummy(ImVec2(w,h));
 }
 
-static void request_system_media(LauncherModel* m, bool folder) {
+static void request_system_media(LauncherModel* m, bool folder, bool backup = false) {
     PickRequest req;
     req.mode = folder ? PickMode::Folder : PickMode::OpenFile;
-    req.title = folder ? "Select extracted system folder" : "Select system NAND backup";
-    if (!folder) {
+    req.title = folder ? "Select extracted system folder" :
+        backup ? "Select original system NAND backup" : m->system_media_keys_required ? "Select original game WAD" : "Select system NAND backup";
+    if(backup) {
+        req.patterns={"*.bin"};req.description="Original BootMii NAND backup (nand.bin)";
+    } else if (!folder) {
         for (int i=0;m->rom_patterns && i<m->num_rom_patterns;++i)
             if(m->rom_patterns[i]) req.patterns.emplace_back(m->rom_patterns[i]);
         req.description=m->rom_filter_desc ? m->rom_filter_desc : "System backup";
@@ -2813,8 +2816,39 @@ static void request_system_media(LauncherModel* m, bool folder) {
     ui_pick(m,std::move(req));
 }
 
+static void draw_system_media_keys(LauncherModel* m, const LauncherTheme& th) {
+    if(!m->system_media_keys_path || !m->system_media_keys_capacity)return;
+    const bool required=m->system_media_keys_required;
+    const char* name=m->system_media_keys_name ? m->system_media_keys_name : "Console keys (optional)";
+    if(!required && !ImGui::TreeNode(name))return;
+    ImGui::PushID("system_media_keys");
+    if(required)ImGui::TextColored(col(th.accent),"%s",name);
+    ImGui::TextWrapped("%s",m->system_media_keys_note ? m->system_media_keys_note :
+        "For an encrypted NAND backup without embedded keys, select its matching keys.bin. Extracted folders do not need this.");
+    ImGui::TextWrapped("%s",m->system_media_keys_path[0] ? m->system_media_keys_path :
+        required ? "No key selected." : "No separate key backup selected.");
+    if(ImGui::Button(required ? "Select key file..." : "Select keys backup...")) {
+        PickRequest req;req.title=required ? "Select key file" : "Select console keys backup";
+        for(int i=0;m->system_media_keys_patterns && i<m->num_system_media_keys_patterns;++i)
+            if(m->system_media_keys_patterns[i])req.patterns.emplace_back(m->system_media_keys_patterns[i]);
+        if(req.patterns.empty())req.patterns={"*.bin"};
+        req.description=m->system_media_keys_filter_desc ? m->system_media_keys_filter_desc : "Console keys backup (keys.bin)";
+        req.on_pick=[m](const char* path) {
+            if(path && std::strlen(path)<m->system_media_keys_capacity)
+                std::snprintf(m->system_media_keys_path,m->system_media_keys_capacity,"%s",path);
+        };
+        ui_pick(m,std::move(req));
+    }
+    if(m->system_media_keys_path[0]) {
+        ImGui::SameLine();
+        if(ImGui::Button("Clear"))m->system_media_keys_path[0]=0;
+    }
+    ImGui::PopID();
+    if(!required)ImGui::TreePop();
+}
+
 static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float width) {
-    if(m->channel_grid_art) {
+    if(m->channel_grid_art || (m->system_media_keys_required && g_boxart.id)) {
         if(g_boxart.id) hero_boxart_centered(g_boxart,120.0f,width);
         else channel_grid_art(width,px(120));
         ImGui::Dummy(ImVec2(0,px(16)));
@@ -2831,28 +2865,25 @@ static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float w
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0,px(12)));
     ImGui::BeginDisabled(m->setup_preparing || m->in_session || !m->prepare_disc_cb);
-    if(ImGui::Button("Import NAND backup...",ImVec2(width,px(34))))
+    if(m->system_media_keys_required) {
+        draw_system_media_keys(m,th);
+        ImGui::Dummy(ImVec2(0,px(12)));
+    }
+    const char* import_label=m->system_media_keys_required && m->prepare_disc_label ?
+        m->prepare_disc_label : "Import NAND backup...";
+    if(ImGui::Button(import_label,ImVec2(width,px(34))))
         request_system_media(m,false);
-    if(m->system_media_folders && ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))
-        request_system_media(m,true);
-    if(m->system_media_keys_path && m->system_media_keys_capacity>0 &&
-       ImGui::TreeNode("Console keys (optional)")) {
-        ImGui::TextWrapped("For an encrypted NAND backup without embedded keys, select its matching keys.bin. Extracted folders do not need this.");
-        ImGui::TextWrapped("%s",m->system_media_keys_path[0]?m->system_media_keys_path:"No separate key backup selected.");
-        if(ImGui::Button("Select keys backup...")) {
-            PickRequest req;req.title="Select console keys backup";
-            req.patterns={"*.bin"};req.description="Console keys backup (keys.bin)";
-            req.on_pick=[m](const char* path) {
-                if(path && std::strlen(path)<m->system_media_keys_capacity)
-                    std::snprintf(m->system_media_keys_path,m->system_media_keys_capacity,"%s",path);
-            };
-            ui_pick(m,std::move(req));
+    if(m->system_media_keys_required) {
+        if(m->system_media_folders && ImGui::TreeNode("Advanced: original system data")) {
+            ImGui::TextWrapped("Use an original console backup or extracted system folder. Matching console keys must be beside nand.bin or included in its footer. Existing profiles and saves are preserved.");
+            if(ImGui::Button("Import system backup...",ImVec2(width,px(34))))request_system_media(m,false,true);
+            if(ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))request_system_media(m,true);
+            ImGui::TreePop();
         }
-        if(m->system_media_keys_path[0]) {
-            ImGui::SameLine();
-            if(ImGui::Button("Clear"))m->system_media_keys_path[0]=0;
-        }
-        ImGui::TreePop();
+    } else {
+        if(m->system_media_folders && ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))
+            request_system_media(m,true);
+        draw_system_media_keys(m,th);
     }
     ImGui::EndDisabled();
     if(m->in_session) ImGui::TextWrapped("System files can be changed from the startup launcher.");
@@ -16062,7 +16093,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) &&
         !launching && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
-                           : m->in_session ? "RESUME" : m->system_media_title ? "LAUNCH" : "PLAY";
+                           : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
                  ImVec2(play_w, play_h), play_enabled)) {
         press_play(m);

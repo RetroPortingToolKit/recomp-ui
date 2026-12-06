@@ -613,6 +613,12 @@ void launcher_model_init(LauncherModel* m,
         m->system_media_folders = game->system_media_folders != 0;
         m->system_media_keys_path = game->system_media_keys_path;
         m->system_media_keys_capacity = game->system_media_keys_capacity;
+        m->system_media_keys_name = game->system_media_keys_name;
+        m->system_media_keys_note = game->system_media_keys_note;
+        m->system_media_keys_patterns = game->system_media_keys_patterns;
+        m->num_system_media_keys_patterns = game->num_system_media_keys_patterns;
+        m->system_media_keys_filter_desc = game->system_media_keys_filter_desc;
+        m->system_media_keys_required = game->system_media_keys_required != 0;
         m->channel_grid_art = game->channel_grid_art != 0;
         m->peripherals_title = game->peripherals_title;
         m->peripherals = game->peripherals;

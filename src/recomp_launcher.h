@@ -3116,7 +3116,19 @@ typedef struct RecompLauncherCGameInfo {
     const RecompLauncherCRomSourceProvider* rom_sources;
     /* NULL retains the existing native-save UI and import behavior. */
     const RecompLauncherCSaveImportProvider* save_imports;
+    /* Optional system-media key vocabulary. Required keys are shown directly
+     * on Home; zero retains the collapsed, optional console-backup row.
+     * The host validates/imports keys and owns the existing mutable path.
+     * Borrowed strings/patterns outlive the launcher call. No code generation
+     * or first-run wizard is enabled by these fields. */
+    const char* system_media_keys_name;
+    const char* system_media_keys_note;
+    const char* const* system_media_keys_patterns;
+    int num_system_media_keys_patterns;
+    const char* system_media_keys_filter_desc;
+    int system_media_keys_required;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1

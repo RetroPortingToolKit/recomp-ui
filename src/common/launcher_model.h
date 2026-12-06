@@ -317,6 +317,12 @@ typedef struct {
     bool system_media_folders;
     char* system_media_keys_path;
     size_t system_media_keys_capacity;
+    const char* system_media_keys_name;
+    const char* system_media_keys_note;
+    const char* const* system_media_keys_patterns;
+    int num_system_media_keys_patterns;
+    const char* system_media_keys_filter_desc;
+    bool system_media_keys_required;
     bool channel_grid_art;
     const char* peripherals_title;
     RecompLauncherCPeripheral* peripherals;
