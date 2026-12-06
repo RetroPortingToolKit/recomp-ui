@@ -77,12 +77,16 @@ extern "C" {
 // window's UI thread; each translation unit retains its initialized view.
 static inline const SystemProfile* launcher_system_segacd_profile(void) {
     static SystemProfile profile;
+    static const char* const settings[] = { "system", "video", "audio", NULL };
     if (!profile.id) {
         profile = kSystemProfileGenesis;
         profile.platform = "SEGA CD";
         profile.rom_noun = "Disc";
         profile.verify.mode = 1;
         profile.verify.image_hash_only = 1;
+        // The named BIOS picker lives in Settings > System. The card's
+        // availability hides it for the BIOS-only title, which needs no donor.
+        profile.panels_settings = settings;
     }
     return &profile;
 }
