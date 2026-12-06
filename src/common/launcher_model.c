@@ -1242,11 +1242,15 @@ void launcher_model_init(LauncherModel* m,
             m->netplay_host_endpoint[0] = '\0';
         } else {
             if (game->resume_netplay_endpoint && game->resume_netplay_endpoint[0]) {
+                /* A recreated model has no chooser history. The host's
+                 * retained room endpoint identifies LAN / Direct IP. */
+                m->netplay_mode = 1;
                 m->netplay_local_room = true;
                 safe_copy(m->netplay_host_endpoint,
                           sizeof(m->netplay_host_endpoint),
                           game->resume_netplay_endpoint);
             } else {
+                m->netplay_mode = 2;
                 m->netplay_local_room = false;
                 m->netplay_host_endpoint[0] = '\0';
             }
