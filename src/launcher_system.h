@@ -72,6 +72,21 @@ extern "C" {
 
 #undef LNG_STUB_PROFILE
 
+// Sega CD keeps the Genesis theme, input bridge, saves and video controls.
+// Only its image verification differs. Model/profile selection runs on the
+// window's UI thread; each translation unit retains its initialized view.
+static inline const SystemProfile* launcher_system_segacd_profile(void) {
+    static SystemProfile profile;
+    if (!profile.id) {
+        profile = kSystemProfileGenesis;
+        profile.platform = "SEGA CD";
+        profile.rom_noun = "Disc";
+        profile.verify.mode = 1;
+        profile.verify.image_hash_only = 1;
+    }
+    return &profile;
+}
+
 // Resolve a SystemProfile by its short id ("psx", "snes", ...) — same names
 // launcher_profile_apply() accepts. Returns NULL if unknown.
 static inline const SystemProfile* launcher_system_by_id(const char* name) {
@@ -126,6 +141,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform, "GENESIS"))           return &kSystemProfileGenesis;
         // A 32X cartridge uses the same Genesis controllers and SRAM.
         if (lps_streq_ci(gi->platform, "SEGA 32X"))          return &kSystemProfileGenesis;
+        if (lps_streq_ci(gi->platform, "SEGA CD"))           return launcher_system_segacd_profile();
         if (lps_streq_ci(gi->platform, "GAME BOY ADVANCE"))  return &kSystemProfileGba;
         // Both the built-out label and the old stub's "NINTENDO" resolve to
         // the NES row, so hosts built against the stub-era string keep working.
