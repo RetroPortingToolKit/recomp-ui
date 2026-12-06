@@ -324,6 +324,14 @@ typedef struct {
     int num_system_media_keys_patterns;
     const char* system_media_keys_filter_desc;
     bool system_media_keys_required;
+    bool system_media_keys_ready;
+    int (*system_media_keys_set)(const char*,char*,size_t);
+    char system_media_keys_error[256];
+    char system_media_pending[512];
+    int* system_media_advanced;
+    int (*system_media_advanced_set)(int);
+    bool system_media_advanced_error;
+    char* dlc_report;
     bool channel_grid_art;
     const char* peripherals_title;
     RecompLauncherCPeripheral* peripherals;
@@ -962,6 +970,8 @@ void launcher_model_save_import_cancel(LauncherModel* m);
 // Optional pack import. Uses the host callback; never changes ROM/disc state.
 // Cancellation (NULL/empty path) is inert; a failed import keeps the last pack.
 void launcher_model_import_dlc(LauncherModel* m, const char* path);
+void launcher_model_import_dlcs(LauncherModel* m,const char* const* paths,size_t count);
+bool launcher_model_set_system_media_key_path(LauncherModel* m,const char* path);
 
 // ---- multi-image disc roster (GameInfo.discs) ----------------------------
 // Number of discs this build was made from. 0 or 1 => single-image title:

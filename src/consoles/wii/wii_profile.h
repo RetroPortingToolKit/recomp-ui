@@ -21,7 +21,7 @@ static const ButtonDef kWiiPadButtons[] = {
 };
 #define LNG_WII_PAD_BUTTON_COUNT ((int)(sizeof(kWiiPadButtons) / sizeof(kWiiPadButtons[0])))
 
-static const char* const kPanelsSettingsWii[] = { "video", "audio", NULL };
+static const char* const kPanelsSettingsWii[] = { "system", "video", "audio", NULL };
 static const char* const kWiiTitlePatterns[] = { "*.wad" };
 
 static const SystemProfile kSystemProfileWii = {

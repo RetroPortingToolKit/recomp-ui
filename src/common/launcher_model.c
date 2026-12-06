@@ -619,6 +619,10 @@ void launcher_model_init(LauncherModel* m,
         m->num_system_media_keys_patterns = game->num_system_media_keys_patterns;
         m->system_media_keys_filter_desc = game->system_media_keys_filter_desc;
         m->system_media_keys_required = game->system_media_keys_required != 0;
+        m->system_media_keys_ready = game->system_media_keys_ready != 0;
+        m->system_media_keys_set = game->system_media_keys_set;
+        m->system_media_advanced = game->system_media_advanced;
+        m->system_media_advanced_set = game->system_media_advanced_set;
         m->channel_grid_art = game->channel_grid_art != 0;
         m->peripherals_title = game->peripherals_title;
         m->peripherals = game->peripherals;
@@ -2313,7 +2317,7 @@ static void content_review_reset(LauncherModel* m) {
 }
 
 void launcher_model_release(LauncherModel* m) {
-    if (m) content_review_reset(m);
+    if (m) {content_review_reset(m);free(m->dlc_report);m->dlc_report=NULL;}
 }
 
 static void content_review_load(LauncherModel* m) {
@@ -4204,6 +4208,7 @@ bool launcher_model_can_open_mods(const LauncherModel* m) {
 
 bool launcher_model_can_launch(const LauncherModel* m) {
     if (!m) return false;
+    if(m->system_media_keys_required && !m->system_media_keys_ready)return false;
     if (!launcher_model_rom_sources_ready(m)) return false;
     if (launcher_model_custom_content_busy(m)) return false;
     if (!m->rom_present || strcmp(m->rom_size, "--") == 0) return false;
@@ -4302,6 +4307,7 @@ enum {
     PREP_JOB_DLC = 7
 };
 
+typedef struct {char path[512],error[512];int ok;} PrepDlcItem;
 typedef struct {
     LauncherModel* m;
     char source[512];
@@ -4318,6 +4324,10 @@ typedef struct {
     int  download;      /* toolchain: non-zero => allow network fetch */
     int  result;        /* 0 fail, 1 ok */
     int  import_queued; /* UI-thread only: start after provider reads finish */
+    PrepDlcItem* dlc_items;
+    size_t dlc_count,dlc_succeeded;
+    char* dlc_report;
+    size_t dlc_report_capacity;
     volatile int done;
     volatile int progress_dirty;
 } PrepJob;
@@ -4444,10 +4454,20 @@ static void* prep_thread_main(void* arg) {
         }
     } else if (j->kind == PREP_JOB_DLC) {
         if (j->m && j->m->import_dlc_cb) {
-            j->result = j->m->import_dlc_cb(j->m->dlc_ctx, j->source,
-                                           j->err, sizeof(j->err)) ? 1 : 0;
-            if (j->result)
-                safe_copy(j->out_path, sizeof(j->out_path), j->source);
+            size_t used=0;
+            for(size_t i=0;i<j->dlc_count;++i) {
+                PrepDlcItem* item=&j->dlc_items[i];
+                char progress[96];snprintf(progress,sizeof progress,"Importing DLC %zu of %zu",i+1,j->dlc_count);
+                prep_progress_cb(j,(float)i/(float)j->dlc_count,progress);
+                if(!item->error[0])item->ok=j->m->import_dlc_cb(j->m->dlc_ctx,item->path,item->error,sizeof item->error)!=0;
+                if(item->ok){++j->dlc_succeeded;safe_copy(j->out_path,sizeof j->out_path,item->path);}
+                const char* name=item->path;
+                for(const char* p=name;*p;++p)if(*p=='/' || *p=='\\')name=p+1;
+                const int n=snprintf(j->dlc_report+used,j->dlc_report_capacity-used,"%s: %s\n",name,
+                    item->ok?"Installed":item->error[0]?item->error:"Import failed");
+                if(n>0 && (size_t)n<j->dlc_report_capacity-used)used+=(size_t)n;
+            }
+            j->result=j->dlc_succeeded==j->dlc_count;
         } else {
             safe_copy(j->err, sizeof(j->err), "No DLC import callback.");
         }
@@ -4704,6 +4724,11 @@ void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path
         safe_copy(m->setup_error,sizeof(m->setup_error),"The system source path is too long.");
         return;
     }
+    if(m->system_media_keys_required && !m->system_media_keys_ready) {
+        safe_copy(m->system_media_pending,sizeof m->system_media_pending,source_path);
+        return;
+    }
+    m->system_media_pending[0]=0;
     /* Persist ROM/BIOS for codegen hosts (project root + exe dirs + cwd). */
     if (!m->system_media_title && source_path && source_path[0] &&
         (!m->rom_full[0] || strcmp(m->rom_full, source_path) != 0))
@@ -4852,15 +4877,15 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
         m->setup_progress_title[0] = '\0';
         m->setup_error[0] = '\0';
         m->setup_status[0] = '\0';
-        if (result) {
+        free(m->dlc_report);m->dlc_report=g_prep_job.dlc_report;g_prep_job.dlc_report=NULL;
+        free(g_prep_job.dlc_items);g_prep_job.dlc_items=NULL;
+        if (g_prep_job.dlc_succeeded) {
             safe_copy(m->dlc_path, sizeof(m->dlc_path), out_path);
-            safe_copy(m->dlc_status, sizeof(m->dlc_status),
-                      m->in_session ? "DLC installed. Restart the game to use it."
-                                    : "DLC installed.");
-        } else {
-            safe_copy(m->dlc_status, sizeof(m->dlc_status),
-                      err[0] ? err : "DLC import failed.");
         }
+        snprintf(m->dlc_status,sizeof m->dlc_status,"%zu installed%s%zu failed",
+            g_prep_job.dlc_succeeded,", ",g_prep_job.dlc_count-g_prep_job.dlc_succeeded);
+        if(result)snprintf(m->dlc_status,sizeof m->dlc_status,"%zu installed%s",g_prep_job.dlc_count,
+            m->in_session?"; restart to use":"");
         return;
     }
 
@@ -4964,6 +4989,7 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
             if(m->dlc_status_source) {
                 safe_copy(m->dlc_status,sizeof(m->dlc_status),m->dlc_status_source);
                 m->dlc_failed=false;
+                free(m->dlc_report);m->dlc_report=NULL;
             }
         }
         launcher_model_set_rom(m, out_path);
@@ -6782,31 +6808,61 @@ bool launcher_model_set_peripheral(LauncherModel* m, int slot,
     return true;
 }
 
-void launcher_model_import_dlc(LauncherModel* m, const char* path) {
-    if (!m || !m->import_dlc_cb || m->setup_preparing || !path || !path[0]) return;
-    if (strlen(path) >= sizeof(g_prep_job.source)) {
-        m->dlc_failed = true;
-        safe_copy(m->dlc_status, sizeof(m->dlc_status), "DLC path is too long.");
-        return;
+bool launcher_model_set_system_media_key_path(LauncherModel* m,const char* path) {
+    if(!m || m->setup_preparing || !m->system_media_keys_path)return false;
+    if(!path)path="";
+    m->system_media_keys_error[0]=0;
+    if(m->system_media_keys_set) {
+        if(!m->system_media_keys_set(path,m->system_media_keys_error,sizeof m->system_media_keys_error))return false;
+    } else {
+        if(strlen(path)>=m->system_media_keys_capacity)return false;
+        strcpy(m->system_media_keys_path,path);
     }
-    memset(&g_prep_job, 0, sizeof(g_prep_job));
-    g_prep_job.m = m;
-    g_prep_job.kind = PREP_JOB_DLC;
-    g_prep_job.progress_pct = -1.0f;
-    safe_copy(g_prep_job.source, sizeof(g_prep_job.source), path);
-    m->dlc_importing = true;
-    m->dlc_failed = false;
-    m->setup_preparing = true;
-    m->setup_prepare_pulse = 0.0f;
-    m->setup_prepare_fraction = -1.0f;
-    m->setup_error[0] = '\0';
-    safe_copy(m->setup_progress_title, sizeof(m->setup_progress_title), "Importing DLC");
-    safe_copy(m->setup_status, sizeof(m->setup_status), "Checking and installing the DLC pack...");
-    if (!prep_spawn_thread(m)) {
-        m->dlc_importing = false;
-        m->dlc_failed = true;
-        safe_copy(m->dlc_status, sizeof(m->dlc_status), m->setup_error);
+    m->system_media_keys_ready=m->system_media_keys_path[0]!=0;
+    if(m->system_media_keys_ready && m->system_media_pending[0]) {
+        char pending[sizeof m->system_media_pending];safe_copy(pending,sizeof pending,m->system_media_pending);
+        launcher_model_start_prepare_disc(m,pending);
     }
+    return true;
+}
+
+void launcher_model_import_dlcs(LauncherModel* m,const char* const* paths,size_t count) {
+    if(!m || !m->import_dlc_cb || m->setup_preparing || !paths || !count)return;
+    if(m->system_media_keys_required && !m->system_media_keys_ready) {
+        m->dlc_failed=true;safe_copy(m->dlc_status,sizeof m->dlc_status,"Common key required in Settings");return;
+    }
+    if(count>(SIZE_MAX-1)/1056) {
+        m->dlc_failed=true;safe_copy(m->dlc_status,sizeof m->dlc_status,"Too many DLC files selected");return;
+    }
+    PrepDlcItem* items=(PrepDlcItem*)calloc(count,sizeof(*items));
+    const size_t capacity=count*1056+1;char* report=(char*)calloc(capacity,1);
+    if(!items || !report) {
+        free(items);free(report);m->dlc_failed=true;
+        safe_copy(m->dlc_status,sizeof m->dlc_status,"Not enough memory to import the selection");return;
+    }
+    for(size_t i=0;i<count;++i) {
+        safe_copy(items[i].path,sizeof items[i].path,paths[i]?paths[i]:"");
+        if(!paths[i] || !paths[i][0] || strlen(paths[i])>=sizeof items[i].path)
+            safe_copy(items[i].error,sizeof items[i].error,"Invalid or overlong DLC path");
+    }
+    memset(&g_prep_job,0,sizeof g_prep_job);
+    g_prep_job.m=m;g_prep_job.kind=PREP_JOB_DLC;g_prep_job.progress_pct=-1.0f;
+    g_prep_job.dlc_items=items;g_prep_job.dlc_count=count;
+    g_prep_job.dlc_report=report;g_prep_job.dlc_report_capacity=capacity;
+    free(m->dlc_report);m->dlc_report=NULL;
+    m->dlc_importing=true;m->dlc_failed=false;m->setup_preparing=true;
+    m->setup_prepare_pulse=0;m->setup_prepare_fraction=-1;m->setup_error[0]=0;
+    safe_copy(m->setup_progress_title,sizeof m->setup_progress_title,"Importing DLC");
+    safe_copy(m->setup_status,sizeof m->setup_status,"Importing DLC");
+    if(!prep_spawn_thread(m)) {
+        free(items);free(report);g_prep_job.dlc_items=NULL;g_prep_job.dlc_report=NULL;
+        m->dlc_importing=false;m->dlc_failed=true;
+        safe_copy(m->dlc_status,sizeof m->dlc_status,m->setup_error);
+    }
+}
+
+void launcher_model_import_dlc(LauncherModel* m,const char* path) {
+    const char* paths[]={path};launcher_model_import_dlcs(m,paths,1);
 }
 
 void launcher_model_set_physical_source(LauncherModel* m,int player,const LauncherPad* pad) {
