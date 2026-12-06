@@ -2937,17 +2937,17 @@ static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float width
     ImGui::Dummy(ImVec2(0,px(12)));
     ImGui::TextColored(col(th.accent),"DLC");
     media_help("Optional downloadable content. Features included in these packs will be missing without them. Select one or more DLC files, or a folder containing them.");
+    if(m->dlc_file_count) {
+        if(m->dlc_file_count==1)ImGui::TextWrapped("%s",rui_basename(m->dlc_path));
+        else ImGui::Text("%zu files",m->dlc_file_count);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_path);
+    }
     const bool key_missing=m->system_media_keys_required && !m->system_media_keys_ready;
     ImGui::BeginDisabled(m->setup_preparing || key_missing);
     if(ImGui::Button("Add DLC packs...",ImVec2(width,px(34))))request_dlc_picker(m);
     ImGui::EndDisabled();
     if(key_missing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Select the common key in Settings first.");
-    if(m->dlc_file_count) {
-        if(m->dlc_file_count==1)ImGui::TextWrapped("%s",rui_basename(m->dlc_path));
-        else ImGui::Text("%zu files",m->dlc_file_count);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_path);
-    }
     if(m->dlc_failed) {
         ImGui::TextColored(col(th.warn),"Some files could not be added");
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_status);
@@ -2969,9 +2969,6 @@ static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float wid
         ImGui::TextWrapped("%s",m->system_media_status && *m->system_media_status?m->system_media_status:"System files have not been imported.");
         if(m->system_media_note)ImGui::TextWrapped("%s",m->system_media_note);
     }
-    ImGui::BeginDisabled(m->setup_preparing || m->in_session || !m->prepare_disc_cb);
-    const char* label=compact && m->prepare_disc_label?m->prepare_disc_label:"Import NAND backup...";
-    if(ImGui::Button(label,ImVec2(width,px(34))))request_system_media(m,false);
     if(compact) {
         const bool verified=launcher_model_rom_verified(m);
         const char* source=m->system_media_pending[0]?m->system_media_pending:m->system_media_source;
@@ -2980,6 +2977,11 @@ static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float wid
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",source);
         } else ImGui::TextColored(col(verified?th.good:th.text_muted),"%s",verified?"Ready":"Not selected");
         if(m->system_media_pending[0])media_help("Select the common key in Settings to finish importing this WAD.");
+    }
+    ImGui::BeginDisabled(m->setup_preparing || m->in_session || !m->prepare_disc_cb);
+    const char* label=compact && m->prepare_disc_label?m->prepare_disc_label:"Import NAND backup...";
+    if(ImGui::Button(label,ImVec2(width,px(34))))request_system_media(m,false);
+    if(compact) {
         draw_dlc_import(m,th,width);
         if(m->system_media_folders && m->system_media_advanced && *m->system_media_advanced) {
             ImGui::Dummy(ImVec2(0,px(16)));ImGui::Separator();
