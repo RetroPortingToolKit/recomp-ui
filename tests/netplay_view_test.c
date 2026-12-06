@@ -5,6 +5,60 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"line %d: %s\n",__LINE__,#x); exit(1); } } while (0)
 void launcher_binds_set_zapper(int mouse_enabled,int crosshair) { (void)mouse_enabled; (void)crosshair; }
+static int seated, rollback, input_delay, policy_active;
+static int actual_seated(void* ctx) { (void)ctx; return seated; }
+static int actual_rollback(void* ctx) { (void)ctx; return rollback; }
+static int actual_delay(void* ctx) { (void)ctx; return input_delay; }
+static void policy_changed(int active) { policy_active=active; }
+
+static void resumed_room_modes(void) {
+    RecompLauncherCNetplayCallbacks callbacks={0};
+    RecompLauncherCGameInfo game={0};
+    RecompLauncherCSettings settings={0};
+    LauncherModel model;
+    callbacks.in_lobby=actual_seated;
+    callbacks.rollback_get=actual_rollback;
+    callbacks.input_delay_get=actual_delay;
+    game.name="Resume test";game.netplay_supported=1;game.netplay=&callbacks;
+    game.netplay_mode_changed=policy_changed;
+    game.resume_netplay_room=1;game.resume_netplay_endpoint="127.0.0.1:7777";
+    seated=1;rollback=0;input_delay=3;policy_active=0;
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.view==LNG_VIEW_NETPLAY && model.netplay_mode==1);
+    CHECK(model.netplay_local_room && !strcmp(model.netplay_host_endpoint,"127.0.0.1:7777"));
+    CHECK(!model.netplay_rollback && model.netplay_lobby_input_delay==3 && policy_active==1);
+    CHECK(!model.s.netplay_launch.enabled); /* Restoring a seat never starts it. */
+    /* The frame may enter the room and return to its browser without losing
+     * LAN mode; only returning to Dashboard ends the netplay view policy. */
+    launcher_model_set_view(&model,LNG_VIEW_LOBBY);
+    launcher_model_set_view(&model,LNG_VIEW_NETPLAY);
+    CHECK(model.netplay_mode==1 && policy_active==1);
+    launcher_model_set_view(&model,LNG_VIEW_DASHBOARD);
+    CHECK(policy_active==0);
+
+    game.resume_netplay_endpoint=NULL;rollback=1;input_delay=7;
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.view==LNG_VIEW_NETPLAY && model.netplay_mode==2);
+    CHECK(!model.netplay_local_room && !model.netplay_host_endpoint[0]);
+    CHECK(model.netplay_rollback && model.netplay_lobby_input_delay==7);
+    CHECK(!model.s.netplay_launch.enabled);
+    game.resume_netplay_endpoint="";
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.netplay_mode==2 && !model.netplay_local_room);
+
+    /* A stale endpoint hint cannot manufacture membership or choose a mode
+     * for an ordinary fresh unseated launcher. */
+    seated=0;game.resume_netplay_room=0;game.resume_netplay_endpoint="127.0.0.1:7777";
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.view==LNG_VIEW_DASHBOARD && model.netplay_mode==0);
+    CHECK(!model.netplay_local_room && !model.netplay_host_endpoint[0]);
+    CHECK(!model.s.netplay_launch.enabled);
+    /* A requested soft return whose seat disappeared also has no LAN room. */
+    game.resume_netplay_room=1;
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.view==LNG_VIEW_NETPLAY && model.netplay_mode==0);
+    CHECK(!model.netplay_local_room && !model.netplay_host_endpoint[0]);
+}
 int main(void) {
     static const char* const views[]={"Native","16:9","21:9","32:9","Adaptive"};
     RecompLauncherCNetplayCallbacks callbacks={0};
@@ -46,5 +100,6 @@ int main(void) {
         CHECK(!launcher_model_relay_error_text("",true));
         CHECK(!launcher_model_relay_error_text(NULL,true));
     }
+    resumed_room_modes();
     return 0;
 }
