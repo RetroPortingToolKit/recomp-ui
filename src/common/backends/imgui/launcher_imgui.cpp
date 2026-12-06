@@ -492,7 +492,7 @@ char        g_pick_buf[1024] = {};    // ROM picker result
  * file; tests/check_no_raw_pickers.py fails the build if they come back.
  * ------------------------------------------------------------------------ */
 
-enum class PickMode { OpenFile, SaveFile, Folder };
+enum class PickMode { OpenFile, OpenFiles, SaveFile, Folder };
 
 struct PickRequest {
     PickMode mode = PickMode::OpenFile;
@@ -507,6 +507,8 @@ struct PickRequest {
      * frame as the click on the native path, and whenever the user confirms on
      * the built-in path -- callers must not assume either. */
     std::function<void(const char*)> on_pick;
+    bool allow_folder = false;
+    std::function<void(std::vector<std::string>)> on_pick_many;
 };
 
 struct BuiltinPickerState {
@@ -523,6 +525,9 @@ struct BuiltinPickerState {
     std::vector<std::string> patterns;
     std::string description;
     std::function<void(const char*)> on_pick;
+    bool allow_folder = false;
+    std::vector<std::string> selected_many;
+    std::function<void(std::vector<std::string>)> on_pick_many;
 };
 BuiltinPickerState g_picker;
 
@@ -532,10 +537,10 @@ static std::string lower_ascii(std::string s) {
     return s;
 }
 
-static bool builtin_picker_matches(const std::filesystem::path& path) {
-    if (g_picker.patterns.empty()) return true;
+static bool picker_matches(const std::filesystem::path& path,const std::vector<std::string>& patterns) {
+    if (patterns.empty()) return true;
     const std::string filename = lower_ascii(path.filename().string());
-    for (const std::string& raw : g_picker.patterns) {
+    for (const std::string& raw : patterns) {
         const std::string pattern = lower_ascii(raw);
         if (pattern.empty() || pattern == "*" || pattern == "*.*") return true;
         if (pattern.size() > 1 && pattern[0] == '*' &&
@@ -546,6 +551,9 @@ static bool builtin_picker_matches(const std::filesystem::path& path) {
         if (filename == pattern) return true;
     }
     return false;
+}
+static bool builtin_picker_matches(const std::filesystem::path& path) {
+    return picker_matches(path,g_picker.patterns);
 }
 
 /* Where the browser opens. The caller's hint wins; the rest is the generic
@@ -613,6 +621,8 @@ static void open_builtin_picker(LauncherModel* m, PickRequest&& req) {
                                (int)filter_patterns.size(), filter_label, sizeof(filter_label));
     g_picker.description = filter_label;
     g_picker.on_pick = std::move(req.on_pick);
+    g_picker.on_pick_many = std::move(req.on_pick_many);
+    g_picker.allow_folder = req.allow_folder;
 
     const char* fallback_title = req.mode == PickMode::Folder     ? "Select folder"
                                  : req.mode == PickMode::SaveFile ? "Save file"
@@ -643,10 +653,18 @@ static void builtin_picker_finish(const char* path) {
     g_picker = BuiltinPickerState{};
     if (cb) cb(path);
 }
+static void builtin_picker_finish_many(std::vector<std::string> paths) {
+    auto cb=std::move(g_picker.on_pick_many);
+    g_picker=BuiltinPickerState{};
+    if(cb)cb(std::move(paths));
+}
 
 /* THE picker entry point. Native first, built-in browser when native cannot
  * run. Every Browse button in this file goes through here. */
 static void ui_pick(LauncherModel* m, PickRequest req) {
+    // The shared browser supports a file checklist and folder selection in
+    // one request, including on hosts whose native dialog can offer only one.
+    if(req.mode==PickMode::OpenFiles){open_builtin_picker(m,std::move(req));return;}
     if (!prefer_builtin_file_picker() &&
         launcher_native_file_picker_available()) {
         std::vector<const char*> pats;
@@ -660,6 +678,7 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
 
         int r = -1;
         switch (req.mode) {
+        case PickMode::OpenFiles: break; // handled by the shared browser above
         case PickMode::OpenFile:
             r = launcher_try_pick_file(title, pp, npat, desc, g_pick_buf,
                                        sizeof(g_pick_buf));
@@ -822,14 +841,37 @@ static void request_bios_picker(LauncherModel* m, const char* title,
 static void request_dlc_picker(LauncherModel* m) {
     if (!m || !m->import_dlc_cb || m->setup_preparing) return;
     PickRequest req;
-    req.title = "Select DLC pack";
+    req.title = "DLC";req.mode=PickMode::OpenFiles;req.allow_folder=true;
     if (m->dlc_patterns && m->num_dlc_patterns > 0) {
         for (int i = 0; i < m->num_dlc_patterns; ++i)
             if (m->dlc_patterns[i]) req.patterns.push_back(m->dlc_patterns[i]);
     }
     req.description = m->dlc_filter_desc ? m->dlc_filter_desc : "DLC pack";
     req.start_path = m->dlc_path;
-    req.on_pick = [m](const char* path) { launcher_model_import_dlc(m, path); };
+    req.on_pick_many = [m,patterns=req.patterns](std::vector<std::string> selected) {
+        if(selected.empty())return;
+        namespace fs=std::filesystem;
+        std::vector<std::string> files;std::error_code ec;
+        for(const auto& path:selected) {
+            if(fs::is_directory(fs::u8path(path),ec)) {
+                fs::directory_iterator it(fs::u8path(path),ec);
+                if(ec)break;
+                for(const auto& entry:it) {
+                    if(entry.is_regular_file(ec) && picker_matches(entry.path(),patterns))files.push_back(entry.path().string());
+                    if(ec)break;
+                }
+            } else if(!ec)files.push_back(path);
+            if(ec)break;
+        }
+        if(ec || files.empty()) {
+            std::free(m->dlc_report);m->dlc_report=nullptr;
+            m->dlc_failed=true;
+            std::snprintf(m->dlc_status,sizeof m->dlc_status,"%s",ec?"Folder could not be read":"No DLC files found");return;
+        }
+        std::sort(files.begin(),files.end());files.erase(std::unique(files.begin(),files.end()),files.end());
+        std::vector<const char*> paths;for(const auto& path:files)paths.push_back(path.c_str());
+        launcher_model_import_dlcs(m,paths.data(),paths.size());
+    };
     ui_pick(m, std::move(req));
 }
 
@@ -847,7 +889,7 @@ static void draw_builtin_rom_picker_contents(LauncherModel* m,
                                              bool standalone_popup) {
     namespace fs = std::filesystem;
     ImGui::TextColored(col(th.accent), "%s", g_picker.title);
-    ImGui::TextColored(col(th.text_muted),
+    if(g_picker.mode!=PickMode::OpenFiles)ImGui::TextColored(col(th.text_muted),
                        "Built-in browser (no desktop file-picker service required)");
     if (!g_picker.description.empty())
         ImGui::TextColored(col(th.text_muted), "Showing: %s",
@@ -927,6 +969,15 @@ static void draw_builtin_rom_picker_contents(LauncherModel* m,
         const std::string name = entry.path.filename().string();
         std::string label = entry.directory ? "[Folder] " + name : name;
         label += "##" + entry.path.string();
+        if(g_picker.mode==PickMode::OpenFiles && !entry.directory) {
+            const auto path=entry.path.string();auto found=std::find(g_picker.selected_many.begin(),g_picker.selected_many.end(),path);
+            bool checked=found!=g_picker.selected_many.end();
+            if(ImGui::Checkbox(label.c_str(),&checked)) {
+                if(checked)g_picker.selected_many.push_back(path);
+                else g_picker.selected_many.erase(found);
+            }
+            continue;
+        }
         const bool selected =
             !entry.directory && entry.path.string() == g_picker.selected;
         if (ImGui::Selectable(label.c_str(), selected,
@@ -949,6 +1000,30 @@ static void draw_builtin_rom_picker_contents(LauncherModel* m,
 
     /* Folder mode has nothing to type a filename into: the folder field above
      * is the answer. */
+    if(g_picker.mode==PickMode::OpenFiles) {
+        ImGui::Text("%zu selected",g_picker.selected_many.size());
+        if(ImGui::Button("Add selected",ImVec2(px(160),px(34)))) {
+            if(!g_picker.selected_many.empty()) {
+                auto files=std::move(g_picker.selected_many);
+                if(standalone_popup)ImGui::CloseCurrentPopup();
+                builtin_picker_finish_many(std::move(files));return;
+            }
+        }
+        if(g_picker.allow_folder) {
+            ImGui::SameLine();
+            if(ImGui::Button("Use this folder",ImVec2(px(160),px(34)))) {
+                std::vector<std::string> folder={g_picker.directory};
+                if(standalone_popup)ImGui::CloseCurrentPopup();
+                builtin_picker_finish_many(std::move(folder));return;
+            }
+        }
+        ImGui::SameLine();
+        if(ImGui::Button(ui_text("Cancel"),ImVec2(px(110),px(34)))) {
+            if(standalone_popup)ImGui::CloseCurrentPopup();builtin_picker_finish_many({});return;
+        }
+        if(g_picker.error[0])ImGui::TextColored(col(th.warn),"%s",g_picker.error);
+        return;
+    }
     if (g_picker.mode != PickMode::Folder) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(g_picker.mode == PickMode::SaveFile ? "Save as"
@@ -2798,11 +2873,14 @@ static void channel_grid_art(float width, float height) {
     ImGui::Dummy(ImVec2(w,h));
 }
 
-static void request_system_media(LauncherModel* m, bool folder) {
+static void request_system_media(LauncherModel* m, bool folder, bool backup = false) {
     PickRequest req;
     req.mode = folder ? PickMode::Folder : PickMode::OpenFile;
-    req.title = folder ? "Select extracted system folder" : "Select system NAND backup";
-    if (!folder) {
+    req.title = folder ? "Select extracted system folder" :
+        backup ? "Select original system NAND backup" : m->system_media_keys_required ? "Select original game WAD" : "Select system NAND backup";
+    if(backup) {
+        req.patterns={"*.bin"};req.description="Original BootMii NAND backup (nand.bin)";
+    } else if (!folder) {
         for (int i=0;m->rom_patterns && i<m->num_rom_patterns;++i)
             if(m->rom_patterns[i]) req.patterns.emplace_back(m->rom_patterns[i]);
         req.description=m->rom_filter_desc ? m->rom_filter_desc : "System backup";
@@ -2813,60 +2891,118 @@ static void request_system_media(LauncherModel* m, bool folder) {
     ui_pick(m,std::move(req));
 }
 
-static void draw_system_media(LauncherModel* m, const LauncherTheme& th, float width) {
-    if(m->channel_grid_art) {
-        if(g_boxart.id) hero_boxart_centered(g_boxart,120.0f,width);
+static void media_help(const char* text) {
+    ImGui::SameLine();ImGui::TextDisabled("(?)");
+    if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",text);
+}
+static void draw_system_media_keys(LauncherModel* m,const LauncherTheme& th) {
+    if(!m->system_media_keys_path || !m->system_media_keys_capacity)return;
+    const bool required=m->system_media_keys_required;
+    const char* name=m->system_media_keys_name ? m->system_media_keys_name : "Console keys (optional)";
+    if(!required && !ImGui::TreeNode(name))return;
+    ImGui::PushID("system_media_keys");
+    ImGui::TextColored(col(th.accent),"%s",name);
+    media_help(m->system_media_keys_note ? m->system_media_keys_note :
+        "Select matching keys.bin for an encrypted NAND backup without embedded keys. Extracted folders do not need it.");
+    const char* path=m->system_media_keys_path;
+    const char* filename=path;for(const char* p=path;*p;++p)if(*p=='/' || *p=='\\')filename=p+1;
+    ImGui::TextWrapped("%s",*path?filename:"Not selected");
+    if(*path && ImGui::IsItemHovered())ImGui::SetTooltip("%s",path);
+    if(ImGui::Button(required?"Select key file...":"Select keys backup...")) {
+        PickRequest req;req.title=required?"Wii common key":"Console keys";
+        for(int i=0;m->system_media_keys_patterns && i<m->num_system_media_keys_patterns;++i)
+            if(m->system_media_keys_patterns[i])req.patterns.emplace_back(m->system_media_keys_patterns[i]);
+        if(req.patterns.empty())req.patterns={"*.bin"};
+        req.description=m->system_media_keys_filter_desc?m->system_media_keys_filter_desc:"Console keys backup (keys.bin)";
+        req.on_pick=[m](const char* path){if(path)launcher_model_set_system_media_key_path(m,path);};
+        ui_pick(m,std::move(req));
+    }
+    if(*path) {
+        ImGui::SameLine();
+        if(ImGui::Button("Clear"))launcher_model_set_system_media_key_path(m,"");
+    }
+    if(required) {
+        ImGui::SameLine();ImGui::TextColored(col(m->system_media_keys_ready?th.good:th.warn),"%s",m->system_media_keys_ready?"Ready":"Required");
+    }
+    if(m->system_media_keys_error[0]) {
+        ImGui::TextColored(col(th.warn),"File rejected");media_help(m->system_media_keys_error);
+    }
+    ImGui::PopID();if(!required)ImGui::TreePop();
+}
+
+static const char* rui_basename(const char* path);
+
+static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float width) {
+    if(!m->import_dlc_cb)return;
+    ImGui::Dummy(ImVec2(0,px(12)));
+    ImGui::TextColored(col(th.accent),"DLC");
+    media_help("Optional downloadable content. Features included in these packs will be missing without them. Select one or more DLC files, or a folder containing them.");
+    if(m->dlc_file_count) {
+        if(m->dlc_file_count==1)ImGui::TextWrapped("%s",rui_basename(m->dlc_path));
+        else ImGui::Text("%zu files",m->dlc_file_count);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_path);
+    }
+    const bool key_missing=m->system_media_keys_required && !m->system_media_keys_ready;
+    ImGui::BeginDisabled(m->setup_preparing || key_missing);
+    if(ImGui::Button("Add DLC packs...",ImVec2(width,px(34))))request_dlc_picker(m);
+    ImGui::EndDisabled();
+    if(key_missing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Select the common key in Settings first.");
+    if(m->dlc_failed) {
+        ImGui::TextColored(col(th.warn),"Some files could not be added");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_status);
+    }
+}
+
+static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float width) {
+    const bool compact=m->system_media_keys_required;
+    if(m->channel_grid_art || (compact && g_boxart.id)) {
+        if(g_boxart.id)hero_boxart_centered(g_boxart,120.0f,width);
         else channel_grid_art(width,px(120));
         ImGui::Dummy(ImVec2(0,px(16)));
     }
-    ImGui::TextColored(col(th.accent),"%s",m->system_media_title);
-    ImGui::PushTextWrapPos();
-    ImGui::TextColored(col(launcher_model_rom_verified(m) ? th.good : th.text_muted),
-        "%s",m->system_media_status && m->system_media_status[0]
-            ? m->system_media_status : "System files have not been imported.");
-    if(m->system_media_note) {
-        ImGui::Spacing();
-        ImGui::TextWrapped("%s",m->system_media_note);
+    if(compact) {
+        ImGui::TextColored(col(th.accent),"%s",m->prepare_section_title?m->prepare_section_title:"Game WAD");
+        media_help(m->system_media_note?m->system_media_note:"Select your original game file.");
+    } else {
+        ImGui::TextColored(col(th.accent),"%s",m->system_media_title);
+        ImGui::TextWrapped("%s",m->system_media_status && *m->system_media_status?m->system_media_status:"System files have not been imported.");
+        if(m->system_media_note)ImGui::TextWrapped("%s",m->system_media_note);
     }
-    ImGui::PopTextWrapPos();
-    ImGui::Dummy(ImVec2(0,px(12)));
+    if(compact) {
+        const bool verified=launcher_model_rom_verified(m);
+        const char* source=m->system_media_pending[0]?m->system_media_pending:m->system_media_source;
+        if(*source) {
+            ImGui::TextWrapped("%s",rui_basename(source));
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",source);
+        } else ImGui::TextColored(col(verified?th.good:th.text_muted),"%s",verified?"Ready":"Not selected");
+        if(m->system_media_pending[0])media_help("Select the common key in Settings to finish importing this WAD.");
+    }
     ImGui::BeginDisabled(m->setup_preparing || m->in_session || !m->prepare_disc_cb);
-    if(ImGui::Button("Import NAND backup...",ImVec2(width,px(34))))
-        request_system_media(m,false);
-    if(m->system_media_folders && ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))
-        request_system_media(m,true);
-    if(m->system_media_keys_path && m->system_media_keys_capacity>0 &&
-       ImGui::TreeNode("Console keys (optional)")) {
-        ImGui::TextWrapped("For an encrypted NAND backup without embedded keys, select its matching keys.bin. Extracted folders do not need this.");
-        ImGui::TextWrapped("%s",m->system_media_keys_path[0]?m->system_media_keys_path:"No separate key backup selected.");
-        if(ImGui::Button("Select keys backup...")) {
-            PickRequest req;req.title="Select console keys backup";
-            req.patterns={"*.bin"};req.description="Console keys backup (keys.bin)";
-            req.on_pick=[m](const char* path) {
-                if(path && std::strlen(path)<m->system_media_keys_capacity)
-                    std::snprintf(m->system_media_keys_path,m->system_media_keys_capacity,"%s",path);
-            };
-            ui_pick(m,std::move(req));
+    const char* label=compact && m->prepare_disc_label?m->prepare_disc_label:"Import NAND backup...";
+    if(ImGui::Button(label,ImVec2(width,px(34))))request_system_media(m,false);
+    if(compact) {
+        draw_dlc_import(m,th,width);
+        if(m->system_media_folders && m->system_media_advanced && *m->system_media_advanced) {
+            ImGui::Dummy(ImVec2(0,px(16)));ImGui::Separator();
+            ImGui::TextColored(col(th.accent),"Original system data");
+            media_help("Use an original console backup or extracted system folder. Matching console keys must be beside nand.bin or in its footer. Existing profiles and saves are preserved.");
+            if(ImGui::Button("Import system backup...",ImVec2(width,px(34))))request_system_media(m,false,true);
+            if(ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))request_system_media(m,true);
+            if(m->system_media_status)ImGui::TextWrapped("%s",m->system_media_status);
         }
-        if(m->system_media_keys_path[0]) {
-            ImGui::SameLine();
-            if(ImGui::Button("Clear"))m->system_media_keys_path[0]=0;
-        }
-        ImGui::TreePop();
+    } else {
+        if(m->system_media_folders && ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))request_system_media(m,true);
+        draw_system_media_keys(m,th);
     }
     ImGui::EndDisabled();
-    if(m->in_session) ImGui::TextWrapped("System files can be changed from the startup launcher.");
-    if(m->setup_status[0]) ImGui::TextWrapped("%s",m->setup_status);
     if(m->setup_error[0]) {
-        ImGui::PushTextWrapPos();
-        ImGui::TextColored(col(th.warn),"%s",m->setup_error);
-        ImGui::PopTextWrapPos();
+        ImGui::TextColored(col(th.warn),"Import failed");media_help(m->setup_error);
     }
-    if(m->rom_present && ImGui::TreeNode("System file details")) {
-        ImGui::PushTextWrapPos();
-        ImGui::TextUnformatted(m->rom_full);
-        ImGui::PopTextWrapPos();
-        ImGui::TreePop();
+    if(!compact && m->setup_status[0])ImGui::TextWrapped("%s",m->setup_status);
+    const bool details=!compact || (m->system_media_advanced && *m->system_media_advanced);
+    if(details && m->rom_present && ImGui::TreeNode("System file details")) {
+        ImGui::TextWrapped("%s",m->rom_full);ImGui::TreePop();
     }
 }
 
@@ -3359,31 +3495,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // button follow it.
     if (disc_verdict && (m->rom_sources || launcher_model_dashboard_tabbed(m)))
         draw_disc_selector(m, th, availw, launcher_model_dashboard_tabbed(m));
-    // Additional content is optional and distinct from the image PLAY boots.
-    // Keep its smaller control on the same card, directly below game browsing.
-    if (m->import_dlc_cb) {
-        ImGui::Dummy(ImVec2(0, px(8)));
-        ImGui::Separator();
-        ImGui::TextColored(col(th.text_muted), "%s", ui_text("DLC (optional)"));
-        ImGui::BeginDisabled(m->setup_preparing);
-        if (ImGui::Button(ui_text("Add DLC pack..."), ImVec2(availw, px(28))))
-            request_dlc_picker(m);
-        ImGui::EndDisabled();
-        if (m->dlc_path[0]) {
-            const char* filename = m->dlc_path;
-            for (const char* p = filename; *p; ++p)
-                if (*p == '/' || *p == '\\') filename = p + 1;
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
-            ImGui::TextColored(col(th.text_muted), "%s", filename);
-            ImGui::PopTextWrapPos();
-        }
-        if (m->dlc_status[0]) {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
-            ImGui::TextColored(col(m->dlc_failed ? th.warn : th.text_muted),
-                               "%s", m->dlc_status);
-            ImGui::PopTextWrapPos();
-        }
-    }
+    draw_dlc_import(m,th,availw);
 
     // A required system file the host could not find (GameInfo.bios_name):
     // say so where the player is looking and point at Settings, which owns the
@@ -6556,7 +6668,7 @@ void panel_input_draw(LauncherModel* m, const LauncherTheme* th) {
 // profile lists "system" (PSX, GBA) AND only shown for a game instance that
 // needs one (has_bios) — composition + availability, both layers, matching
 // the architecture.
-int avail_system(const LauncherModel* m) { return (s_host_controls && s_host_controls->field_count>0) || launcher_model_bios_applies(m); }
+int avail_system(const LauncherModel* m) { return m->system_media_keys_required || (s_host_controls && s_host_controls->field_count>0) || launcher_model_bios_applies(m); }
 
 // SYSTEM card for a host-named required system file (GameInfo.bios_name, e.g.
 // the Famicom Disk System BIOS): the file in use (the player's pick, or what
@@ -6601,6 +6713,22 @@ static void draw_named_system_file(LauncherModel* m, const LauncherTheme& th) {
 
 #include "launcher_host_system.inc"
 void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
+    if(m->system_media_keys_required) {
+        ImGui::BeginDisabled(m->setup_preparing || m->in_session);
+        draw_system_media_keys(m,th);
+        if(m->system_media_advanced) {
+            ImGui::Dummy(ImVec2(0,px(12)));
+            bool enabled=*m->system_media_advanced!=0;
+            if(ImGui::Checkbox("Show original system options",&enabled)) {
+                if(m->system_media_advanced_set)m->system_media_advanced_error=!m->system_media_advanced_set(enabled);
+                else *m->system_media_advanced=enabled;
+            }
+            media_help("Show the original system-data import controls and file details. This is optional; a standalone game needs only its WAD and common key.");
+            if(m->system_media_advanced_error)ImGui::TextColored(col(th.warn),"This setting could not be saved.");
+        }
+        ImGui::EndDisabled();return;
+    }
+
     if (s_host_controls && s_host_controls->field_count>0) { draw_host_system(m); return; }
     eyebrow("SYSTEM");
 
@@ -16062,7 +16190,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) &&
         !launching && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
-                           : m->in_session ? "RESUME" : m->system_media_title ? "LAUNCH" : "PLAY";
+                           : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
                  ImVec2(play_w, play_h), play_enabled)) {
         press_play(m);
@@ -16070,7 +16198,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if (!launcher_model_rom_sources_ready(m)) {
+        if(m->system_media_keys_required && !m->system_media_keys_ready) {
+            ImGui::SetTooltip("Select the common key in Settings first.");
+        } else if (!launcher_model_rom_sources_ready(m)) {
             ImGui::SetTooltip("Select and verify every required game image on Home first.");
         } else if (launcher_model_custom_content_busy(m)) {
             ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT

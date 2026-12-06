@@ -234,7 +234,24 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         return false;
     g_cmd_index++;
 
-    if (strncmp(c, "media:", 6) == 0) {
+    if(strncmp(c,"media-key:",10)==0) {
+        launcher_model_set_system_media_key_path(m,c+10);
+    } else if(strncmp(c,"media-options:",14)==0) {
+        if(m->system_media_advanced_set)m->system_media_advanced_set(atoi(c+14)!=0);
+    } else if(strncmp(c,"dlcs:",5)==0) {
+        /* Owned SDL command paths use | as a separator, not a shell. */
+        char* copy=(char*)malloc(strlen(c+5)+1);
+        if(copy) {
+            strcpy(copy,c+5);size_t count=1;for(const char* p=copy;*p;++p)if(*p=='|')++count;
+            const char** paths=(const char**)calloc(count,sizeof(*paths));
+            if(paths) {
+                size_t at=0;paths[at++]=copy;
+                for(char* p=copy;*p;++p)if(*p=='|'){*p=0;paths[at++]=p+1;}
+                launcher_model_import_dlcs(m,paths,at);free(paths);
+            }
+            free(copy);
+        }
+    } else if (strncmp(c, "media:", 6) == 0) {
         /* Script an owned import without opening a desktop file picker. */
         if(m->system_media_title)launcher_model_start_prepare_disc(m,c+6);
     } else if (strncmp(c, "peripheral:", 11) == 0) {
