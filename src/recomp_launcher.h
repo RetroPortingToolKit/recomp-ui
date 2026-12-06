@@ -3135,6 +3135,12 @@ typedef struct RecompLauncherCGameInfo {
      * import and file details until explicitly enabled in Settings. */
     int* system_media_advanced;
     int (*system_media_advanced_set)(int enabled);
+    /* Original source name, distinct from an imported/extracted boot image.
+     * Borrowed host buffers are sampled on entry and after the worker joins.
+     * Optional DLC count describes successfully imported source files in the
+     * active profile; NULL lets the UI summarize the latest successful batch. */
+    const char* system_media_source_path;
+    const size_t* dlc_file_count;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1

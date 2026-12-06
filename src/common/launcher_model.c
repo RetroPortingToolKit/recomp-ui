@@ -623,6 +623,8 @@ void launcher_model_init(LauncherModel* m,
         m->system_media_keys_set = game->system_media_keys_set;
         m->system_media_advanced = game->system_media_advanced;
         m->system_media_advanced_set = game->system_media_advanced_set;
+        m->system_media_source_path = game->system_media_source_path;
+        safe_copy(m->system_media_source,sizeof m->system_media_source,game->system_media_source_path);
         m->channel_grid_art = game->channel_grid_art != 0;
         m->peripherals_title = game->peripherals_title;
         m->peripherals = game->peripherals;
@@ -630,6 +632,9 @@ void launcher_model_init(LauncherModel* m,
         m->peripheral_apply_cb = game->peripheral_apply;
         m->peripheral_ctx = game->peripheral_ctx;
         safe_copy(m->dlc_path, sizeof(m->dlc_path), game->dlc_path);
+        m->dlc_path_source = game->dlc_path;
+        m->dlc_file_count_source = game->dlc_file_count;
+        m->dlc_file_count = game->dlc_file_count ? *game->dlc_file_count : m->dlc_path[0] ? 1 : 0;
         safe_copy(m->dlc_status, sizeof(m->dlc_status), game->dlc_status);
         m->dlc_status_source = game->dlc_status;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
@@ -4881,6 +4886,7 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
         free(g_prep_job.dlc_items);g_prep_job.dlc_items=NULL;
         if (g_prep_job.dlc_succeeded) {
             safe_copy(m->dlc_path, sizeof(m->dlc_path), out_path);
+            m->dlc_file_count=m->dlc_file_count_source?*m->dlc_file_count_source:g_prep_job.dlc_succeeded;
         }
         snprintf(m->dlc_status,sizeof m->dlc_status,"%zu installed%s%zu failed",
             g_prep_job.dlc_succeeded,", ",g_prep_job.dlc_count-g_prep_job.dlc_succeeded);
@@ -4986,6 +4992,11 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     if (result && out_path[0]) {
         if(m->system_media_imported) {
             m->system_media_imported(out_path);
+            safe_copy(m->system_media_source,sizeof m->system_media_source,m->system_media_source_path);
+            if(m->dlc_file_count_source) {
+                m->dlc_file_count=*m->dlc_file_count_source;
+                safe_copy(m->dlc_path,sizeof m->dlc_path,m->dlc_path_source);
+            }
             if(m->dlc_status_source) {
                 safe_copy(m->dlc_status,sizeof(m->dlc_status),m->dlc_status_source);
                 m->dlc_failed=false;

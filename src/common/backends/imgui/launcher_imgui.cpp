@@ -2930,6 +2930,8 @@ static void draw_system_media_keys(LauncherModel* m,const LauncherTheme& th) {
     ImGui::PopID();if(!required)ImGui::TreePop();
 }
 
+static const char* rui_basename(const char* path);
+
 static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float width) {
     if(!m->import_dlc_cb)return;
     ImGui::Dummy(ImVec2(0,px(12)));
@@ -2941,9 +2943,14 @@ static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float width
     ImGui::EndDisabled();
     if(key_missing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Select the common key in Settings first.");
-    if(m->dlc_status[0] && std::strcmp(m->dlc_status,"Optional") && std::strcmp(m->dlc_status,"Not added")) {
-        ImGui::TextColored(col(m->dlc_failed?th.warn:th.text_muted),"%s",m->dlc_status);
-        if(m->dlc_report && ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report);
+    if(m->dlc_file_count) {
+        if(m->dlc_file_count==1)ImGui::TextWrapped("%s",rui_basename(m->dlc_path));
+        else ImGui::Text("%zu files",m->dlc_file_count);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_path);
+    }
+    if(m->dlc_failed) {
+        ImGui::TextColored(col(th.warn),"Some files could not be added");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_status);
     }
 }
 
@@ -2967,7 +2974,11 @@ static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float wid
     if(ImGui::Button(label,ImVec2(width,px(34))))request_system_media(m,false);
     if(compact) {
         const bool verified=launcher_model_rom_verified(m);
-        ImGui::TextColored(col(verified?th.good:th.text_muted),"%s",verified?"Ready":m->system_media_pending[0]?"Selected":"Not selected");
+        const char* source=m->system_media_pending[0]?m->system_media_pending:m->system_media_source;
+        if(*source) {
+            ImGui::TextWrapped("%s",rui_basename(source));
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",source);
+        } else ImGui::TextColored(col(verified?th.good:th.text_muted),"%s",verified?"Ready":"Not selected");
         if(m->system_media_pending[0])media_help("Select the common key in Settings to finish importing this WAD.");
         draw_dlc_import(m,th,width);
         if(m->system_media_folders && m->system_media_advanced && *m->system_media_advanced) {

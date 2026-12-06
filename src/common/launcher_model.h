@@ -309,6 +309,9 @@ typedef struct {
     int num_dlc_patterns;
     const char* dlc_filter_desc;
     char dlc_path[512];
+    const char* dlc_path_source;
+    size_t dlc_file_count;
+    const size_t* dlc_file_count_source;
     char dlc_status[256];
     const char* dlc_status_source;
     const char* system_media_title;
@@ -328,6 +331,8 @@ typedef struct {
     int (*system_media_keys_set)(const char*,char*,size_t);
     char system_media_keys_error[256];
     char system_media_pending[512];
+    char system_media_source[512];
+    const char* system_media_source_path;
     int* system_media_advanced;
     int (*system_media_advanced_set)(int);
     bool system_media_advanced_error;
