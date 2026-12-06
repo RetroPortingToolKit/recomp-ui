@@ -627,6 +627,7 @@ void launcher_model_init(LauncherModel* m,
         m->peripheral_ctx = game->peripheral_ctx;
         safe_copy(m->dlc_path, sizeof(m->dlc_path), game->dlc_path);
         safe_copy(m->dlc_status, sizeof(m->dlc_status), game->dlc_status);
+        m->dlc_status_source = game->dlc_status;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->bios_verify_cb       = game->bios_verify;
         m->persist_setup_cb     = game->persist_setup;
@@ -4958,7 +4959,13 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     }
 
     if (result && out_path[0]) {
-        if(m->system_media_imported)m->system_media_imported(out_path);
+        if(m->system_media_imported) {
+            m->system_media_imported(out_path);
+            if(m->dlc_status_source) {
+                safe_copy(m->dlc_status,sizeof(m->dlc_status),m->dlc_status_source);
+                m->dlc_failed=false;
+            }
+        }
         launcher_model_set_rom(m, out_path);
         m->setup_error[0] = '\0';
         if (m->rebuild_after_prepare && m->rebuild_with_progress_cb) {

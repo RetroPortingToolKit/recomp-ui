@@ -310,6 +310,7 @@ typedef struct {
     const char* dlc_filter_desc;
     char dlc_path[512];
     char dlc_status[256];
+    const char* dlc_status_source;
     const char* system_media_title;
     const char* system_media_status;
     const char* system_media_note;
