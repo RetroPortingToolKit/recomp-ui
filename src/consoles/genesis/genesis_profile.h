@@ -60,11 +60,13 @@ static const PadModeDef kGenesisPadModes[] = {
 // ---- panel composition --------------------------------------------------------
 // Dashboard stays common (game + controller; battery SRAM folds into the GAME
 // card like SNES — per-game via sram_path, only S3/S3&K carts have a battery).
-// Settings is video + audio ONLY: the Genesis runtime's hotkeys (F1-F9
+// Settings includes the existing System module for BIOS-backed companion
+// hosts; its capability filter hides it for ordinary Genesis cartridges.
+// The Genesis runtime's hotkeys (F1-F9
 // savestates, F11 fullscreen, F5 turbo, ...) are fixed in the runner and read
 // no config, and the legacy launcher this replaces exposed no hotkey editor —
 // offering an editor that writes a file the game never reads would be a lie.
-static const char* const kPanelsSettingsGenesis[] = { "video", "audio", NULL };
+static const char* const kPanelsSettingsGenesis[] = { "video", "audio", "system", NULL };
 
 // ---- ROM file-picker filter -----------------------------------------------------
 // Same extension set the legacy launcher's Change-ROM dialog filtered on.
