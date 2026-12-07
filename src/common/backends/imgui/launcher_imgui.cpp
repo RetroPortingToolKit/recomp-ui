@@ -13134,6 +13134,7 @@ static void draw_lobby_footer(LauncherModel* m, const LauncherTheme& th,
 
 /* Semantic commands for the existing native launcher test script. The room,
  * RTT samples and Play action are production callbacks, never replayed seats. */
+static void np_enter_netplay(LauncherModel* m, int mode);
 static int np_debug_lan_command(LauncherModel* m, const char* command) {
     const auto* np = np_cb(m);
     if (!np || !command) return -1;
@@ -13173,6 +13174,7 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
             (void)np->input_delay_set(np->ctx, m->netplay_lobby_input_delay);
         const int max_slots = np_clamp_host_max_players(m);
         if (np->create(np->ctx, "Native LAN check", endpoint, "", &m->s, 1, max_slots)) return -1;
+        np_enter_netplay(m, 1);
         m->netplay_lan_only = m->netplay_local_room = true;
         m->netplay_lobby_max_slots = max_slots;
         std::snprintf(m->netplay_host_endpoint, sizeof(m->netplay_host_endpoint), "%s", endpoint);
@@ -13189,7 +13191,8 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
         std::snprintf(room, sizeof(room), "lan:%.*s", (int)(split - (command + 5)), command + 5);
         std::snprintf(bind, sizeof(bind), "%s", split + 1);
         if (np->join(np->ctx, room, "", bind)) return -1;
-        m->netplay_local_room = true;
+        np_enter_netplay(m, 1);
+        m->netplay_lan_only = m->netplay_local_room = true;
         m->netplay_lobby_max_slots = np_game_max_players(m, true);
         std::snprintf(m->netplay_host_endpoint, sizeof(m->netplay_host_endpoint), "%s", room + 4);
         return 1;
