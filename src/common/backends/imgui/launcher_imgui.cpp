@@ -3508,9 +3508,39 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
             const std::string entry = m->rom_directory_entry;
             request.on_pick = [m, entry](const char* folder) {
                 if (!folder || !folder[0]) return;
-                std::string path = folder;
-                if (path.back() != '/' && path.back() != '\\') path += '/';
-                path += entry;
+                namespace fs = std::filesystem;
+                const fs::path directory = fs::u8path(folder);
+                fs::path selected = directory / fs::u8path(entry);
+                std::error_code ec;
+                if (!fs::is_regular_file(selected, ec)) {
+                    /* Retail unpackers may preserve a different filename case
+                     * on case-sensitive hosts. Inspect this folder only. */
+                    selected.clear();
+                    ec.clear();
+                    for (fs::directory_iterator it(directory, ec), end;
+                         !ec && it != end; it.increment(ec)) {
+                        const std::string name = launcher_directory_utf8_bytes(it->path().filename());
+                        std::error_code type_error;
+                        if (SDL_strcasecmp(name.c_str(), entry.c_str()) != 0 ||
+                            !it->is_regular_file(type_error) || type_error) continue;
+                        if (!selected.empty()) {
+                            std::snprintf(m->setup_error, sizeof(m->setup_error),
+                                "This folder contains more than one file named %s. Select the intended file directly.", entry.c_str());
+                            return;
+                        }
+                        selected = it->path();
+                    }
+                    if (ec || selected.empty()) {
+                        if (ec)
+                            std::snprintf(m->setup_error, sizeof(m->setup_error), "%s",
+                                "The extracted folder could not be read.");
+                        else
+                            std::snprintf(m->setup_error, sizeof(m->setup_error),
+                                "The extracted folder does not contain %s.", entry.c_str());
+                        return;
+                    }
+                }
+                const std::string path = launcher_directory_utf8_bytes(selected);
                 launcher_model_set_rom(m, path.c_str());
             };
             ui_pick(m, std::move(request));
