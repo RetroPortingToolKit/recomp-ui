@@ -370,6 +370,15 @@ typedef struct {
                                     char* err_msg, size_t err_cap,
                                     RecompLauncherCPrepareProgressFn on_progress,
                                     void* progress_ctx);
+    int (*prepare_with_cancel_cb)(const char* source_path,
+                                  char* out_path, size_t out_cap,
+                                  char* err_msg, size_t err_cap,
+                                  RecompLauncherCPrepareReportFn report,
+                                  void* report_ctx);
+    bool prepare_on_select;
+    bool prepare_selection_pending;
+    char prepare_selection_source[1024];
+    const char* rom_directory_entry;
     /* Host BIOS prepare (RecompLauncherCGameInfo.bios_prepare_with_progress):
      * resolves a needs_regen pick without Generate & rebuild. */
     int (*bios_prepare_with_progress_cb)(const char* bios_path,
@@ -1699,6 +1708,12 @@ bool launcher_model_bios_missing(const LauncherModel* m);
 // or a job is already running. On success adopts the resulting disc path.
 // When rebuild_after_prepare is set, automatically chains into rebuild.
 void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path);
+/* Start a staged original-media selection after the frame's provider reads.
+ * The existing preparation lifecycle retains the model until completion. */
+void launcher_model_start_pending_prepare(LauncherModel* m);
+bool launcher_model_prepare_can_cancel(const LauncherModel* m);
+bool launcher_model_prepare_cancel_requested(const LauncherModel* m);
+void launcher_model_cancel_prepare(LauncherModel* m);
 /* Validate/apply before changing a host-backed slot. Failure leaves its
  * previous configuration intact and stores the host's actionable error. */
 bool launcher_model_set_peripheral(LauncherModel* m, int slot,

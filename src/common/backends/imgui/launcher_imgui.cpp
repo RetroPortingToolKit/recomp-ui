@@ -3489,6 +3489,34 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
 
     } // Original single-source artwork, metadata and picker.
 
+    if (m->prepare_on_select && m->setup_status[0]) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+        ImGui::TextColored(col(th.text_muted), "%s", m->setup_status);
+        ImGui::PopTextWrapPos();
+    }
+
+    if (m->rom_directory_entry && m->rom_directory_entry[0] &&
+        !std::strpbrk(m->rom_directory_entry, "/\\:") &&
+        std::strcmp(m->rom_directory_entry, ".") != 0 &&
+        std::strcmp(m->rom_directory_entry, "..") != 0 &&
+        !m->in_session && !m->disc_selection_locked) {
+        if (ImGui::Button(ui_text("Choose extracted folder..."), ImVec2(availw, px(30)))) {
+            PickRequest request;
+            request.mode = PickMode::Folder;
+            request.title = "Select extracted game folder";
+            request.start_path = m->rom_full;
+            const std::string entry = m->rom_directory_entry;
+            request.on_pick = [m, entry](const char* folder) {
+                if (!folder || !folder[0]) return;
+                std::string path = folder;
+                if (path.back() != '/' && path.back() != '\\') path += '/';
+                path += entry;
+                launcher_model_set_rom(m, path.c_str());
+            };
+            ui_pick(m, std::move(request));
+        }
+    }
+
     // Disc to boot: which image of a multi-disc set PLAY boots, in an inset of
     // its own under the Browse button (the tabbed dashboard). It is the Disc
     // Selection list, so the Serial rows above and the number on the Browse
@@ -16316,7 +16344,8 @@ static void setup_url_link(const char* label, const char* url) {
 /* Compact progress-only modal while a setup job runs — closes the full
  * first-run form so nothing else is interactive. */
 static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th) {
-    static const char* kProgPopup = "Setup progress";
+    const char* kProgPopup = m->prepare_on_select
+        ? "Preparing game image###Setup progress" : "Setup progress";
     ImGui::OpenPopup(kProgPopup);
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -16338,9 +16367,11 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
                    : "Setup");
     ImGui::TextColored(col(th.accent), "%s", job);
     ImGui::PushTextWrapPos(wrap_x);
-    ImGui::TextColored(col(th.text_muted),
-                       "Please wait — %s is working. Do not close this window.",
-                       game);
+    if (launcher_model_prepare_can_cancel(m))
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Preparing your original game image."));
+    else
+        ImGui::TextColored(col(th.text_muted),
+                           "Please wait — %s is working. Do not close this window.", game);
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, px(14)));
 
@@ -16392,6 +16423,13 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
                           ? m->setup_prepare_fraction
                           : m->setup_prepare_pulse;
     ImGui::ProgressBar(bar, ImVec2(-1.0f, px(14)), "");
+
+    if (launcher_model_prepare_can_cancel(m)) {
+        if (launcher_model_prepare_cancel_requested(m))
+            ImGui::TextUnformatted(ui_text("Canceling preparation..."));
+        else if (ImGui::Button(ui_text("Cancel")))
+            launcher_model_cancel_prepare(m);
+    }
 
     if (m->setup_error[0]) {
         ImGui::Dummy(ImVec2(0, px(8)));
@@ -18493,6 +18531,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 
     while ((m->action == LNG_ACTION_NONE && !p->should_quit) ||
            provider_job_pending() || m->setup_preparing) {
+        if (!p->should_quit && !provider_job_pending())
+            launcher_model_start_pending_prepare(m);
         /* finish() joins before model/provider access, returning the borrowed
          * ctx to the UI. A queued close wins even when commit succeeded. */
         if (save_import.job.finish()) {
@@ -18601,7 +18641,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             LNG_ImplSDL_ProcessEvent(&ev);
         } while (SDL_PollEvent(&ev));
-        if (!provider_job_pending() && p->should_quit && card_manager_ui::has_dirty()) {
+        if (p->should_quit) launcher_model_cancel_prepare(m);
+        if (!provider_job_pending() && !m->setup_preparing && p->should_quit && card_manager_ui::has_dirty()) {
             p->should_quit = false;
             card_manager_ui::request_close(true);
         }

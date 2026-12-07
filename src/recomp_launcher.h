@@ -1945,6 +1945,10 @@ typedef struct RecompLauncherCBiosVerify {
  * pct is 0..1 when known; negative means indeterminate. message may be NULL. */
 typedef void (*RecompLauncherCPrepareProgressFn)(void* ctx, float pct,
                                                  const char* message);
+/* Cooperative preparation reports return zero after Cancel/window close.
+ * Hosts check between bounded work units and before publishing their cache. */
+typedef int (*RecompLauncherCPrepareReportFn)(void* ctx, float pct,
+                                             const char* message);
 
 typedef struct RecompLauncherCMemcard {
     int           valid;          // 128 KB + "MC" magic present
@@ -3141,7 +3145,26 @@ typedef struct RecompLauncherCGameInfo {
      * active profile; NULL lets the UI summarize the latest successful batch. */
     const char* system_media_source_path;
     const size_t* dlc_file_count;
+    /* Optional original-media preparation in the normal launcher. A selected
+     * or prefilled source is staged before verification and PLAY, using the
+     * existing preparation worker/progress surface without enabling setup or
+     * build tools. On success return the ORIGINAL source in out_path; extracted
+     * data stays host-owned. Failure/cancellation retains the previous pick.
+     * report returns zero after Cancel/close; return without publishing then.
+     * Keep callbacks/context alive until the launcher returns. Appended for
+     * statically paired source compatibility, not an older-binary size claim. */
+    int prepare_on_select;
+    int (*prepare_with_cancel)(const char* source_path,
+                               char* out_path, size_t out_cap,
+                               char* err_msg, size_t err_cap,
+                               RecompLauncherCPrepareReportFn report,
+                               void* report_ctx);
+    /* Optional extracted-folder picker beside the original-image picker.
+     * One leaf filename (e.g. "default.xbe"), never a path. The resulting
+     * file uses the same selection/preparation/verification flow. */
+    const char* rom_directory_entry;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
