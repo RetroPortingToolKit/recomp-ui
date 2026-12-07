@@ -158,6 +158,26 @@ if(BUILD_TESTING)
     add_test(NAME recomp-ui-launcher-mod-preparation
         COMMAND $<TARGET_FILE:recomp-ui-launcher-mod-preparation-test>)
 
+    # The per-user cartridge library (recomp_cartridge_store.h): lookup,
+    # remember, removal rule, damaged/newer files, other processes writing,
+    # non-ASCII paths, missing files and absent drives.
+    add_executable(recomp-ui-cartridge-store-test
+        tests/cartridge_store_test.cpp
+        src/common/recomp_cartridge_store.cpp
+        src/common/sha256.c)
+    target_include_directories(recomp-ui-cartridge-store-test PRIVATE src src/common)
+    target_compile_definitions(recomp-ui-cartridge-store-test PRIVATE ${RUI_SDL_DEFS})
+    target_link_libraries(recomp-ui-cartridge-store-test PRIVATE ${RUI_SDL_TARGET} Threads::Threads)
+    if(WIN32 AND RUI_SDL_RUNTIME_TARGET)
+        add_custom_command(TARGET recomp-ui-cartridge-store-test POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:${RUI_SDL_RUNTIME_TARGET}>
+                $<TARGET_FILE_DIR:recomp-ui-cartridge-store-test>)
+    endif()
+    add_test(NAME recomp-ui-cartridge-store
+        COMMAND $<TARGET_FILE:recomp-ui-cartridge-store-test>
+            "${CMAKE_CURRENT_BINARY_DIR}/cartridge-store-test")
+
     add_executable(recomp-ui-launcher-debug-pending-test
         tests/launcher_debug_pending_test.c src/common/launcher_debug.c)
     target_include_directories(recomp-ui-launcher-debug-pending-test PRIVATE src src/common)
