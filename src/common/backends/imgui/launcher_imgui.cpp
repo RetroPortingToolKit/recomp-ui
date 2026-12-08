@@ -14782,6 +14782,8 @@ static void draw_audio_buffer_setting(LauncherModel* m, const LauncherTheme& th)
     }
 }
 
+static void setup_url_link(const char* label, const char* url);
+
 static void draw_mod_feature_account(LauncherModel* m,
                                      const RecompLauncherCModFeature& feature) {
     static std::string selected;
@@ -14809,6 +14811,8 @@ static void draw_mod_feature_account(LauncherModel* m,
     ImGui::TextWrapped("%s", account.status);
     if (account.game[0])
         ImGui::Text("%s: %u / %u achievements", account.game, account.unlocked, account.total);
+    if (account.page_label[0] && std::strncmp(account.page_url, "https://", 8) == 0)
+        setup_url_link(ui_text(account.page_label), account.page_url);
     ImGui::BeginDisabled(account.busy != 0);
     if (account.logged_in) {
         wipe();

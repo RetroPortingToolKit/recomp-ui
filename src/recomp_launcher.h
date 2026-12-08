@@ -1172,6 +1172,9 @@ typedef struct RecompLauncherCModAccountState {
     int logged_in;
     int busy;
     unsigned unlocked, total;
+    /* Optional public page for the recognized game; never include credentials. */
+    char page_url[256];
+    char page_label[64];
 } RecompLauncherCModAccountState;
 
 typedef struct RecompLauncherCModProvider {
@@ -1348,6 +1351,7 @@ typedef struct RecompLauncherCModProvider {
     void (*feature_account_logout)(void* ctx, const char* package_id, const char* feature_id);
 } RecompLauncherCModProvider;
 #define RECOMP_LAUNCHER_HAS_MOD_ACCOUNTS 1
+#define RECOMP_LAUNCHER_HAS_MOD_ACCOUNT_LINKS 1
 #define RECOMP_LAUNCHER_HAS_QUICK_MODS 1
 /* RecompLauncherCModFeature carries forces_vsync_off. */
 #define RECOMP_LAUNCHER_HAS_MOD_VSYNC_OFF 1
