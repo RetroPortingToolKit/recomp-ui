@@ -380,6 +380,18 @@ if(BUILD_TESTING)
     add_test(NAME recomp-runtime-ui-view
              COMMAND $<TARGET_FILE:recomp-runtime-ui-view-test>)
 
+    # The shared save-state browser, through its own CMake helper.
+    add_executable(recomp-state-browser-test tests/state_browser_test.c)
+    recomp_target_state_browser(recomp-state-browser-test)
+    recomp_target_state_browser(recomp-state-browser-test) # adds the source once
+    if(MSVC)
+        target_compile_options(recomp-state-browser-test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(recomp-state-browser-test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME recomp-state-browser
+             COMMAND $<TARGET_FILE:recomp-state-browser-test>)
+
     # psxrecomp in-game menu provider (src/consoles/psx/psx_menu_provider.cpp)
     # against a fake host. Needs the psxrecomp runtime include dir for
     # psx_menu_host.h (the contract is psxrecomp's): -DRECOMP_UI_PSXRECOMP_ROOT=

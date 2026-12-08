@@ -17,6 +17,7 @@
 #include "consoles/genesis/genesis_binds.h"   // Genesis-native bridge (settings.ini [input.pN])
 #include "consoles/gb/gb_binds.h"     // Game Boy-native bridge (keybinds.ini [controls])
 #include "consoles/snes/snes_pad_binds.h" // SNES pad shape (default deadzone)
+#include "recomp_state_browser.h"   // RECOMP_STATE_BROWSER_DEFAULT_KEY
 
 #include <ctype.h>
 #include <stdbool.h>
@@ -253,7 +254,8 @@ static const char* kHotkeyDef[] = {
      * (psxrecomp host_keymap reads these from [KeyMap]). */
     "", "", "Keypad +", "Keypad -", "F", RECOMP_UI_DEFAULT_RENDERER_KEY,
     "", "", "",
-    RECOMP_UI_DEFAULT_REWIND_KEY, "F7", "Ctrl+L", "F9", "F5", "Shift+F5", "PrintScreen"
+    RECOMP_UI_DEFAULT_REWIND_KEY, RECOMP_STATE_BROWSER_DEFAULT_KEY, "Ctrl+L", "F9", "F5",
+    "Shift+F5", "PrintScreen"
 };
 /* Sized by their initializers, so a hotkey added to LngHotkey without a key
  * and a default here fails the build instead of reading a NULL. */
