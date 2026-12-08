@@ -328,6 +328,17 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             resource[path - (c + 16)] = 0;
             launcher_model_import_mod_resource(m, feature.package_id, feature.id, resource, path + 1);
         }
+    } else if (strncmp(c, "system-file:", 12) == 0) {
+        char id[64];
+        const char* path = strchr(c + 12, '|');
+        if (!path || path == c + 12 || (size_t)(path - (c + 12)) >= sizeof id) {
+            fprintf(stderr, "[dbg] Invalid system-file selection\n");
+        } else {
+            memcpy(id, c + 12, (size_t)(path - (c + 12)));
+            id[path - (c + 12)] = 0;
+            if (!launcher_model_set_system_file(m, id, path + 1))
+                fprintf(stderr, "[dbg] System file refused: %s\n", id);
+        }
     } else if (strncmp(c, "import-save:", 12) == 0) {
         // The selected game's real preview action, without a file dialog.
         if (m->save_imports) {
