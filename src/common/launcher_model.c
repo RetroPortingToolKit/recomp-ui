@@ -646,6 +646,10 @@ void launcher_model_init(LauncherModel* m,
          * ignore prepare/rebuild/toolchain even if a host filled them — keeps
          * unadvertised platforms from surfacing in-development UI. */
         m->setup_wizard_supported = game->setup_wizard_supported != 0;
+        m->prepare_on_select = game->prepare_on_select &&
+                               game->prepare_with_cancel && !m->in_session;
+        m->prepare_with_cancel_cb = game->prepare_with_cancel;
+        m->rom_directory_entry = game->rom_directory_entry;
         if (m->setup_wizard_supported || m->system_media_title) {
             m->prepare_disc_cb      = game->prepare_disc;
             m->prepare_with_progress_cb = game->prepare_with_progress;
@@ -698,6 +702,11 @@ void launcher_model_init(LauncherModel* m,
             m->toolchain_is_ready_cb = NULL;
             m->ensure_toolchain_with_progress_cb = NULL;
             m->toolchain_update_available_cb = NULL;
+        }
+        if (m->prepare_on_select) {
+            m->prepare_disc_label = game->prepare_disc_label;
+            m->prepare_busy_status = game->prepare_busy_status;
+            m->prepare_success_status = game->prepare_success_status;
         }
         /* PGO / FMV-timing are Settings actions, not the first-run wizard. */
         m->pgo_optimize_with_progress_cb = game->pgo_optimize_with_progress;
@@ -1824,8 +1833,28 @@ int launcher_model_rom_report(const LauncherModel* m, char* out, size_t cap) {
     return (int)strlen(out);
 }
 
+static void lm_adopt_rom(LauncherModel* m, const char* path);
+
 void launcher_model_set_rom(LauncherModel* m, const char* path) {
-    if(m->disc_selection_locked && (!path || strcmp(path,m->rom_full)!=0))return;
+    if (!m) return;
+    if (m->disc_selection_locked && (!path || strcmp(path, m->rom_full) != 0)) return;
+    if (m->prepare_on_select && m->setup_preparing) return;
+    if (m->prepare_on_select && path && path[0]) {
+        if (strlen(path) >= sizeof(m->prepare_selection_source)) {
+            safe_copy(m->setup_error, sizeof(m->setup_error), "The game image path is too long.");
+            return;
+        }
+        safe_copy(m->prepare_selection_source, sizeof(m->prepare_selection_source), path);
+        m->prepare_selection_pending = true;
+        m->setup_error[0] = '\0';
+        m->setup_status[0] = '\0';
+        return;
+    }
+    m->prepare_selection_pending = false;
+    lm_adopt_rom(m, path);
+}
+
+static void lm_adopt_rom(LauncherModel* m, const char* path) {
     if (lm_is_sbi_path(path)) {
         char mounted[sizeof(m->rom_full)] = {0};
         m->setup_error[0] = '\0';
@@ -4213,6 +4242,7 @@ bool launcher_model_can_open_mods(const LauncherModel* m) {
 
 bool launcher_model_can_launch(const LauncherModel* m) {
     if (!m) return false;
+    if (m->prepare_selection_pending) return false;
     if(m->system_media_keys_required && !m->system_media_keys_ready)return false;
     if (!launcher_model_rom_sources_ready(m)) return false;
     if (launcher_model_custom_content_busy(m)) return false;
@@ -4315,8 +4345,8 @@ enum {
 typedef struct {char path[512],error[512];int ok;} PrepDlcItem;
 typedef struct {
     LauncherModel* m;
-    char source[512];
-    char out_path[512];
+    char source[1024];
+    char out_path[1024];
     char err[LNG_SETUP_ERROR_CAP];   /* as much as the wizard can show (setup_error) */
     char progress_msg[256];
     char zip_path[512];
@@ -4328,6 +4358,8 @@ typedef struct {
     int  kind;          /* PREP_JOB_* */
     int  download;      /* toolchain: non-zero => allow network fetch */
     int  result;        /* 0 fail, 1 ok */
+    int  selection;     /* original-media pick: publish only on success */
+    int  cancel_requested; /* protected by g_prep_lock */
     int  import_queued; /* UI-thread only: start after provider reads finish */
     PrepDlcItem* dlc_items;
     size_t dlc_count,dlc_succeeded;
@@ -4361,6 +4393,39 @@ static void prep_progress_cb(void* ctx, float pct, const char* message) {
     if (message && message[0])
         safe_copy(j->progress_msg, sizeof(j->progress_msg), message);
     j->progress_dirty = 1;
+    prep_unlock();
+}
+
+static int prep_report_cb(void* ctx, float pct, const char* message) {
+    PrepJob* j = (PrepJob*)ctx;
+    if (!j) return 0;
+    prep_lock();
+    const int cancelled = j->cancel_requested;
+    if (!cancelled) {
+        j->progress_pct = pct >= 0.0f && pct <= 1.0f ? pct : -1.0f;
+        safe_copy(j->progress_msg, sizeof(j->progress_msg), message ? message : "");
+        j->progress_dirty = 1;
+    }
+    prep_unlock();
+    return !cancelled;
+}
+
+bool launcher_model_prepare_can_cancel(const LauncherModel* m) {
+    return m && m->setup_preparing && g_prep_job.m == m &&
+           g_prep_job.selection && m->prepare_with_cancel_cb;
+}
+
+bool launcher_model_prepare_cancel_requested(const LauncherModel* m) {
+    prep_lock();
+    const bool cancelled = m && g_prep_job.m == m && g_prep_job.cancel_requested;
+    prep_unlock();
+    return cancelled;
+}
+
+void launcher_model_cancel_prepare(LauncherModel* m) {
+    if (!launcher_model_prepare_can_cancel(m)) return;
+    prep_lock();
+    if (g_prep_job.m == m) g_prep_job.cancel_requested = 1;
     prep_unlock();
 }
 
@@ -4485,6 +4550,10 @@ static void* prep_thread_main(void* arg) {
         } else {
             safe_copy(j->err, sizeof(j->err), "No FMV timing optimize callback.");
         }
+    } else if (j->selection && j->m && j->m->prepare_with_cancel_cb) {
+        j->result = j->m->prepare_with_cancel_cb(
+                        j->source, j->out_path, sizeof(j->out_path),
+                        j->err, sizeof(j->err), prep_report_cb, j) ? 1 : 0;
     } else if (j->m && j->m->prepare_with_progress_cb) {
         j->result = j->m->prepare_with_progress_cb(
                         j->source, j->out_path, sizeof(j->out_path),
@@ -4723,7 +4792,8 @@ void launcher_model_start_ensure_toolchain(LauncherModel* m) {
 
 void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path) {
     if (!m || m->setup_preparing) return;
-    if (!m->prepare_with_progress_cb && !m->prepare_disc_cb) return;
+    if (!m->prepare_with_progress_cb && !m->prepare_disc_cb &&
+        !(m->prepare_on_select && m->prepare_with_cancel_cb)) return;
     if (!source_path || !source_path[0]) return;
     if(strlen(source_path)>=sizeof(g_prep_job.source)) {
         safe_copy(m->setup_error,sizeof(m->setup_error),"The system source path is too long.");
@@ -4735,25 +4805,33 @@ void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path
     }
     m->system_media_pending[0]=0;
     /* Persist ROM/BIOS for codegen hosts (project root + exe dirs + cwd). */
-    if (!m->system_media_title && source_path && source_path[0] &&
+    if (!m->prepare_on_select && !m->system_media_title && source_path && source_path[0] &&
         (!m->rom_full[0] || strcmp(m->rom_full, source_path) != 0))
         launcher_model_set_rom(m, source_path);
-    if (!m->system_media_title) lm_persist_setup_sidecars(m);
+    if (!m->prepare_on_select && !m->system_media_title) lm_persist_setup_sidecars(m);
     memset(&g_prep_job, 0, sizeof(g_prep_job));
     g_prep_job.m = m;
     g_prep_job.kind = PREP_JOB_PREPARE;
+    g_prep_job.selection = m->prepare_on_select;
     g_prep_job.progress_pct = -1.0f;
     safe_copy(g_prep_job.source, sizeof(g_prep_job.source), source_path);
     m->setup_preparing = true;
     m->setup_prepare_pulse = 0.0f;
     m->setup_prepare_fraction = -1.0f;
     m->setup_error[0] = '\0';
-    m->setup_progress_title[0] = '\0';
+    safe_copy(m->setup_progress_title, sizeof(m->setup_progress_title),
+              m->prepare_on_select ? "Preparing game image" : "");
     safe_copy(m->setup_status, sizeof(m->setup_status),
               (m->prepare_busy_status && m->prepare_busy_status[0])
                   ? m->prepare_busy_status
                   : "Preparing disc image…");
     prep_spawn_thread(m);
+}
+
+void launcher_model_start_pending_prepare(LauncherModel* m) {
+    if (!m || !m->prepare_selection_pending || m->setup_preparing) return;
+    m->prepare_selection_pending = false;
+    launcher_model_start_prepare_disc(m, m->prepare_selection_source);
 }
 
 void launcher_model_import_mod_resource(LauncherModel* m, const char* package_id,
@@ -4845,7 +4923,7 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
 
     prep_lock();
     if (g_prep_job.m == m && g_prep_job.progress_dirty) {
-        if (g_prep_job.progress_pct >= 0.0f)
+        if (g_prep_job.selection || g_prep_job.progress_pct >= 0.0f)
             m->setup_prepare_fraction = g_prep_job.progress_pct;
         if (g_prep_job.progress_msg[0])
             safe_copy(m->setup_status, sizeof(m->setup_status), g_prep_job.progress_msg);
@@ -4853,11 +4931,15 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     }
     const int done = g_prep_job.done && g_prep_job.m == m;
     const int kind = g_prep_job.kind;
-    char out_path[512];
+    char out_path[1024];
     char err[LNG_SETUP_ERROR_CAP];   /* as much as the wizard can show (setup_error) */
     int result = 0;
+    int selection = 0;
+    int cancelled = 0;
     if (done) {
         result = g_prep_job.result;
+        selection = g_prep_job.selection;
+        cancelled = g_prep_job.cancel_requested;
         safe_copy(out_path, sizeof(out_path), g_prep_job.out_path);
         safe_copy(err, sizeof(err), g_prep_job.err);
         g_prep_job.m = NULL;
@@ -4867,6 +4949,42 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     if (!done) return;
     m->setup_preparing = false;
     m->setup_prepare_fraction = -1.0f;
+
+    if (selection) {
+        m->setup_progress_title[0] = '\0';
+        if (cancelled) {
+            safe_copy(m->setup_status, sizeof(m->setup_status), "Game image preparation canceled.");
+            m->setup_error[0] = '\0';
+        } else if (result && out_path[0] && strcmp(out_path, g_prep_job.source) == 0) {
+            char previous[sizeof(m->rom_full)];
+            safe_copy(previous, sizeof(previous), m->rom_full);
+            lm_adopt_rom(m, out_path);
+            const bool disc_image = m->profile && m->profile->verify.mode == 1;
+            const bool verified = disc_image ? m->verify.verdict == 1 || m->verify.verdict == 2 :
+                launcher_model_rom_has_fingerprint(m) ? launcher_model_rom_verified(m) :
+                m->rom_present && m->rom_verdict != LNG_ROM_UNREADABLE &&
+                m->rom_verdict != LNG_ROM_WRONG && strcmp(m->rom_size, "--") != 0;
+            if (verified) {
+                lm_persist_setup_sidecars(m);
+                m->setup_prepare_satisfied = true;
+                safe_copy(m->setup_status, sizeof(m->setup_status),
+                          m->prepare_success_status ? m->prepare_success_status : "Game image ready.");
+            } else {
+                char detail[sizeof(m->setup_error)];
+                safe_copy(detail, sizeof(detail), m->rom_detail[0] ? m->rom_detail :
+                          "The prepared game image could not be verified; previous selection retained.");
+                lm_adopt_rom(m, previous);
+                m->setup_status[0] = '\0';
+                safe_copy(m->setup_error, sizeof(m->setup_error), detail);
+            }
+        } else {
+            m->setup_status[0] = '\0';
+            safe_copy(m->setup_error, sizeof(m->setup_error), err[0] ? err :
+                      result ? "The prepared game image did not retain its original source."
+                             : "Game image preparation failed; previous selection retained.");
+        }
+        return;
+    }
 
     if (kind == PREP_JOB_MOD_RESOURCE) {
         m->setup_progress_title[0] = 0;
