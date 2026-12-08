@@ -57,6 +57,9 @@ endif()
 set(RUI_SRC    ${RECOMP_UI_ROOT}/src)
 set(RUI_IMGUI  ${RUI_SRC}/third_party/imgui)
 
+# recomp_target_state_browser(): the shared save-state browser alone.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/recomp_state_browser.cmake")
+
 # Windows: launcher executables carry windows/recomp_utf8.manifest, which makes
 # the process code page UTF-8. The file pickers return UTF-8 and the C side
 # opens paths with fopen; without it a ROM, BIOS or install folder with a
@@ -274,6 +277,9 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/common/emoji/recomp_emoji_flags.c
         PROPERTIES COMPILE_OPTIONS
         "$<$<C_COMPILER_ID:GNU>:-Wno-stringop-overflow>")
+    # The shared save-state browser (recomp_state_browser.h); nothing calls it
+    # unless the host opts in.
+    recomp_target_state_browser(${TGT})
 
     target_include_directories(${TGT} PRIVATE
         ${RUI_SRC}                   # recomp_launcher.h / launcher_profile.h / launcher_system.h

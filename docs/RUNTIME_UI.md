@@ -120,6 +120,12 @@ page, for a one-page menu with no section list. Set
 shown but never take the selection; zero keeps the default, where every row
 can.
 
+### Save-state browser
+
+The full-screen slot browser with thumbnails (psxrecomp's F7 menu) is a
+separate component, `recomp_state_browser.h`; see `STATE_BROWSER.md`. It does
+not change this menu's standard state rows.
+
 ## What “every recomp-ui game” requires
 
 Consuming recomp-ui is the anchor, but updating the git submodule alone cannot
