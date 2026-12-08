@@ -179,10 +179,14 @@ int rui_kbp_dir(const RuiKbAdapter* a, char* out, int cap) {
     if (!a || !a->id || !a->id[0]) return 0;
     const char* alias = a->env_alias ? getenv(a->env_alias) : NULL;
     const char* root = getenv(RUI_KBP_ENV_ROOT);
+    const char* launcher = getenv(RUI_KBP_ENV_LAUNCHER_DATA);
     if (alias && alias[0]) {
         n = snprintf(out, (size_t)cap, "%s", alias);
     } else if (root && root[0]) {
         n = snprintf(out, (size_t)cap, "%s%c%s", root, KBP_SEP, a->id);
+    } else if (launcher && launcher[0]) {
+        n = snprintf(out, (size_t)cap, "%s%ckeyboard-profiles%c%s", launcher, KBP_SEP,
+                     KBP_SEP, a->id);
     } else {
         char under[300];
         const char* base;
