@@ -30,7 +30,8 @@ static void expect(int cond, const char* what) {
 
 enum { SRC_NONE = 0, SRC_KEYBOARD = 1, SRC_GAMEPAD = 2,
        SRC_MOUSE = RECOMP_LAUNCHER_SRC_MOUSE, SRC_GUNCON = RECOMP_LAUNCHER_SRC_GUNCON };
-enum { MODE_ANALOG = 1, MODE_DIGITAL = 2, MODE_NEGCON = RECOMP_LAUNCHER_PAD_MODE_NEGCON };
+enum { MODE_ANALOG = 1, MODE_DIGITAL = 2, MODE_NEGCON = RECOMP_LAUNCHER_PAD_MODE_NEGCON,
+       MODE_HOLD = RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD };
 
 typedef struct {
     int psx, caps, players, locked, locked_mode;
@@ -48,6 +49,7 @@ static LauncherModel* session(const Fixture* f) {
     game.has_native_mouse = f->caps;
     game.has_native_guncon = f->caps;
     game.has_native_negcon = f->caps;
+    game.has_analog_hold_mode = f->caps;
     game.name = "Port Type Fixture";
     game.num_players = f->players ? f->players : 2;
     game.pad_mode_supported = 1;
@@ -93,14 +95,18 @@ static void test_psx_lists(void) {
     Fixture f = { 1, 1, 2, 0, 0, { SRC_KEYBOARD, SRC_NONE }, { MODE_ANALOG, MODE_ANALOG } };
     LauncherModel* m = session(&f);
     if (!m) return;
-    static const char* const full[] = { "Auto (DualShock)", "NeGcon", "PS1 Mouse", "GunCon" };
-    expect(list_is(m, full, 4), "PSX Type list: Auto (DualShock), NeGcon, PS1 Mouse, GunCon");
+    static const char* const full[] = { "Auto (DualShock)", "DualShock (Analog)", "NeGcon", "PS1 Mouse", "GunCon" };
+    expect(list_is(m, full, 5), "PSX Type list: Auto (DualShock), DualShock (Analog), NeGcon, PS1 Mouse, GunCon");
     LauncherPortType t[LNG_PORT_TYPE_MAX];
     launcher_model_port_types(m, t, LNG_PORT_TYPE_MAX);
     expect(t[0].pad_mode == MODE_ANALOG && t[0].pointer == 0 && t[0].help,
            "Auto stores pad_mode 1 and explains itself");
-    expect(t[1].pad_mode == MODE_NEGCON && t[2].pointer == SRC_MOUSE && t[3].pointer == SRC_GUNCON,
-           "NeGcon is pad_mode 3; the pointer types are player_src 3 and 4");
+    expect(t[1].pad_mode == MODE_HOLD && t[2].pad_mode == MODE_NEGCON &&
+           t[3].pointer == SRC_MOUSE && t[4].pointer == SRC_GUNCON,
+           "held DualShock is pad_mode 4, NeGcon 3; the pointer types are player_src 3 and 4");
+    int short_help = 1;
+    for (int i = 0; i < 5; ++i) if (t[i].help && strlen(t[i].help) > 60) short_help = 0;
+    expect(short_help, "every Type tooltip is one short line (60 characters or less)");
     free(m);
 
     f.caps = 0;
@@ -124,6 +130,8 @@ static void test_saved_settings_map(void) {
           "none -> Auto (DualShock) + None" },
         { SRC_KEYBOARD, MODE_NEGCON,  "NeGcon",           "Keyboard", SRC_KEYBOARD, MODE_NEGCON,
           "keyboard + negcon -> NeGcon + Keyboard" },
+        { SRC_KEYBOARD, MODE_HOLD,    "DualShock (Analog)", "Keyboard", SRC_KEYBOARD, MODE_HOLD,
+          "keyboard + analog_hold -> DualShock (Analog) + Keyboard" },
         { SRC_MOUSE,    MODE_ANALOG,  "PS1 Mouse",        "Mouse",    SRC_MOUSE,    MODE_ANALOG,
           "device mouse -> PS1 Mouse + Mouse" },
         { SRC_GUNCON,   MODE_ANALOG,  "GunCon",           "Mouse",    SRC_GUNCON,   MODE_ANALOG,
@@ -193,6 +201,9 @@ static void test_moves_between_types(void) {
     launcher_model_set_port_type(m, 0, find_type(m, "NeGcon"));
     expect(seat_reads(m, 0, "NeGcon", "Keyboard") && m->s.pad_mode[0] == MODE_NEGCON,
            "a pad Type after a pointer one takes the Keyboard as its Input");
+    launcher_model_set_port_type(m, 0, find_type(m, "DualShock (Analog)"));
+    expect(seat_reads(m, 0, "DualShock (Analog)", "Keyboard") && m->s.pad_mode[0] == MODE_HOLD,
+           "DualShock (Analog) stores its own pad_mode 4");
     launcher_model_set_port_type(m, 0, find_type(m, "PS1 Mouse"));
     expect(seat_reads(m, 0, "PS1 Mouse", "Mouse") && m->s.player_src[0] == SRC_MOUSE,
            "Type PS1 Mouse");
@@ -229,11 +240,61 @@ static void test_mouse_pair_card(void) {
     LauncherModel* m = session(&f);
     if (!m) return;
     expect(launcher_model_port_type_index(m, 0) == 0, "Player 1's card shows its port 1 pad as Auto");
+    expect(launcher_model_visible_player_count(m) == 2, "a saved port 2 mouse keeps its Player 2 tab");
+    launcher_model_set_port_type(m, 0, find_type(m, "PS1 Mouse"));
+    expect(m->s.player_src[0] == SRC_MOUSE && m->s.player_src[1] == SRC_NONE,
+           "Type PS1 Mouse on Player 1 moves the one mouse to port 1; port 2 empties");
+    expect(launcher_model_visible_player_count(m) == 1, "and the Player 2 tab goes away");
+    free(m);
+}
+
+/* Picking the PS1 Mouse or GunCon for Player 1 changes Player 1 only: no
+ * device moves to port 2, no Player 2 tab appears, the open tab stays 1. */
+static void test_pointer_on_player_1_has_no_side_effect(void) {
+    const char* types[2] = { "PS1 Mouse", "GunCon" };
+    for (int k = 0; k < 2; ++k) {
+        Fixture f = { 1, 1, 1, 0, 0, { SRC_KEYBOARD, SRC_NONE }, { MODE_ANALOG, MODE_ANALOG } };
+        LauncherModel* m = session(&f);
+        if (!m) return;
+        launcher_model_set_port_type(m, 0, find_type(m, types[k]));
+        char what[128];
+        snprintf(what, sizeof what, "%s on Player 1 stays in port 1 with no Player 2 side effect", types[k]);
+        expect(m->s.player_src[0] == (k ? SRC_GUNCON : SRC_MOUSE) && m->s.player_src[1] == SRC_NONE &&
+               launcher_model_visible_player_count(m) == 1 && launcher_model_player_tab(m) == 0,
+               what);
+        launcher_model_choose_source(m, 0, SRC_NONE, 0, NULL, NULL);
+        launcher_model_choose_source(m, 0, k ? SRC_GUNCON : SRC_MOUSE, 0, NULL, NULL);
+        expect(m->s.player_src[1] == SRC_NONE && launcher_model_visible_player_count(m) == 1,
+               "the Input Mouse pick does not touch port 2 either");
+        free(m);
+    }
+    /* Two-player title: Player 2's device is left alone. */
+    Fixture f = { 1, 1, 2, 0, 0, { SRC_KEYBOARD, SRC_GAMEPAD }, { MODE_ANALOG, MODE_ANALOG } };
+    LauncherModel* m = session(&f);
+    if (!m) return;
     launcher_model_set_port_type(m, 0, find_type(m, "PS1 Mouse"));
     expect(m->s.player_src[0] == SRC_MOUSE && m->s.player_src[1] == SRC_GAMEPAD,
-           "Type PS1 Mouse on that card brings the mouse to port 1 and the pad to port 2");
-    expect(m->port_pointer_type[1] == 0 && m->port_pointer_type[0] == SRC_MOUSE,
-           "the chosen pointer Type moves with the seat");
+           "a two-player title keeps Player 2's gamepad");
+    free(m);
+}
+
+static void test_hold_needs_host(void) {
+    Fixture f = { 1, 1, 2, 0, 0, { SRC_KEYBOARD, SRC_NONE }, { MODE_HOLD, MODE_ANALOG } };
+    LauncherModel* m = session(&f);
+    if (!m) return;
+    expect(m->s.pad_mode[0] == MODE_HOLD, "a saved held DualShock survives init");
+    free(m);
+    static RecompLauncherCGameInfo game;
+    static RecompLauncherCSettings io;
+    m = (LauncherModel*)calloc(1, sizeof(LauncherModel));
+    memset(&game, 0, sizeof game); memset(&io, 0, sizeof io);
+    launcher_profile_apply_psx(&game);
+    game.name = "Old host"; game.num_players = 2;
+    game.pad_mode_supported = 1; game.pad_mode_selectable = 1;
+    io.player_src[0] = SRC_KEYBOARD; io.pad_mode[0] = MODE_HOLD;
+    launcher_model_init(m, &io, &game, NULL);
+    expect(m->s.pad_mode[0] == MODE_ANALOG && find_type(m, "DualShock (Analog)") < 0,
+           "a host without the held DualShock neither lists nor keeps pad_mode 4");
     free(m);
 }
 
@@ -268,6 +329,8 @@ int main(void) {
     test_moves_between_types();
     test_one_mouse_for_all_seats();
     test_mouse_pair_card();
+    test_pointer_on_player_1_has_no_side_effect();
+    test_hold_needs_host();
     test_genesis_unchanged();
     if (fails) { fprintf(stderr, "launcher_port_type_test: %d failure(s)\n", fails); return 1; }
     printf("launcher_port_type_test: all checks passed\n");

@@ -87,12 +87,11 @@ static const char* const kPsxDiscPatterns[] = {
 // button (the Analog-mode hotkey, F3 by default, or a pad's Misc1 button)
 // switches it to analog (psxrecomp docs/CONTROLLER_MODE.md). A steering wheel as the input presents a JogCon instead.
 // Mode 2 behaves the same unless a title locks it, so it is not listed. The
-// neGcon, PS1 Mouse and GunCon join this list when the host offers them.
+// held-analog DualShock (pad_mode 4), neGcon, PS1 Mouse and GunCon join this
+// list when the host offers them.
 static const PadModeDef kPsxPadModes[] = {
     { 1, "Auto (DualShock)", LNG_PSX_PAD_BUTTON_COUNT,
-      "A DualShock. It starts in digital mode; the game, or the Analog button "
-      "(F3 by default, or a controller's Share/Capture button), switches it "
-      "to analog. A steering wheel is presented as a JogCon." },
+      "DualShock; the game or F3 switches analog." },
 };
 
 // What a title that locks its pad type (game.toml [controller] lock_mode)
@@ -100,9 +99,9 @@ static const PadModeDef kPsxPadModes[] = {
 // does nothing.
 static const PadModeDef kPsxLockedPadModes[] = {
     { 1, "DualShock (Analog)", LNG_PSX_PAD_BUTTON_COUNT,
-      "This game uses a DualShock held in analog mode." },
+      "Locked by this game: DualShock in analog mode." },
     { 2, "Digital Pad", LNG_PSX_PAD_BUTTON_COUNT,
-      "This game uses a digital pad (SCPH-1080) with no analog sticks." },
+      "Locked by this game: digital pad, no sticks." },
 };
 
 static const SystemProfile kSystemProfilePsx = {

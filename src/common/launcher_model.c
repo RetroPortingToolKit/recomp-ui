@@ -776,6 +776,7 @@ void launcher_model_init(LauncherModel* m,
         m->has_native_mouse = game->has_native_mouse != 0;
         m->has_native_guncon = game->has_native_guncon != 0;
         m->has_native_negcon = game->has_native_negcon != 0;
+        m->has_analog_hold_mode = game->has_analog_hold_mode != 0;
         m->has_gyro_controls    = game->has_gyro_controls != 0;
         m->has_sharp_filter     = game->has_sharp_filter != 0;
         m->has_affine_filter    = game->has_affine_filter != 0;
@@ -1009,8 +1010,10 @@ void launcher_model_init(LauncherModel* m,
         for (int p = 0; p < LNG_MAX_PLAYERS; ++p) {
             if (!m->pad_mode_selectable) {
                 m->s.pad_mode[p] = m->locked_pad_mode;
-            } else if (m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
-                       launcher_model_negcon_mode_available(m)) {
+            } else if ((m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
+                        launcher_model_negcon_mode_available(m)) ||
+                       (m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD &&
+                        launcher_model_analog_hold_mode_available(m))) {
                 /* A host-supported PS1 port type extends the profile list. */
             } else if (pm_spec && pm_spec->modes && pm_spec->mode_count > 0) {
                 // Custom mode list (Genesis 3-Button/6-Button): any listed
@@ -1024,9 +1027,10 @@ void launcher_model_init(LauncherModel* m,
                 /* Hybrid is mod-only and never selectable: migrate any stale
                  * persisted value. The mod requests it at runtime instead. */
                 m->s.pad_mode[p] = 1;
-            } else if (m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
-                       !launcher_model_negcon_mode_available(m)) {
-                /* The neGcon exists only on PSX. */
+            } else if ((m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
+                        !launcher_model_negcon_mode_available(m)) ||
+                       m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD) {
+                /* The neGcon and the held DualShock exist only on PSX. */
                 m->s.pad_mode[p] = 1;
             }
             /* Keyboard cannot drive Analog/Hybrid — present D-Pad.
@@ -5464,8 +5468,9 @@ int launcher_model_netplay_room_max_players(const LauncherModel* m,
 int launcher_model_visible_player_count(const LauncherModel* m) {
     if (!m) return 1;
     int n = m->player_count > 0 ? m->player_count : 1;
-    if (n==1 && m->has_native_mouse && (m->s.player_src[0]==RECOMP_LAUNCHER_SRC_MOUSE ||
-        m->s.player_src[1]==RECOMP_LAUNCHER_SRC_MOUSE)) n=2;
+    /* A one-player title shows port 2 only while port 2 holds the mouse (a
+     * saved pad + port 2 mouse layout); a mouse in port 1 adds no tab. */
+    if (n==1 && m->has_native_mouse && m->s.player_src[1]==RECOMP_LAUNCHER_SRC_MOUSE) n=2;
     if (n > LNG_MAX_PLAYERS) n = LNG_MAX_PLAYERS;
     if (launcher_model_multitap_available(m) && !m->s.multitap_enabled) {
         if (n > 2) n = 2;
@@ -6479,7 +6484,8 @@ void launcher_model_set_pad_mode(LauncherModel* m, int player, int mode) {
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     const ControllerSpec* spec = prof ? &prof->controller : NULL;
-    if (mode == RECOMP_LAUNCHER_PAD_MODE_NEGCON && launcher_model_negcon_mode_available(m)) {
+    if ((mode == RECOMP_LAUNCHER_PAD_MODE_NEGCON && launcher_model_negcon_mode_available(m)) ||
+        (mode == RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD && launcher_model_analog_hold_mode_available(m))) {
         m->s.pad_mode[player] = mode;
         return;
     }
@@ -6505,6 +6511,11 @@ int launcher_model_negcon_mode_available(const LauncherModel* m) {
     /* The neGcon is a PSX controller; other profiles have no such pad type. */
     const SystemProfile* prof=m?(const SystemProfile*)m->profile:NULL;
     return m && m->has_native_negcon && prof && prof->id && !strcmp(prof->id,"psx");
+}
+
+int launcher_model_analog_hold_mode_available(const LauncherModel* m) {
+    const SystemProfile* prof=m?(const SystemProfile*)m->profile:NULL;
+    return m && m->has_analog_hold_mode && prof && prof->id && !strcmp(prof->id,"psx");
 }
 
 int launcher_model_active_button_count(const LauncherModel* m, int player) {
@@ -6562,15 +6573,11 @@ static int pointer_kind_available(const LauncherModel* m, int kind) {
     return 0;
 }
 
-static const char kNegconHelp[] =
-    "Namco neGcon for racing games. Twist: left stick. "
-    "I / II: right / left trigger (or Cross / Square). "
-    "A: Circle. B: Triangle. R: R1. L: L1.";
-static const char kPs1MouseHelp[] =
-    "Sony PS1 Mouse, moved and clicked with your mouse.";
-static const char kGunconHelp[] =
-    "Namco GunCon, aimed and fired with your mouse. Its other buttons use "
-    "keybinds.ini [guncon]; W defaults to an off-screen shot.";
+/* Type tooltips: one short line each (about 60 characters at most). */
+static const char kAnalogHoldHelp[] = "DualShock held in analog mode; F3 does not switch it.";
+static const char kNegconHelp[] = "Namco neGcon racing pad; twist with the left stick.";
+static const char kPs1MouseHelp[] = "Sony PS1 Mouse, driven by your mouse.";
+static const char kGunconHelp[] = "Namco GunCon, aimed and fired with your mouse.";
 
 /* Name of a title-locked pad mode: the profile's locked list first, then the
  * modes a player picks from, as the Type list showed before. */
@@ -6622,11 +6629,15 @@ int launcher_model_port_types(const LauncherModel* m, LauncherPortType* out, int
         } else if (spec && spec->modes && spec->mode_count > 0) {
             for (int i = 0; i < spec->mode_count; ++i)
                 LM_PORT_TYPE(spec->modes[i].mode, 0, spec->modes[i].label, spec->modes[i].help);
+            if (launcher_model_analog_hold_mode_available(m))
+                LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD, 0, "DualShock (Analog)", kAnalogHoldHelp);
             if (launcher_model_negcon_mode_available(m))
                 LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_NEGCON, 0, "NeGcon", kNegconHelp);
         } else {
             LM_PORT_TYPE(1, 0, "Analog", NULL);
             LM_PORT_TYPE(2, 0, "D-Pad", NULL);
+            if (launcher_model_analog_hold_mode_available(m))
+                LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD, 0, "DualShock (Analog)", kAnalogHoldHelp);
             if (launcher_model_negcon_mode_available(m))
                 LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_NEGCON, 0, "NeGcon", kNegconHelp);
         }
@@ -6704,7 +6715,7 @@ const char* launcher_model_port_type_unavailable(const LauncherModel* m, int pla
         static char why[96];
         const int o = pointer_holder(m, player);
         if (o < 0) return NULL;
-        snprintf(why, sizeof why, "The mouse already drives Player %d's %s.", o + 1,
+        snprintf(why, sizeof why, "Player %d's %s already uses the mouse.", o + 1,
                  m->s.player_src[o] == RECOMP_LAUNCHER_SRC_GUNCON ? "GunCon" : "PS1 Mouse");
         return why;
     }
@@ -6714,13 +6725,15 @@ const char* launcher_model_port_type_unavailable(const LauncherModel* m, int pla
     return NULL;
 }
 
+/* An Input pick changes the seat picked and nothing else. It used to route
+ * Player 1 of a one-card PSX title through launcher_model_set_primary_source,
+ * which moved Player 1's keyboard or pad into port 2 when the PS1 Mouse was
+ * picked (and so opened a Player 2 tab). The runtime presents the mouse on
+ * any port, so it stays where the player put it. */
 void launcher_model_choose_source(LauncherModel* m, int player, int kind,
                                   uint32_t pad_id, const char* pad_name,
                                   const char* pad_guid) {
-    if (player == 0 && launcher_model_mouse_pair_available(m))
-        launcher_model_set_primary_source(m, kind, pad_id, pad_name, pad_guid);
-    else
-        launcher_model_set_source(m, player, kind, pad_id, pad_name, pad_guid);
+    launcher_model_set_source(m, player, kind, pad_id, pad_name, pad_guid);
 }
 
 void launcher_model_set_port_type(LauncherModel* m, int player, int index) {
@@ -6731,14 +6744,13 @@ void launcher_model_set_port_type(LauncherModel* m, int player, int index) {
     const LauncherPortType e = t[index];
     if (e.pointer) {
         /* The host mouse is the only input a pointer device has. */
-        if (m->s.player_src[player] == e.pointer) {
-            m->port_pointer_type[player] = e.pointer;
-        } else if (e.pointer == RECOMP_LAUNCHER_SRC_MOUSE && player == 0 &&
-                   launcher_model_mouse_pair_port(m) == 2) {
-            /* Player 1's card asks for the mouse: bring it to port 1. */
-            launcher_model_set_mouse_pair_port(m, 1);
-        } else {
-            launcher_model_choose_source(m, player, e.pointer, 0, NULL, NULL);
+        if (m->s.player_src[player] != e.pointer) {
+            /* One host mouse: a one-card title's saved port 2 mouse (the
+             * same player's) moves here rather than being duplicated. */
+            if (player == 0 && launcher_model_mouse_pair_available(m) &&
+                launcher_model_source_is_pointer(m->s.player_src[1]))
+                launcher_model_set_source(m, 1, 0, 0, NULL, NULL);
+            launcher_model_set_source(m, player, e.pointer, 0, NULL, NULL);
         }
         m->port_pointer_type[player] = e.pointer;
         return;

@@ -507,6 +507,7 @@ typedef struct {
     bool has_native_mouse;
     bool has_native_guncon;
     bool has_native_negcon;
+    bool has_analog_hold_mode;
     bool has_gyro_controls;
     bool has_sharp_filter;
     bool has_affine_filter;
@@ -1569,6 +1570,10 @@ int launcher_model_source_is_pointer(int kind);
 // 1 when this profile offers the neGcon pad type (pad_mode 3,
 // RECOMP_LAUNCHER_PAD_MODE_NEGCON): only PSX. Elsewhere a 3 reads as Analog.
 int launcher_model_negcon_mode_available(const LauncherModel* m);
+// 1 when this profile offers the held-analog DualShock (pad_mode 4,
+// RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD): only PSX, and only when the host
+// implements it. Elsewhere a 4 reads as the first pad type.
+int launcher_model_analog_hold_mode_available(const LauncherModel* m);
 
 // ---- Type (emulated device) and Input (physical device) --------------------
 // A seat's TYPE is the device the console sees in its port: a pad type

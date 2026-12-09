@@ -45,6 +45,11 @@ extern "C" {
 #define RECOMP_LAUNCHER_HAS_NATIVE_MOUSE_CAP 1
 #define RECOMP_LAUNCHER_HAS_NEGCON_MODE 1
 #define RECOMP_LAUNCHER_PAD_MODE_NEGCON 3
+/* pad_mode 4: a DualShock held in analog mode (no Analog-button toggle), the
+ * per-seat form of a title's analog lock. Offered only when the host sets
+ * RecompLauncherCGameInfo.has_analog_hold_mode. */
+#define RECOMP_LAUNCHER_HAS_ANALOG_HOLD_MODE 1
+#define RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD 4
 #define RECOMP_LAUNCHER_HAS_GUNCON_SOURCE 1
 #define RECOMP_LAUNCHER_SRC_GUNCON 4
 #define RECOMP_LAUNCHER_HAS_NATIVE_PERIPHERAL_CAPS 1
@@ -1502,7 +1507,7 @@ struct RecompLauncherCSettings {
     int  skip_launcher;     // bool: boot straight to the game next time
     int  msu1_enabled;      // bool
     char msu1_dir[512];
-    int  pad_mode[RECOMP_LAUNCHER_MAX_PLAYERS];    // per player: 0=Hybrid, 1=Analog(DualShock), 2=D-Pad(digital), 3=neGcon (PSX, RECOMP_LAUNCHER_PAD_MODE_NEGCON)
+    int  pad_mode[RECOMP_LAUNCHER_MAX_PLAYERS];    // per player: 0=Hybrid, 1=Analog(DualShock), 2=D-Pad(digital), 3=neGcon (PSX, RECOMP_LAUNCHER_PAD_MODE_NEGCON), 4=DualShock held analog (PSX, RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD)
     int  aspect_index;      // 0 = 4:3, 1 = 16:9, 2 = 21:9
 
     // ---- deeper PSX-style settings (capability-gated; see RecompLauncherCGameInfo
@@ -3187,6 +3192,9 @@ typedef struct RecompLauncherCGameInfo {
     /* NULL preserves the existing launcher. Required entries gate normal Play.
      * Selection uses normal Settings; this never enables setup/build flows. */
     const RecompLauncherCSystemFiles* system_files;
+    /* PSX: the host implements pad_mode 4 (RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD,
+     * a DualShock held in analog mode). 0 hides that Type. Appended. */
+    int has_analog_hold_mode;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1

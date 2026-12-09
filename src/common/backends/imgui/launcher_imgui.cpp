@@ -4789,7 +4789,7 @@ static void draw_pointer_sources(LauncherModel* m, int p, int pointer) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", ui_text(free_mouse
             ? "Your mouse drives this device."
-            : "Another player's PS1 Mouse or GunCon already uses the mouse."));
+            : "Another player's device already uses the mouse."));
     ImGui::TextDisabled("%s", ui_text(pointer == RECOMP_LAUNCHER_SRC_GUNCON
         ? "A GunCon is aimed with the mouse only."
         : "A PS1 Mouse is driven by the mouse only."));
