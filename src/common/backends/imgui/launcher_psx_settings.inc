@@ -108,7 +108,7 @@ template <typename Fn> static int psx_preset_each(LauncherModel* m, Fn&& fn) {
 static bool psx_preset_ready(LauncherModel* m) {
     const auto* p=m->mods;
     return p && p->feature_option_get && p->feature_set_option &&
-           launcher_model_can_open_mods(m) && m->has_renderer && m->has_frame_interp;
+           launcher_model_can_open_mods(m) && m->has_renderer;
 }
 static bool psx_preset_available(LauncherModel* m) {
     if (!psx_preset_ready(m)) return false;
