@@ -28,6 +28,7 @@
 
 SDL_Scancode recompui_keybinds_get_button(int player, int button) { (void)player; (void)button; return 0; }
 void recompui_keybinds_init(const char *exe_path) { (void)exe_path; }
+void recompui_keybinds_init_path(const char *path) { recompui_keybinds_init(path); }
 void recompui_keybinds_reset_player(int player) { (void)player; }
 void recompui_keybinds_save(void) { }
 void recompui_keybinds_set_button(int player, int button, SDL_Scancode sc) { (void)player; (void)button; (void)sc; }
