@@ -576,6 +576,7 @@ void launcher_model_init(LauncherModel* m,
         m->bios_verify_for_rom_cb = game->bios_verify_for_rom;
         m->bios_verify_ctx      = game->bios_verify_ctx;
         m->host_persists_paths  = game->host_persists_paths != 0;
+        m->system_files = game->system_files;
         m->has_deadzone_pct     = game->has_deadzone_pct != 0;
         m->has_player_name      = game->has_player_name != 0;
         m->identity_detail      = game->identity_detail;
@@ -1982,6 +1983,71 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
             }
         }
     }
+}
+
+int launcher_model_system_file_count(const LauncherModel* m) {
+    const RecompLauncherCSystemFiles* files = m ? m->system_files : NULL;
+    if (!files) return 0;
+    if (!files->count || !files->get || !files->set) return -1;
+    const int count = files->count(files->ctx);
+    return count >= 0 && count <= RECOMP_LAUNCHER_MAX_SYSTEM_FILES ? count : -1;
+}
+
+bool launcher_model_system_file_get(const LauncherModel* m, int index,
+                                   RecompLauncherCSystemFile* out) {
+    if (!out || index < 0 || index >= launcher_model_system_file_count(m)) return false;
+    memset(out, 0, sizeof(*out));
+    if (!m->system_files->get(m->system_files->ctx, index, out)) return false;
+    out->id[sizeof(out->id)-1] = 0;
+    out->label[sizeof(out->label)-1] = 0;
+    out->path[sizeof(out->path)-1] = 0;
+    out->status[sizeof(out->status)-1] = 0;
+    out->file_patterns[sizeof(out->file_patterns)-1] = 0;
+    return out->id[0] != 0;
+}
+
+bool launcher_model_system_files_ready(const LauncherModel* m) {
+    const int count = launcher_model_system_file_count(m);
+    if (count < 0) return false;
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCSystemFile file;
+        if (!launcher_model_system_file_get(m, i, &file)) return false;
+        if (file.required && (!file.path[0] || !file.verified)) return false;
+        for (int j = 0; j < i; ++j) {
+            RecompLauncherCSystemFile previous;
+            if (!launcher_model_system_file_get(m, j, &previous) ||
+                !strcmp(file.id, previous.id)) return false;
+        }
+    }
+    return true;
+}
+
+bool launcher_model_set_system_file(LauncherModel* m, const char* id,
+                                   const char* original_path) {
+    if (!m || !id || !original_path || m->in_session || m->setup_preparing ||
+        launcher_model_launch_announced(m)) return false;
+    const int count = launcher_model_system_file_count(m);
+    int selected = -1;
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCSystemFile file;
+        if (!launcher_model_system_file_get(m, i, &file)) return false;
+        if (!strcmp(file.id, id)) {
+            if (selected >= 0) return false;
+            selected = i;
+        }
+    }
+    if (selected < 0) return false;
+    const bool accepted = m->system_files->set(m->system_files->ctx, id, original_path) != 0;
+    m->system_file_error[0] = 0;
+    if (!accepted) {
+        RecompLauncherCSystemFile file;
+        const bool have_status = launcher_model_system_file_get(m, selected, &file) && file.status[0];
+        safe_copy(m->system_file_error, sizeof(m->system_file_error),
+                  have_status ? file.status : "This system file was not accepted.");
+    }
+    run_verify(m);
+    if (m->has_bios) launcher_model_refresh_bios_status(m);
+    return accepted;
 }
 
 int launcher_model_rom_source_count(const LauncherModel* m) {
@@ -4245,6 +4311,7 @@ bool launcher_model_can_launch(const LauncherModel* m) {
     if (m->prepare_selection_pending) return false;
     if(m->system_media_keys_required && !m->system_media_keys_ready)return false;
     if (!launcher_model_rom_sources_ready(m)) return false;
+    if (!launcher_model_system_files_ready(m)) return false;
     if (launcher_model_custom_content_busy(m)) return false;
     if (!m->rom_present || strcmp(m->rom_size, "--") == 0) return false;
     if (m->rom_patch_supported && m->s.rom_patch_enabled &&

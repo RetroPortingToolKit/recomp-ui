@@ -355,6 +355,8 @@ typedef struct {
     void*       bios_verify_ctx;
     /* GameInfo.host_persists_paths: no rom.cfg/disc.cfg/bios.cfg sidecars. */
     bool        host_persists_paths;
+    const RecompLauncherCSystemFiles* system_files;
+    char system_file_error[512];
     /* Optional host flush for first-run picks (project-root bios.cfg / disc.cfg). */
     int (*persist_setup_cb)(void* ctx, const char* rom_path, const char* bios_path);
     /* Multi-disc flush. Used INSTEAD of persist_setup_cb when non-NULL and the
@@ -1057,6 +1059,12 @@ bool launcher_model_prepare_rom_patch(LauncherModel* m);
 // entry. If the game provides no fingerprint at all, returns false (we can't
 // vouch for an unknown ROM).
 bool launcher_model_rom_verified(const LauncherModel* m);
+int launcher_model_system_file_count(const LauncherModel* m);
+bool launcher_model_system_file_get(const LauncherModel* m, int index,
+                                   RecompLauncherCSystemFile* out);
+bool launcher_model_set_system_file(LauncherModel* m, const char* id,
+                                   const char* original_path);
+bool launcher_model_system_files_ready(const LauncherModel* m);
 // True when the game gives any fingerprint, i.e. an unverified ROM is refused.
 bool launcher_model_rom_has_fingerprint(const LauncherModel* m);
 // Short headline for m->rom_verdict ("ROM verified", "Wrong ROM", ...), using

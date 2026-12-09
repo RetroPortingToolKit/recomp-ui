@@ -12,6 +12,7 @@
 //   mod-select:N                          select a provider feature by index
 //   mod-option:ID:VALUE                    set the selected feature's option
 //   resource-import:ID:PATH                import a selected feature resource
+//   system-file:ID|PATH                    select a host system file, no OS dialog
 //   wait-ready                            wait for an owned preparation job
 //   play                                  press PLAY through its normal launch gate
 //   import-save:PATH                      preview selected game's native save (legacy: import SRAM)

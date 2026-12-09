@@ -2238,6 +2238,27 @@ typedef struct {
     char error[256];
 } RecompLauncherCPeripheral;
 
+/* Additional host-owned firmware/system inputs. The host validates original
+ * files, owns persistence and extraction, and reports the current verdict.
+ * Callbacks and their context must outlive the launcher. */
+#define RECOMP_LAUNCHER_HAS_SYSTEM_FILES 1
+#define RECOMP_LAUNCHER_MAX_SYSTEM_FILES 16
+typedef struct RecompLauncherCSystemFile {
+    char id[64];
+    char label[128];
+    char path[1024];
+    char status[512];
+    char file_patterns[256]; /* comma-separated picker globs */
+    int required;
+    int verified;
+} RecompLauncherCSystemFile;
+typedef struct RecompLauncherCSystemFiles {
+    void* ctx;
+    int (*count)(void* ctx);
+    int (*get)(void* ctx, int index, RecompLauncherCSystemFile* out);
+    int (*set)(void* ctx, const char* id, const char* original_path);
+} RecompLauncherCSystemFiles;
+
 typedef struct RecompLauncherCGameInfo {
     const char*    name;
     const char*    region;
@@ -3163,6 +3184,9 @@ typedef struct RecompLauncherCGameInfo {
      * One leaf filename (e.g. "default.xbe"), never a path. The resulting
      * file uses the same selection/preparation/verification flow. */
     const char* rom_directory_entry;
+    /* NULL preserves the existing launcher. Required entries gate normal Play.
+     * Selection uses normal Settings; this never enables setup/build flows. */
+    const RecompLauncherCSystemFiles* system_files;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1

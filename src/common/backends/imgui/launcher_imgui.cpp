@@ -6726,7 +6726,7 @@ void panel_input_draw(LauncherModel* m, const LauncherTheme* th) {
 // profile lists "system" (PSX, GBA) AND only shown for a game instance that
 // needs one (has_bios) — composition + availability, both layers, matching
 // the architecture.
-int avail_system(const LauncherModel* m) { return m->system_media_keys_required || (s_host_controls && s_host_controls->field_count>0) || launcher_model_bios_applies(m); }
+int avail_system(const LauncherModel* m) { return m->system_files || m->system_media_keys_required || (s_host_controls && s_host_controls->field_count>0) || launcher_model_bios_applies(m); }
 
 // SYSTEM card for a host-named required system file (GameInfo.bios_name, e.g.
 // the Famicom Disk System BIOS): the file in use (the player's pick, or what
@@ -6769,8 +6769,75 @@ static void draw_named_system_file(LauncherModel* m, const LauncherTheme& th) {
     }
 }
 
+static void draw_additional_system_files(LauncherModel* m, const LauncherTheme& th) {
+    const int count = launcher_model_system_file_count(m);
+    if (count < 0) {
+        ImGui::TextColored(col(th.warn), "%s", ui_text("System file information is unavailable."));
+        return;
+    }
+    ImGui::BeginDisabled(m->setup_preparing || m->in_session || launcher_model_launch_announced(m));
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCSystemFile file{};
+        if (!launcher_model_system_file_get(m, i, &file)) {
+            ImGui::TextColored(col(th.warn), "%s", ui_text("System file information is unavailable."));
+            continue;
+        }
+        ImGui::PushID(i);
+        const char* label = file.label[0] ? file.label : "System file";
+        ImGui::TextWrapped("%s", label);
+        const float button_width = px(104);
+        const float path_width = std::max(px(50), ImGui::GetContentRegionAvail().x - button_width - px(th.spacing_sm));
+        char path[256];
+        elide_left(file.path[0] ? file.path : ui_text("Not selected"), path_width, path, sizeof(path));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(col(file.path[0] ? th.text : th.text_muted), "%s", path);
+        if (file.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file.path);
+        ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - button_width);
+        if (ImGui::Button(ui_text("Select..."), ImVec2(button_width, px(34)))) {
+            PickRequest req;
+            req.title = std::string("Select ") + label;
+            req.description = label;
+            req.start_path = file.path;
+            const std::string patterns(file.file_patterns);
+            for (size_t start = 0; start < patterns.size();) {
+                size_t end = patterns.find_first_of(",;", start);
+                if (end == std::string::npos) end = patterns.size();
+                const std::string part = patterns.substr(start, end - start);
+                const size_t first = part.find_first_not_of(" \t");
+                if (first != std::string::npos)
+                    req.patterns.push_back(part.substr(first, part.find_last_not_of(" \t") - first + 1));
+                start = end + 1;
+            }
+            if (req.patterns.empty()) req.patterns = {"*"};
+            req.on_pick = [m, id=std::string(file.id)](const char* selected) {
+                if (selected) launcher_model_set_system_file(m, id.c_str(), selected);
+            };
+            ui_pick(m, std::move(req));
+        }
+        const bool ready = file.path[0] && file.verified;
+        const bool bad = !ready && (file.required || file.path[0]);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+        ImGui::TextColored(col(bad ? th.warn : ready ? th.good : th.text_muted), "%s",
+            file.status[0] ? file.status : ui_text(ready ? "Ready" : file.required ? "Required" : "Optional"));
+        ImGui::PopTextWrapPos();
+        if (file.path[0] && ImGui::SmallButton(ui_text("Clear")))
+            launcher_model_set_system_file(m, file.id, "");
+        ImGui::Dummy(ImVec2(0, px(8)));
+        ImGui::PopID();
+    }
+    if (m->system_file_error[0])
+        ImGui::TextColored(col(th.warn), "%s", m->system_file_error);
+    ImGui::EndDisabled();
+}
+
 #include "launcher_host_system.inc"
 void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
+    if (m->system_files) {
+        draw_additional_system_files(m, th);
+        if (!m->system_media_keys_required && !(s_host_controls && s_host_controls->field_count>0) &&
+            !launcher_model_bios_applies(m)) return;
+        ImGui::Separator();
+    }
     if(m->system_media_keys_required) {
         ImGui::BeginDisabled(m->setup_preparing || m->in_session);
         draw_system_media_keys(m,th);
@@ -14117,7 +14184,7 @@ static void launch_play_if_due(LauncherModel* m) {
 static int press_play(LauncherModel* m) {
     if (!m || launcher_model_launch_announced(m) || provider_job_pending() ||
         m->save_import_request || m->save_import_confirm_open) return 0;
-    if (!launcher_model_rom_sources_ready(m)) return 0;
+    if (!launcher_model_rom_sources_ready(m) || !launcher_model_system_files_ready(m)) return 0;
     if (launcher_model_bios_blocks_play(m)) {
         launcher_model_bios_play_prompt(m);
         return 0;
@@ -16248,7 +16315,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
      * loop (launch_play_if_due), and can take seconds. A greyed button takes
      * no second click. */
     const bool launching = launcher_model_launch_announced(m);
-    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) &&
+    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) && launcher_model_system_files_ready(m) &&
         !launching && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
                            : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
@@ -16263,6 +16330,8 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
             ImGui::SetTooltip("Select the common key in Settings first.");
         } else if (!launcher_model_rom_sources_ready(m)) {
             ImGui::SetTooltip("Select and verify every required game image on Home first.");
+        } else if (!launcher_model_system_files_ready(m)) {
+            ImGui::SetTooltip("Select and verify the required system files in Settings first.");
         } else if (launcher_model_custom_content_busy(m)) {
             ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
                 ? ui_text("Complete or cancel the content review first.")
