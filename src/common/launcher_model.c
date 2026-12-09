@@ -647,7 +647,7 @@ void launcher_model_init(LauncherModel* m,
         m->persist_setup_discs_cb = game->persist_setup_discs;  // NULL on older hosts
         m->persist_setup_ctx    = game->persist_setup_ctx;
         /* Wizard + Generate & rebuild are a single opt-in. Without the flag,
-         * ignore prepare/rebuild/toolchain even if a host filled them — keeps
+         * ignore prepare/rebuild even if a host filled them — keeps
          * unadvertised platforms from surfacing in-development UI. */
         m->setup_wizard_supported = game->setup_wizard_supported != 0;
         m->prepare_on_select = game->prepare_on_select &&
@@ -676,11 +676,6 @@ void launcher_model_init(LauncherModel* m,
             m->relaunch_after_rebuild = game->relaunch_after_rebuild != 0;
             m->prepare_required_before_continue =
                 game->prepare_required_before_continue != 0;
-            m->setup_needs_toolchain = game->setup_needs_toolchain != 0;
-            m->toolchain_is_ready_cb = game->toolchain_is_ready;
-            m->ensure_toolchain_with_progress_cb =
-                game->ensure_toolchain_with_progress;
-            m->toolchain_update_available_cb = game->toolchain_update_available;
         } else {
             m->prepare_disc_cb = NULL;
             m->prepare_with_progress_cb = NULL;
@@ -702,10 +697,6 @@ void launcher_model_init(LauncherModel* m,
             m->rebuild_after_prepare = false;
             m->relaunch_after_rebuild = false;
             m->prepare_required_before_continue = false;
-            m->setup_needs_toolchain = false;
-            m->toolchain_is_ready_cb = NULL;
-            m->ensure_toolchain_with_progress_cb = NULL;
-            m->toolchain_update_available_cb = NULL;
         }
         if (m->prepare_on_select) {
             m->prepare_disc_label = game->prepare_disc_label;
@@ -1214,20 +1205,6 @@ void launcher_model_init(LauncherModel* m,
     m->cfg_player = 0;
     m->setup_wizard_open = false;
     m->setup_page = 1;
-    m->setup_tc_auto = true;
-    /* Only Windows has the portable cmake/clang download; elsewhere the build
-     * tools are the system's own. */
-#if defined(_WIN32)
-    m->setup_tc_native = false;
-#else
-    m->setup_tc_native = true;
-#endif
-    m->setup_tc_ready = false;
-    m->setup_tc_update_available = false;
-    m->setup_tc_update_skipped = false;
-    m->setup_tc_local_ver[0] = '\0';
-    m->setup_tc_remote_ver[0] = '\0';
-    m->setup_tc_zip[0] = '\0';
     m->setup_bios_needs_regen = false;
     m->bundled_bios_offered = true;
     m->bios_confirm_open = false;
@@ -1244,12 +1221,6 @@ void launcher_model_init(LauncherModel* m,
     m->setup_error[0] = '\0';
     m->setup_prepare_satisfied = false;
     m->relaunch_exe[0] = '\0';
-    if (!game || !game->setup_needs_toolchain) {
-        m->setup_needs_toolchain = false;
-        m->toolchain_is_ready_cb = NULL;
-        m->ensure_toolchain_with_progress_cb = NULL;
-        m->toolchain_update_available_cb = NULL;
-    }
     launcher_model_refresh_bios_status(m);
 
     /* Soft-return from a match: land on Netplay.
@@ -1309,56 +1280,6 @@ void launcher_model_init(LauncherModel* m,
                                  !m->setup_bios_needs_regen;
         if (force || missing_rom || missing_bios)
             m->setup_wizard_open = true;
-    }
-
-    /* Probe toolchain readiness even when the wizard is closed — BIOS switch
-     * Generate & rebuild needs setup_tc_ready, and codegen hosts always set
-     * setup_needs_toolchain. When a usable pack exists, also compare against
-     * GitHub /releases/latest so page 0 can prompt for an update. */
-    if (m->setup_needs_toolchain) {
-        m->setup_tc_ready =
-            (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb()) ? true
-                                                                    : false;
-        m->setup_tc_update_available = false;
-        m->setup_tc_local_ver[0] = '\0';
-        m->setup_tc_remote_ver[0] = '\0';
-        /* Host may have just deleted a broken latest/ — surface that on page 0. */
-        if (!m->setup_tc_ready && game && game->toolchain_repair_note) {
-            const char* note = game->toolchain_repair_note();
-            if (note && note[0])
-                safe_copy(m->setup_status, sizeof(m->setup_status), note);
-        }
-        if (m->setup_tc_ready && m->toolchain_update_available_cb) {
-            char local_ver[64] = {0};
-            char remote_ver[64] = {0};
-            if (m->toolchain_update_available_cb(local_ver, sizeof(local_ver),
-                                                remote_ver, sizeof(remote_ver))) {
-                m->setup_tc_update_available = true;
-                safe_copy(m->setup_tc_local_ver, sizeof(m->setup_tc_local_ver),
-                          local_ver);
-                safe_copy(m->setup_tc_remote_ver, sizeof(m->setup_tc_remote_ver),
-                          remote_ver);
-            } else {
-                if (local_ver[0])
-                    safe_copy(m->setup_tc_local_ver,
-                              sizeof(m->setup_tc_local_ver), local_ver);
-                if (remote_ver[0])
-                    safe_copy(m->setup_tc_remote_ver,
-                              sizeof(m->setup_tc_remote_ver), remote_ver);
-            }
-        }
-        if (m->setup_wizard_open) {
-            const bool needs_tools =
-                m->prepare_required_before_continue &&
-                (!m->setup_tc_ready ||
-                 (m->setup_tc_update_available && !m->setup_tc_update_skipped));
-            m->setup_page = needs_tools ? 0 : 1;
-        } else {
-            m->setup_page = 1;
-        }
-    } else {
-        m->setup_page = 1;
-        m->setup_tc_ready = true;
     }
 
     // Placeholder display until launcher_binds_load() fills real values from
@@ -4000,7 +3921,7 @@ static void lm_restore_setup_wizard_after_bios(LauncherModel* m, int page) {
 
 /* Apply pending/current BIOS and start Generate & rebuild without the full
  * first-run wizard (progress modal only). Falls back to the wizard when the
- * disc or toolchain is missing. */
+ * disc is missing. */
 static void lm_bios_kick_generate(LauncherModel* m) {
     if (!m) return;
     if (m->setup_preparing) return; /* ignore double-clicks / overlapping jobs */
@@ -4018,21 +3939,6 @@ static void lm_bios_kick_generate(LauncherModel* m) {
     if (m->bios_prepare_with_progress_cb && m->s.bios_path[0]) {
         launcher_model_begin_bios_prepare(m);
         return;
-    }
-    /* Re-probe: setup_tc_ready may still be false if the wizard never opened. */
-    if (m->setup_needs_toolchain) {
-        if (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb())
-            m->setup_tc_ready = true;
-        if (!m->setup_tc_ready) {
-            /* Missing build tools is a prerequisite, not a failed switch: when
-             * we can send the player to wizard page 0 to install them, keep
-             * their BIOS pick staged so Generate resumes with it. Only drop it
-             * when there is no wizard to come back to. */
-            lm_restore_setup_wizard_after_bios(m, 0);
-            if (!m->setup_wizard_open)
-                lm_bios_revert_uncommitted(m);
-            return;
-        }
     }
     if (m->rom_present && m->rom_full[0] &&
         (m->prepare_with_progress_cb || m->prepare_disc_cb)) {
@@ -4404,11 +4310,10 @@ void launcher_model_finish_setup(LauncherModel* m) {
     m->setup_error[0] = '\0';
 }
 
-/* ---- prepare / rebuild / toolchain background job (one at a time) ---- */
+/* ---- prepare / rebuild background job (one at a time) ---- */
 enum {
     PREP_JOB_PREPARE = 0,
     PREP_JOB_REBUILD = 1,
-    PREP_JOB_TOOLCHAIN = 2,
     PREP_JOB_PGO = 3,
     PREP_JOB_FMV_TIMING = 4,
     PREP_JOB_BIOS = 5,
@@ -4423,14 +4328,12 @@ typedef struct {
     char out_path[1024];
     char err[LNG_SETUP_ERROR_CAP];   /* as much as the wizard can show (setup_error) */
     char progress_msg[256];
-    char zip_path[512];
     char mod_package[RECOMP_LAUNCHER_MOD_ID_MAX];
     char mod_feature[RECOMP_LAUNCHER_MOD_ID_MAX];
     char mod_resource[RECOMP_LAUNCHER_MOD_ID_MAX];
     char mod_source[RECOMP_LAUNCHER_MOD_PATH_MAX];
     float progress_pct; /* <0 indeterminate; else 0..1 */
     int  kind;          /* PREP_JOB_* */
-    int  download;      /* toolchain: non-zero => allow network fetch */
     int  result;        /* 0 fail, 1 ok */
     int  selection;     /* original-media pick: publish only on success */
     int  cancel_requested; /* protected by g_prep_lock */
@@ -4554,20 +4457,6 @@ static void* prep_thread_main(void* arg) {
         j->result = mods->feature_resource_import(
             mods->ctx, j->mod_package, j->mod_feature, j->mod_resource,
             j->mod_source, j->source, prep_progress_cb, j, j->err, sizeof(j->err));
-    } else if (j->kind == PREP_JOB_TOOLCHAIN) {
-        if (j->m && j->m->ensure_toolchain_with_progress_cb) {
-            j->result = j->m->ensure_toolchain_with_progress_cb(
-                            j->download,
-                            j->zip_path[0] ? j->zip_path : NULL,
-                            j->err, sizeof(j->err),
-                            prep_progress_cb, j)
-                            ? 1
-                            : 0;
-            if (j->result)
-                safe_copy(j->out_path, sizeof(j->out_path), "ok");
-        } else {
-            safe_copy(j->err, sizeof(j->err), "No toolchain ensure callback.");
-        }
     } else if (j->kind == PREP_JOB_REBUILD) {
         if (j->m && j->m->rebuild_with_progress_cb) {
             j->result = j->m->rebuild_with_progress_cb(
@@ -4782,86 +4671,6 @@ void launcher_model_fmv_timing_confirm_accept(LauncherModel* m) {
         return;
     }
     launcher_model_begin_fmv_timing_locked(m);
-}
-
-bool launcher_model_can_advance_toolchain(const LauncherModel* m) {
-    if (!m || !m->setup_needs_toolchain) return true;
-    if (m->setup_preparing) return false;
-    const int want_update =
-        m->setup_tc_update_available && !m->setup_tc_update_skipped;
-    if (m->setup_tc_ready && !want_update) return true;
-    if (m->setup_tc_auto) return true;
-    return m->setup_tc_zip[0] != '\0';
-}
-
-void launcher_model_skip_toolchain_update(LauncherModel* m) {
-    if (!m || !m->setup_needs_toolchain) return;
-    if (!m->setup_tc_ready || !m->setup_tc_update_available) return;
-    m->setup_tc_update_skipped = true;
-    m->setup_page = 1;
-    m->setup_error[0] = '\0';
-    safe_copy(m->setup_status, sizeof(m->setup_status),
-              "Keeping current toolchain — continue with BIOS and disc.");
-}
-
-void launcher_model_start_ensure_toolchain(LauncherModel* m) {
-    if (!m || m->setup_preparing) return;
-    if (!m->setup_needs_toolchain) {
-        m->setup_tc_ready = true;
-        m->setup_page = 1;
-        return;
-    }
-    const int want_update =
-        m->setup_tc_update_available && !m->setup_tc_update_skipped;
-    if ((m->setup_tc_ready ||
-         (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb())) &&
-        !want_update) {
-        m->setup_tc_ready = true;
-        m->setup_page = 1;
-        m->setup_error[0] = '\0';
-        safe_copy(m->setup_status, sizeof(m->setup_status),
-                  m->setup_tc_native ? "Using existing build tools."
-                                     : "Using existing portable toolchain.");
-        return;
-    }
-    if (!m->ensure_toolchain_with_progress_cb) {
-        safe_copy(m->setup_error, sizeof(m->setup_error),
-                  "Toolchain install is not available in this build.");
-        return;
-    }
-    if (!launcher_model_can_advance_toolchain(m)) {
-        safe_copy(m->setup_error, sizeof(m->setup_error),
-                  "Select a cmake-clang-v1 toolchain zip, or enable automatic download.");
-        return;
-    }
-    memset(&g_prep_job, 0, sizeof(g_prep_job));
-    g_prep_job.m = m;
-    g_prep_job.kind = PREP_JOB_TOOLCHAIN;
-    g_prep_job.progress_pct = -1.0f;
-    /* download: 0 = zip only, 1 = fetch if missing, 2 = force latest update */
-    if (m->setup_tc_native)
-        g_prep_job.download = 0;   /* native tools are checked, never fetched */
-    else if (m->setup_tc_auto)
-        g_prep_job.download = want_update ? 2 : 1;
-    else
-        g_prep_job.download = 0;
-    if (!m->setup_tc_auto && m->setup_tc_zip[0])
-        safe_copy(g_prep_job.zip_path, sizeof(g_prep_job.zip_path), m->setup_tc_zip);
-    m->setup_preparing = true;
-    m->setup_prepare_pulse = 0.0f;
-    m->setup_prepare_fraction = -1.0f;
-    m->setup_error[0] = '\0';
-    safe_copy(m->setup_progress_title, sizeof(m->setup_progress_title),
-              m->setup_tc_native ? "Checking build tools…"
-              : want_update ? "Updating build tools…" : "Installing build tools…");
-    safe_copy(m->setup_status, sizeof(m->setup_status),
-              m->setup_tc_native
-                  ? "Checking for CMake, Ninja, Python 3 and Clang or GCC…"
-              : m->setup_tc_auto
-                  ? (want_update ? "Downloading toolchain update…"
-                                 : "Downloading portable cmake/clang…")
-                  : "Installing toolchain from zip…");
-    prep_spawn_thread(m);
 }
 
 void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path) {
@@ -5084,24 +4893,6 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
             g_prep_job.dlc_succeeded,", ",g_prep_job.dlc_count-g_prep_job.dlc_succeeded);
         if(result)snprintf(m->dlc_status,sizeof m->dlc_status,"%zu installed%s",g_prep_job.dlc_count,
             m->in_session?"; restart to use":"");
-        return;
-    }
-
-    if (kind == PREP_JOB_TOOLCHAIN) {
-        m->setup_progress_title[0] = '\0';
-        if (result) {
-            m->setup_tc_ready = true;
-            m->setup_tc_update_available = false;
-            m->setup_tc_update_skipped = false;
-            m->setup_page = 1;
-            m->setup_error[0] = '\0';
-            safe_copy(m->setup_status, sizeof(m->setup_status),
-                      "Build tools ready — continue with BIOS and disc.");
-        } else {
-            m->setup_status[0] = '\0';
-            safe_copy(m->setup_error, sizeof(m->setup_error),
-                      err[0] ? err : "Toolchain install failed.");
-        }
         return;
     }
 

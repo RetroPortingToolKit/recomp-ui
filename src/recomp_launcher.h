@@ -2622,14 +2622,8 @@ typedef struct RecompLauncherCGameInfo {
      * prompt instead of the full Generate & rebuild first-run page. */
     int prepare_required_before_continue;
 
-    /* ---- portable toolchain step (appended; local codegen hosts) ----------
-     * When setup_needs_toolchain is 1, the first-run wizard shows a page to
-     * download cmake-clang-v1 or pick an offline zip before BIOS/ROM/generate.
-     * toolchain_is_ready: optional quick check (usable local cmake/clang).
-     * ensure_toolchain_with_progress: download==0 zip/cache only; 1 = download
-     * if missing; 2 = force GitHub /releases/latest (update). Empty zip_path
-     * with download==0 resolves cache only. See toolchain_update_available
-     * (appended below) for remote newer-than-local prompts. */
+    /* Retired toolchain setup fields. Kept for source/ABI compatibility;
+     * launchers ignore them and never install or probe player build tools. */
     int setup_needs_toolchain;
     int (*toolchain_is_ready)(void);
     int (*ensure_toolchain_with_progress)(
@@ -2655,16 +2649,13 @@ typedef struct RecompLauncherCGameInfo {
      * Appended for ABI stability; zero-init keeps every existing host dark. */
     int  setup_wizard_supported;
 
-    /* Optional: return 1 when the installed cmake-clang-v1 pack is older than
-     * GitHub /releases/latest (fills local/remote version strings). Wizard
-     * keeps page 0 open to prompt Update / Skip. NULL => no update checks.
-     * Appended for ABI stability. */
+    /* Retired toolchain update callback; retained for source/ABI layout and
+     * never called by the launcher. */
     int (*toolchain_update_available)(char* local_ver, size_t local_cap,
                                       char* remote_ver, size_t remote_cap);
 
-    /* Optional: after toolchain_is_ready returns 0, a short note when the host
-     * removed a broken cache (failed clang/lld smoke test). NULL/empty => none.
-     * Appended for ABI stability. */
+    /* Retired toolchain repair callback; retained for source/ABI layout and
+     * never called by the launcher. */
     const char* (*toolchain_repair_note)(void);
 
     /* Optional copy for a host-defined aspect cycle. When NULL, the row keeps
