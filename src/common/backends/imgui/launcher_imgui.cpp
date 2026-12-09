@@ -4665,59 +4665,43 @@ void panel_tpak_draw(LauncherModel* m, const LauncherTheme* th) {
     }
 }
 
-// PSX-style pad-mode selector: Analog / D-Pad segmented row. Caller only draws
-// this when pad_mode_supported && pad_mode_selectable (a locked mode draws
-// nothing — there's nothing to pick). Hybrid is deliberately absent: it is a
-// mod-only mode a trusted game plugin requests at runtime, never a player
-// choice.
-struct PadModeOpt { int mode; const char* label; };
-enum { kPadModeOptMax = 8 };
-
-// The pad types a player chooses between, for the button row
-// (pad_mode_selector) and for the list (pad_mode_combo). Returns how many.
-static int pad_mode_options(const LauncherModel* m, PadModeOpt* segs) {
-    int n = 0;
-    // A console with a custom pad-mode list (ControllerSpec.modes, e.g. Genesis
-    // 3-Button/6-Button) drives the segments from that list; otherwise the
-    // legacy PSX-shaped Analog/D-Pad set.
+// The seat's Type -- the device the console sees in the port -- as a row of
+// buttons (pad_mode_selector) or a list (pad_mode_combo). The entries are the
+// model's (launcher_model_port_types): the profile's pad modes or the legacy
+// Analog/D-Pad set, the neGcon, and the pointer devices the host offers.
+// Hybrid is deliberately absent: it is a mod-only mode a trusted game plugin
+// requests at runtime, never a player choice. The physical device is the
+// Input list beside it (draw_source_selectables).
+static void port_type_pick(LauncherModel* m, int p, int index) {
+    const int was_pointer = launcher_model_port_type_pointer(m, p);
+    launcher_model_set_port_type(m, p, index);
     const SystemProfile* prof = (const SystemProfile*)m->profile;
-    if (prof && prof->controller.modes && prof->controller.mode_count > 0) {
-        int mc = prof->controller.mode_count;
-        if (mc > kPadModeOptMax) mc = kPadModeOptMax;
-        for (int i = 0; i < mc; ++i)
-            segs[n++] = { prof->controller.modes[i].mode, prof->controller.modes[i].label };
-        if (launcher_model_negcon_mode_available(m) && n < 8)
-            segs[n++] = { RECOMP_LAUNCHER_PAD_MODE_NEGCON, "NeGcon" };
-    } else {
-        segs[n++] = { 1, "Analog" };
-        segs[n++] = { 2, "D-Pad" };
-        // PSX: the port can present a Namco neGcon instead of a pad.
-        if (launcher_model_negcon_mode_available(m))
-            segs[n++] = { RECOMP_LAUNCHER_PAD_MODE_NEGCON, "NeGcon" };
-    }
-    return n;
+    if (prof && prof->id && !strcmp(prof->id, "psx") &&
+        (was_pointer || launcher_model_port_type_pointer(m, p)))
+        launcher_binds_refresh(m);
 }
 
-// Keyboard has no analog sticks — Analog is unavailable (PSX modes).
-static bool pad_mode_keyboard_is_digital(const LauncherModel* m, int p) {
-    const SystemProfile* prof = (const SystemProfile*)m->profile;
-    return m->s.player_src[p] == 1 &&
-           !(prof && prof->controller.modes && prof->controller.mode_count > 0);
+static void port_type_tooltip(const LauncherPortType& t, const char* why) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) return;
+    if (why) ImGui::SetTooltip("%s", ui_text(why));
+    else if (t.help) ImGui::SetTooltip("%s", ui_text(t.help));
 }
 
+// Caller draws this row only when the Type has more than one entry.
 void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w) {
-    PadModeOpt segs[kPadModeOptMax];
-    const int n = pad_mode_options(m, segs);
-    const bool kb_digital_only = pad_mode_keyboard_is_digital(m, p);
+    LauncherPortType segs[LNG_PORT_TYPE_MAX];
+    int n = launcher_model_port_types(m, segs, LNG_PORT_TYPE_MAX);
+    if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
+    if (n <= 0) return;
+    const int cur = launcher_model_port_type_index(m, p);
 
     const float gap = px(4.0f);
     const float seg_w = (w - gap * (n - 1)) / n;
     for (int i = 0; i < n; ++i) {
         if (i) ImGui::SameLine(0, gap);
-        bool sel = m->s.pad_mode[p] == segs[i].mode;
-        // Analog needs sticks; grey out on keyboard.
-        const bool stick_mode = (segs[i].mode == 1);
-        const bool disabled = kb_digital_only && stick_mode;
+        const bool sel = i == cur;
+        const char* why = launcher_model_port_type_unavailable(m, p, i);
+        const bool disabled = why != nullptr;
         ImGui::PushID(i);
         if (disabled) {
             ImGui::BeginDisabled();
@@ -4725,22 +4709,18 @@ void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col(th.control));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, col(th.control));
             ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
-            ImGui::Button(segs[i].label, ImVec2(seg_w, px(28)));
+            ImGui::Button(ui_text(segs[i].label), ImVec2(seg_w, px(28)));
             ImGui::PopStyleColor(4);
             ImGui::EndDisabled();
+            port_type_tooltip(segs[i], why);
         } else {
             ImGui::PushStyleColor(ImGuiCol_Button, sel ? col(th.accent) : col(th.control));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? col(th.accent) : col(th.control_hovered));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, col(th.accent));
             ImGui::PushStyleColor(ImGuiCol_Text, sel ? col(th.accent_text) : col(th.text));
-            if (ImGui::Button(segs[i].label, ImVec2(seg_w, px(28))))
-                launcher_model_set_pad_mode(m, p, segs[i].mode);
-            if (segs[i].mode == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
-                ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", ui_text(
-                    "Namco neGcon for racing games. Twist: left stick. "
-                    "I / II: right / left trigger (or Cross / Square). "
-                    "A: Circle. B: Triangle. R: R1. L: L1."));
+            if (ImGui::Button(ui_text(segs[i].label), ImVec2(seg_w, px(28))))
+                port_type_pick(m, p, i);
+            port_type_tooltip(segs[i], nullptr);
             ImGui::PopStyleColor(4);
         }
         ImGui::PopID();
@@ -4748,35 +4728,36 @@ void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w
 }
 
 // The same choice as pad_mode_selector, as a drop-down list `w` wide, for the
-// card of a tabbed dashboard. It calls the same launcher_model_set_pad_mode
-// with the same values. `live` false draws the list closed and greyed with the
-// type the seat has: a title locked to one pad type.
-static void pad_mode_combo(LauncherModel* m, int p, float w, bool live) {
-    PadModeOpt opts[kPadModeOptMax];
-    const int n = pad_mode_options(m, opts);
-    const bool kb_digital_only = pad_mode_keyboard_is_digital(m, p);
-    // Keyboard is digital at runtime whatever the stored type says; the list
-    // names what the player gets, and leaves the stored value alone.
-    const int shown = kb_digital_only && m->s.pad_mode[p] == 1 ? 2 : m->s.pad_mode[p];
-    const char* preview = "\xE2\x80\x94";
-    for (int i = 0; i < n; ++i)
-        if (opts[i].mode == shown) preview = opts[i].label;
+// card of a tabbed dashboard. A Type with a single entry (a title locked to
+// one pad type, and no pointer device offered) draws the list closed and
+// greyed with that entry.
+static void pad_mode_combo(LauncherModel* m, int p, float w) {
+    LauncherPortType opts[LNG_PORT_TYPE_MAX];
+    int n = launcher_model_port_types(m, opts, LNG_PORT_TYPE_MAX);
+    if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
+    const int cur = launcher_model_port_type_index(m, p);
+    const bool live = n > 1;
     ImGui::SetNextItemWidth(w);
     if (!live) ImGui::BeginDisabled();
-    if (ImGui::BeginCombo("##padtype", preview)) {
+    if (ImGui::BeginCombo("##padtype", ui_text(launcher_model_port_type_label(m, p)))) {
         for (int i = 0; i < n; ++i) {
-            // Analog needs sticks; grey out on keyboard.
-            const bool disabled = kb_digital_only && opts[i].mode == 1;
-            const bool sel = opts[i].mode == shown;
+            const char* why = launcher_model_port_type_unavailable(m, p, i);
+            const bool disabled = why != nullptr;
+            const bool sel = i == cur;
+            ImGui::PushID(i);
             if (disabled) ImGui::BeginDisabled();
-            if (ImGui::Selectable(opts[i].label, sel) && !disabled)
-                launcher_model_set_pad_mode(m, p, opts[i].mode);
+            if (ImGui::Selectable(ui_text(opts[i].label), sel) && !disabled)
+                port_type_pick(m, p, i);
             if (sel) ImGui::SetItemDefaultFocus();
             if (disabled) ImGui::EndDisabled();
+            port_type_tooltip(opts[i], why);
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }
     if (!live) ImGui::EndDisabled();
+    if (!live && cur >= 0 && cur < n)
+        port_type_tooltip(opts[cur], nullptr);
 }
 
 // Each player is its OWN self-contained card ("PLAYER 1" as its eyebrow), not a
@@ -4789,12 +4770,39 @@ static void pad_mode_combo(LauncherModel* m, int p, float w, bool live) {
 // (off); otherwise it is the single legacy "Keyboard" entry, byte-for-byte
 // identical to before for every non-mouse game.
 #include "launcher_host_input.inc"
+// The Input list holds PHYSICAL host devices only. The emulated device is the
+// seat's Type (pad_mode_combo / pad_mode_selector); a pointer Type (PS1 Mouse,
+// GunCon) is driven by the host mouse alone, so its Input list is None and
+// Mouse, and a pad Type's is None, Keyboard and the gamepads.
+static void draw_pointer_sources(LauncherModel* m, int p, int pointer) {
+    const bool free_mouse = launcher_model_pointer_free_for(m, p) != 0;
+    if (ImGui::Selectable(ui_text("None"), m->s.player_src[p] == 0)) {
+        launcher_model_choose_source(m, p, 0, 0, nullptr, nullptr);
+        launcher_binds_refresh(m);
+    }
+    ImGui::BeginDisabled(!free_mouse);
+    if (ImGui::Selectable(ui_text("Mouse"), m->s.player_src[p] == pointer) && free_mouse) {
+        launcher_model_choose_source(m, p, pointer, 0, nullptr, nullptr);
+        launcher_binds_refresh(m);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", ui_text(free_mouse
+            ? "Your mouse drives this device."
+            : "Another player's PS1 Mouse or GunCon already uses the mouse."));
+    ImGui::TextDisabled("%s", ui_text(pointer == RECOMP_LAUNCHER_SRC_GUNCON
+        ? "A GunCon is aimed with the mouse only."
+        : "A PS1 Mouse is driven by the mouse only."));
+}
+
 void draw_source_selectables(LauncherModel* m, int p) {
     if(p==0 && host_input_available()) { draw_host_sources(m); return; }
+    if (const int pointer = launcher_model_port_type_pointer(m, p)) {
+        draw_pointer_sources(m, p, pointer);
+        return;
+    }
     auto choose=[&](int kind,uint32_t id,const char* name,const char* guid) {
-        if(p==0 && launcher_model_mouse_pair_available(m))
-            launcher_model_set_primary_source(m,kind,id,name,guid);
-        else launcher_model_set_source(m,p,kind,id,name,guid);
+        launcher_model_choose_source(m,p,kind,id,name,guid);
     };
     const SystemProfile* src_prof = (const SystemProfile*)m->profile;
     const bool psx = src_prof && src_prof->id && !strcmp(src_prof->id, "psx");
@@ -4855,24 +4863,6 @@ void draw_source_selectables(LauncherModel* m, int p) {
             ImGui::EndDisabled();
         }
         return;
-    }
-
-    bool pointer_taken=false;
-    for(int o=0;o<launcher_model_visible_player_count(m);++o)
-        if(o!=p && launcher_model_source_is_pointer(m->s.player_src[o])) pointer_taken=true;
-    {
-        ImGui::BeginDisabled(pointer_taken);
-        if(launcher_model_mouse_source_available(m) &&
-           ImGui::Selectable(ui_text("PS1 Mouse"),m->s.player_src[p]==RECOMP_LAUNCHER_SRC_MOUSE) && !pointer_taken) {
-            choose(RECOMP_LAUNCHER_SRC_MOUSE,0,nullptr,nullptr); launcher_binds_refresh(m);
-        }
-        if(launcher_model_guncon_source_available(m) &&
-           ImGui::Selectable(ui_text("GunCon"),m->s.player_src[p]==RECOMP_LAUNCHER_SRC_GUNCON) && !pointer_taken) {
-            choose(RECOMP_LAUNCHER_SRC_GUNCON,0,nullptr,nullptr); launcher_binds_refresh(m);
-        }
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Native pointer device. GunCon buttons use keybinds.ini [guncon]; W defaults to an off-screen shot.");
-        ImGui::EndDisabled();
     }
 
     // Unified pad list (no duplicates): saved mappings + live devices.
@@ -5128,11 +5118,10 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     }
     if(show_pad_art)ImGui::Dummy(ImVec2(0, px(6)));
 
-    // Pad-mode selector: only when the game supports pad modes AND the mode
-    // is user-selectable (not locked to a single mode).
-    // A mouse seat has no pad type to choose.
-    if (m->pad_mode_supported && m->pad_mode_selectable &&
-        !launcher_model_source_is_pointer(m->s.player_src[p])) {
+    // Type selector: only when there is a choice -- pad modes the player may
+    // pick, or a pointer device the host offers. A title locked to one pad
+    // type with no pointer device draws nothing.
+    if (launcher_model_port_types(m, nullptr, 0) > 1) {
         pad_mode_selector(m, th, p, cw);
         ImGui::Dummy(ImVec2(0, px(6)));
     }
@@ -5237,9 +5226,10 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         ImGui::Dummy(ImVec2(0, px(6)));
     }
 
-    // Two lists side by side under their names: Type and Input. A console
-    // without pad types has the Input list alone.
-    const bool  show_type = m->pad_mode_supported != 0;
+    // Two lists side by side under their names: Type (the emulated device)
+    // and Input (the physical device). A console without pad types or
+    // pointer devices has the Input list alone.
+    const bool  show_type = launcher_model_port_types(m, nullptr, 0) > 0;
     const float type_w = !show_type ? 0.0f : wide ? px(150.0f) : (cw - gap) * 0.4f;
     float src_w = show_type ? cw - gap - type_w : cw;
     if (wide && src_w > px(300.0f)) src_w = px(300.0f);
@@ -5253,7 +5243,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         ImGui::TextColored(col(th.text_muted), "%s", ui_text("Input"));
     }
     if (show_type) {
-        pad_mode_combo(m, p, type_w, m->pad_mode_selectable);
+        pad_mode_combo(m, p, type_w);
         ImGui::SameLine(0, gap);
     }
     ImGui::SetNextItemWidth(src_w);
@@ -8091,7 +8081,18 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     if (begin_panel("cfg_src", 0)) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(th.accent2));
         ImGui::Text("%s %d", ui_text("CONTROLLER - PLAYER"), p + 1); ImGui::PopStyleColor(); ImGui::Spacing();
-        row_label("Input source", th);
+        // The emulated device first, then the physical one, as on the card.
+        // Only a console with pointer devices gets the extra row here; the
+        // others keep the page exactly as it was.
+        const bool cfg_type = launcher_model_mouse_source_available(m) ||
+                              launcher_model_guncon_source_available(m);
+        const float cfg_col = cfg_type
+            ? ImGui::CalcTextSize(ui_text("Input source")).x + px(th.spacing_md) : 0.0f;
+        if (cfg_type) {
+            row_label("Type", th, cfg_col);
+            pad_mode_combo(m, p, px(200));
+        }
+        row_label("Input source", th, cfg_col);
         ImGui::SetNextItemWidth(px(200));
         if (ImGui::BeginCombo("##csrc", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
             draw_source_selectables(m, p);

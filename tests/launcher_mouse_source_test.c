@@ -1,8 +1,8 @@
-/* The "PS1 Mouse" input source (player_src 3, RECOMP_LAUNCHER_SRC_MOUSE).
+/* The PS1 Mouse port device (player_src 3, RECOMP_LAUNCHER_SRC_MOUSE).
  *
  * psxrecomp can put a Sony PS1 Mouse in a controller port, driven by the host
- * pointer. The launcher offers it as a fourth source, but only for the PSX
- * profile: no other console here has a mouse port device, so everywhere else
+ * pointer. The launcher offers it as a Type whose Input is the Mouse, but only
+ * for the PSX profile: no other console here has a mouse port device, so everywhere else
  * a 3 must read as None and never be stored.
  *
  * Includes the model translation unit, as launcher_pad_mode_test.c does.
@@ -74,8 +74,10 @@ static void test_psx_offers_mouse(void) {
     expect(launcher_model_mouse_source_available(m), "PSX offers the mouse source");
     launcher_model_set_source(m, 0, RECOMP_LAUNCHER_SRC_MOUSE, 0, NULL, NULL);
     expect(m->s.player_src[0] == RECOMP_LAUNCHER_SRC_MOUSE, "set_source stores 3 on PSX");
-    expect(strcmp(launcher_model_player_src_label(m, 0), "PS1 Mouse") == 0,
-           "the label reads PS1 Mouse");
+    expect(strcmp(launcher_model_player_src_label(m, 0), "Mouse") == 0,
+           "the Input label names the physical Mouse");
+    expect(strcmp(launcher_model_port_type_label(m, 0), "PS1 Mouse") == 0,
+           "the Type label names the emulated PS1 Mouse");
     expect(m->s.player_gamepad_guid[0][0] == '\0', "a mouse seat carries no pad GUID");
     launcher_model_set_source(m, 0, SRC_NONE, 0, NULL, NULL);
     expect(m->s.player_src[0] == SRC_NONE, "choosing None clears the mouse");
@@ -88,20 +90,31 @@ static void test_host_seeded_mouse_survives_init(void) {
     if (!m) return;
     expect(m->s.player_src[0] == RECOMP_LAUNCHER_SRC_MOUSE,
            "a host-seeded mouse seat survives launcher_model_init");
-    expect(strcmp(launcher_model_player_src_label(m, 0), "PS1 Mouse") == 0,
-           "and is labelled PS1 Mouse");
+    expect(strcmp(launcher_model_port_type_label(m, 0), "PS1 Mouse") == 0 &&
+           strcmp(launcher_model_player_src_label(m, 0), "Mouse") == 0,
+           "and reads Type PS1 Mouse, Input Mouse");
     free(m);
 }
 
-static void test_cycle_includes_mouse_on_psx(void) {
+/* The Input cycle steps through physical devices only: the pointer devices
+ * are Types now, so a pad Type cycles None/Keyboard/Gamepad and a pointer
+ * Type cycles None/Mouse. */
+static void test_cycle_is_physical_on_psx(void) {
     LauncherModel* m = session(1, SRC_GAMEPAD);
     if (!m) return;
     launcher_model_cycle_player_src(m, 0);
-    expect(m->s.player_src[0] == RECOMP_LAUNCHER_SRC_MOUSE, "PSX cycle: Gamepad -> Mouse");
+    expect(m->s.player_src[0] == SRC_NONE, "PSX pad cycle: Gamepad -> None");
     launcher_model_cycle_player_src(m, 0);
-    expect(m->s.player_src[0] == RECOMP_LAUNCHER_SRC_GUNCON, "PSX cycle: Mouse -> GunCon");
+    expect(m->s.player_src[0] == SRC_KEYBOARD, "PSX pad cycle: None -> Keyboard");
+    free(m);
+    m = session(1, RECOMP_LAUNCHER_SRC_GUNCON);
+    if (!m) return;
     launcher_model_cycle_player_src(m, 0);
-    expect(m->s.player_src[0] == SRC_NONE, "PSX cycle: GunCon -> None");
+    expect(m->s.player_src[0] == SRC_NONE &&
+           launcher_model_port_type_pointer(m, 0) == RECOMP_LAUNCHER_SRC_GUNCON,
+           "GunCon cycle: Mouse -> None, the Type stays GunCon");
+    launcher_model_cycle_player_src(m, 0);
+    expect(m->s.player_src[0] == RECOMP_LAUNCHER_SRC_GUNCON, "GunCon cycle: None -> Mouse");
     free(m);
 }
 
@@ -113,8 +126,9 @@ static void test_psx_offers_guncon(void) {
     expect(launcher_model_guncon_source_available(m), "PSX offers the GunCon source");
     launcher_model_set_source(m, 0, RECOMP_LAUNCHER_SRC_GUNCON, 0, NULL, NULL);
     expect(m->s.player_src[0] == RECOMP_LAUNCHER_SRC_GUNCON, "set_source stores 4 on PSX");
-    expect(strcmp(launcher_model_player_src_label(m, 0), "GunCon") == 0,
-           "the label reads GunCon");
+    expect(strcmp(launcher_model_player_src_label(m, 0), "Mouse") == 0 &&
+           strcmp(launcher_model_port_type_label(m, 0), "GunCon") == 0,
+           "the GunCon reads Type GunCon, Input Mouse");
     expect(m->s.player_gamepad_guid[0][0] == '\0', "a GunCon seat carries no pad GUID");
     expect(launcher_model_source_is_pointer(RECOMP_LAUNCHER_SRC_GUNCON) &&
            launcher_model_source_is_pointer(RECOMP_LAUNCHER_SRC_MOUSE) &&
@@ -286,7 +300,7 @@ int main(void) {
     test_host_without_native_mouse();
     test_psx_offers_mouse();
     test_host_seeded_mouse_survives_init();
-    test_cycle_includes_mouse_on_psx();
+    test_cycle_is_physical_on_psx();
     test_other_profiles_refuse_mouse();
     test_pair_only_for_one_card_psx();
     test_mouse_keeps_keyboard_in_port_2();
