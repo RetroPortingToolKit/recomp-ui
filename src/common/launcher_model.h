@@ -422,13 +422,6 @@ typedef struct {
     bool        rebuild_after_prepare;
     bool        relaunch_after_rebuild;
     bool        prepare_required_before_continue;
-    bool        setup_needs_toolchain;   // wizard page 0: required build tools
-    int (*toolchain_is_ready_cb)(void);
-    int (*ensure_toolchain_with_progress_cb)(
-        int download, const char* zip_path, char* err_msg, size_t err_cap,
-        RecompLauncherCPrepareProgressFn on_progress, void* progress_ctx);
-    int (*toolchain_update_available_cb)(char* local_ver, size_t local_cap,
-                                         char* remote_ver, size_t remote_cap);
     bool        setup_prepare_satisfied; // prepare (+ rebuild if chained) succeeded
     // The disc check answers "bad" for the selected file because setup
     // refused it, not because of its header or serial. Set when a failed
@@ -771,15 +764,7 @@ typedef struct {
     bool      pgo_confirm_open;      // SYSTEM → VIDEO → Optimize FMV confirm
     bool      fmv_timing_confirm_open; // SYSTEM → VIDEO → Apply FMV Timing confirm
     bool      setup_wizard_open;     // first-run BIOS/ROM setup (blocking)
-    int       setup_page;            // 0 = toolchain, 1 = BIOS/ROM/generate
-    bool      setup_tc_auto;         // Windows portable-tool download (default true)
-    bool      setup_tc_native;       // POSIX: the player's own cmake/clang/gcc; never downloads
-    bool      setup_tc_ready;        // toolchain resolved / installed
-    bool      setup_tc_update_available; // remote latest newer than local
-    bool      setup_tc_update_skipped;   // user skipped update this session
-    char      setup_tc_local_ver[64];
-    char      setup_tc_remote_ver[64];
-    char      setup_tc_zip[512];     // offline cmake-clang-v1 zip when !auto
+    int       setup_page;            // BIOS/ROM confirmation
     bool      setup_bios_ok;         // last bios_verify_cb result (or path-only ok)
     bool      setup_bios_warn;
     bool      setup_bios_needs_regen; // valid dump but not linked in this binary
@@ -1798,15 +1783,7 @@ void launcher_model_pgo_confirm_cancel(LauncherModel* m);
 void launcher_model_request_fmv_timing_optimize(LauncherModel* m);
 void launcher_model_fmv_timing_confirm_accept(LauncherModel* m);
 void launcher_model_fmv_timing_confirm_cancel(LauncherModel* m);
-// Kick ensure_toolchain_with_progress. Windows can download/use an offline pack;
-// Linux and macOS verify native tools. Success advances to BIOS/ROM/generate.
-void launcher_model_start_ensure_toolchain(LauncherModel* m);
-// True when the Windows toolchain page can run (auto download, offline zip, or
-// an installed pack). POSIX front ends can always ask the host to check tools.
-bool launcher_model_can_advance_toolchain(const LauncherModel* m);
-// Keep the current pack for this session and leave toolchain page 0.
-void launcher_model_skip_toolchain_update(LauncherModel* m);
-// Poll prepare/rebuild/toolchain job; call once per frame while setup_preparing.
+// Poll prepare/rebuild job; call once per frame while setup_preparing.
 // When a prepare fails, the disc check runs again for the selected file: a
 // setup host answers "bad" for a file its own check refused, so the disc
 // panel does not say "Disc verified" above setup's refusal.

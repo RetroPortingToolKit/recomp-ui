@@ -51,9 +51,9 @@ static bool psx_choice_has(LauncherModel* m, const RecompLauncherCModFeature& f,
 // ---- Picture presets -------------------------------------------------------
 struct PsxPresetValue { const char *package, *feature, *option, *faithful, *best; };
 static const PsxPresetValue kPsxPreset[] = {
-    {"psx.enhancement.image-filtering", "image-filtering", "smoothing", "sharp", "smooth"},
-    {"psx.enhancement.image-filtering", "image-filtering", "texture_filtering", "nearest", "bilinear"},
-    {"psx.enhancement.image-filtering", "image-filtering", "fmv_filtering", "nearest", "bicubic"},
+    {kPsxSettingsPackage, nullptr, "video.antialiasing", "false", "true"},
+    {kPsxSettingsPackage, nullptr, "video.texture_filtering", "nearest", "bilinear"},
+    {kPsxSettingsPackage, nullptr, "video.fmv_filter", "nearest", "bicubic"},
     {kPsxSettingsPackage, nullptr, "video.geometry_correction", "false", "true"},
     {kPsxSettingsPackage, nullptr, "video.perspective_texturing", "false", "true"},
     {kPsxSettingsPackage, nullptr, "video.antialiasing_mode", "off", "fxaa_hq"},
@@ -64,22 +64,15 @@ static const PsxPresetValue kPsxPreset[] = {
     {kPsxSettingsPackage, nullptr, "video.accurate_blending", "true", "true"},
     {kPsxSettingsPackage, nullptr, "video.bloom", "0", "0"},
     {kPsxSettingsPackage, nullptr, "video.post_shader", "", ""},
+    {kPsxSettingsPackage, nullptr, "video.crt_filter", "raw", "raw"},
+    {kPsxSettingsPackage, nullptr, "video.scanlines", "false", "false"},
     {kPsxSettingsPackage, nullptr, "video.supersample", "1", "1"},
 };
 // The internal resolution when the host has no native resolution list.
-static const PsxPresetValue kPsxPresetModResolution =
-    {"psx.enhancement.internal-resolution", "internal-resolution", "resolution", "1x", "4x"};
-// PGXP's explicit vertex/texture overrides are visual only. Keep the separate
-// package off in both presets so its saved precise-culling option cannot change
-// game math. Its CPU/culling options and the title's PGXP tuning are retained.
-struct PsxPresetSwitch { const char *package, *feature; int enabled; };
-static const PsxPresetSwitch kPsxPresetSwitches[] = {
-    {"psx.enhancement.image-filtering", "image-filtering", 1},
-    {"psx.enhancement.pgxp", "pgxp", 0},
-    {"psx.enhancement.crt-filter", "crt-filter", 0},
-};
-static const PsxPresetSwitch kPsxPresetModResolutionSwitch =
-    {"psx.enhancement.internal-resolution", "internal-resolution", 1};
+static const PsxPresetValue kPsxPresetRuntimeResolution =
+    {kPsxSettingsPackage, nullptr, "video.internal_resolution", "1x", "4x"};
+// Presets change visual PGXP overrides only. The player's CPU propagation,
+// precise culling and title-specific tuning remain untouched.
 
 /* The native resolution list's entry for a preset: native (1) for Faithful,
  * 1080 lines for Best (the list's nearest entry to the resolution package's 4x,
@@ -107,15 +100,15 @@ template <typename Fn> static int psx_preset_each(LauncherModel* m, Fn&& fn) {
     RecompLauncherCModFeature f{}; RecompLauncherCModOption o{};
     for (const auto& item:kPsxPreset)
         if (psx_preset_entry(m,item,f,o)) { ++count; if (!fn(item,f,o)) return -1; }
-    if (!launcher_model_internal_resolution_offered(m) && psx_preset_entry(m,kPsxPresetModResolution,f,o)) {
-        ++count; if (!fn(kPsxPresetModResolution,f,o)) return -1;
+    if (!launcher_model_internal_resolution_offered(m) && psx_preset_entry(m,kPsxPresetRuntimeResolution,f,o)) {
+        ++count; if (!fn(kPsxPresetRuntimeResolution,f,o)) return -1;
     }
     return count;
 }
 static bool psx_preset_ready(LauncherModel* m) {
     const auto* p=m->mods;
-    return p && p->feature_option_get && p->feature_set_option && p->feature_enable &&
-           launcher_model_can_open_mods(m) && m->has_renderer && m->has_frame_interp;
+    return p && p->feature_option_get && p->feature_set_option &&
+           launcher_model_can_open_mods(m) && m->has_renderer;
 }
 static bool psx_preset_available(LauncherModel* m) {
     if (!psx_preset_ready(m)) return false;
@@ -137,13 +130,6 @@ static int psx_current_preset(LauncherModel* m) {
         faithful &= i==psx_native_resolution_index(m,false);
         best &= i==psx_native_resolution_index(m,true);
     }
-    auto check_switch=[&](const PsxPresetSwitch& item) {
-        RecompLauncherCModFeature f{};
-        if (!psx_feature(m,item.package,item.feature,f)) return;
-        faithful &= f.enabled==item.enabled; best &= f.enabled==item.enabled;
-    };
-    for (const auto& item:kPsxPresetSwitches) check_switch(item);
-    if (!launcher_model_internal_resolution_offered(m)) check_switch(kPsxPresetModResolutionSwitch);
     // Both are 4:3, with original motion and no adaptive widescreen or shader.
     if (m->s.renderer!=1 || m->s.aspect_index || m->s.widescreen ||
         m->s.frame_interp || m->s.frame_generation) return -1;
@@ -157,15 +143,6 @@ static bool psx_apply_preset(LauncherModel* m, bool best) {
         return p->feature_set_option(p->ctx,f.package_id,f.id,o.id,best?item.best:item.faithful)!=0;
     });
     if (written<0) { mod_note_error(m); return false; } // Never label a partial/rejected write as a preset.
-    auto set_switch=[&](const PsxPresetSwitch& item) {
-        RecompLauncherCModFeature f{};
-        return !psx_feature(m,item.package,item.feature,f) || p->feature_enable(p->ctx,item.package,item.feature,item.enabled);
-    };
-    for (const auto& item:kPsxPresetSwitches)
-        if (!set_switch(item)) { mod_note_error(m); return false; }
-    if (!launcher_model_internal_resolution_offered(m) && !set_switch(kPsxPresetModResolutionSwitch)) {
-        mod_note_error(m); return false;
-    }
     if (psx_native_resolution_preset(m))
         launcher_model_set_internal_resolution(m,psx_native_resolution_index(m,best));
     launcher_model_set_renderer(m,1); // PSX ABI: software=0, OpenGL=1.
