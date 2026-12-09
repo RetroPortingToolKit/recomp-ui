@@ -5240,7 +5240,9 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         if (tn > LNG_PORT_TYPE_MAX) tn = LNG_PORT_TYPE_MAX;
         for (int i = 0; i < tn; ++i)
             type_need = std::max(type_need, ImGui::CalcTextSize(ui_text(types[i].label)).x);
-        type_need += ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+        // Room for the arrow in the closed box and the popup's own padding.
+        type_need += ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f +
+                     ImGui::GetStyle().WindowPadding.x * 2.0f;
     }
     const float type_w = !show_type ? 0.0f
         : wide ? std::max(px(150.0f), std::min(type_need, (cw - gap) * 0.5f))
