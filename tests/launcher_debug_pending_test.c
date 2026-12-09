@@ -7,6 +7,37 @@
 static int mutations, failures;
 static int assist_action = -1;
 static bool assist_gamepad;
+/* These providers are absent in this parser fixture. Unexpected mutation
+ * calls fail the fixture instead of manufacturing successful product work. */
+static void unexpected_provider(void) { abort(); }
+int launcher_model_rom_source_count(const LauncherModel* m) { (void)m; return 0; }
+bool launcher_model_custom_content_busy(const LauncherModel* m) { (void)m; return false; }
+void launcher_model_save_import_preview(LauncherModel* m,int source,const char* path) {
+    (void)m;(void)source;(void)path;unexpected_provider();
+}
+bool launcher_model_save_import_select_file(LauncherModel* m,int source,int file) {
+    (void)m;(void)source;(void)file;unexpected_provider();return false;
+}
+bool launcher_model_save_import_request_confirm(LauncherModel* m,int source) {
+    (void)m;(void)source;unexpected_provider();return false;
+}
+bool launcher_model_save_import_confirm(LauncherModel* m,int source) {
+    (void)m;(void)source;unexpected_provider();return false;
+}
+void launcher_model_save_import_cancel(LauncherModel* m) { (void)m;unexpected_provider(); }
+bool launcher_model_set_system_file(LauncherModel* m,const char* id,const char* path) {
+    (void)m;(void)id;(void)path;unexpected_provider();return false;
+}
+bool launcher_model_custom_content_import(LauncherModel* m,const char* type,
+    const char* path,const char* name) {
+    (void)m;(void)type;(void)path;(void)name;unexpected_provider();return false;
+}
+bool launcher_model_custom_content_review_submit(LauncherModel* m) {
+    (void)m;unexpected_provider();return false;
+}
+bool launcher_model_custom_content_review_cancel(LauncherModel* m) {
+    (void)m;unexpected_provider();return false;
+}
 void launcher_model_import_mod_resource(LauncherModel* m, const char* pkg,
     const char* feature, const char* resource, const char* path) {
     (void)m; (void)pkg; (void)feature; (void)resource; (void)path; ++mutations;
