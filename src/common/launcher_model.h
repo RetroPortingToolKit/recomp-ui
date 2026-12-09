@@ -507,6 +507,7 @@ typedef struct {
     bool has_native_mouse;
     bool has_native_guncon;
     bool has_native_negcon;
+    bool has_analog_hold_mode;
     bool has_gyro_controls;
     bool has_sharp_filter;
     bool has_affine_filter;
@@ -912,6 +913,11 @@ typedef struct {
     // SDL_JoystickID; name is cached for display if the device disconnects.
     uint32_t  player_pad_id[LNG_MAX_PLAYERS];
     char      player_pad_name[LNG_MAX_PLAYERS][64];
+    // The pointer Type (RECOMP_LAUNCHER_SRC_MOUSE / _GUNCON) a seat chose, so
+    // the Type list keeps it while the seat's Input is None. A seat whose
+    // Input is the Mouse carries it in player_src itself; 0 = a pad Type.
+    // Session state: a saved None seat has nothing in its port.
+    int       port_pointer_type[LNG_MAX_PLAYERS];
 
     // rebind capture state machine
     bool      capturing;         // capturing a player button
@@ -1543,7 +1549,7 @@ void launcher_model_skip_msu1_patch(LauncherModel* m);
 // D-Pad or neGcon, not Analog. A neGcon seat keeps its pad type when its input
 // source changes.
 void launcher_model_set_pad_mode(LauncherModel* m, int player, int mode);
-void launcher_model_cycle_player_src(LauncherModel* m, int player); // None/Kbd/Pad(/Mouse)
+void launcher_model_cycle_player_src(LauncherModel* m, int player); // Input: None/Kbd/Pad, or None/Mouse for a pointer Type
 // 1 when this profile offers the mouse source (player_src 3,
 // RECOMP_LAUNCHER_SRC_MOUSE): only PSX, for the PS1 Mouse port device.
 // Elsewhere set_source maps 3 to None and the label reads "None".
@@ -1564,13 +1570,61 @@ int launcher_model_source_is_pointer(int kind);
 // 1 when this profile offers the neGcon pad type (pad_mode 3,
 // RECOMP_LAUNCHER_PAD_MODE_NEGCON): only PSX. Elsewhere a 3 reads as Analog.
 int launcher_model_negcon_mode_available(const LauncherModel* m);
+// 1 when this profile offers the held-analog DualShock (pad_mode 4,
+// RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD): only PSX, and only when the host
+// implements it. Elsewhere a 4 reads as the first pad type.
+int launcher_model_analog_hold_mode_available(const LauncherModel* m);
+
+// ---- Type (emulated device) and Input (physical device) --------------------
+// A seat's TYPE is the device the console sees in its port: a pad type
+// (ControllerSpec.modes, else the legacy Analog/D-Pad set; plus the neGcon on
+// PSX) or a port device the host mouse drives (PSX: PS1 Mouse, GunCon). Its
+// INPUT is the physical host device: None, Keyboard, a gamepad, or -- only
+// for a pointer type -- the Mouse. Storage is unchanged: a pad type is
+// pad_mode[], a pointer type is player_src 3/4, so settings written when
+// the pointer devices sat in the Input list load into the same choice.
+// A console without pad types and pointer devices has an empty Type list.
+typedef struct LauncherPortType {
+    int         pad_mode;  // pad_mode a pad type stores; -1 for a pointer type
+    int         pointer;   // RECOMP_LAUNCHER_SRC_MOUSE/_GUNCON; 0 for a pad type
+    const char* label;
+    const char* help;      // tooltip; NULL when none
+} LauncherPortType;
+#define LNG_PORT_TYPE_MAX 12
+// Fill `out` (may be NULL) with up to `max` entries; returns the full count.
+// A title-locked pad type is ONE entry naming the locked device.
+int launcher_model_port_types(const LauncherModel* m, LauncherPortType* out, int max);
+// Index of the seat's Type in that list; -1 when the stored value is not one.
+int launcher_model_port_type_index(const LauncherModel* m, int player);
+// The Type list's closed-box text for the seat ("—" when none matches).
+const char* launcher_model_port_type_label(const LauncherModel* m, int player);
+// NULL when entry `index` may be chosen for the seat; otherwise why not.
+const char* launcher_model_port_type_unavailable(const LauncherModel* m, int player, int index);
+// Choose entry `index`. A pointer type makes the Mouse the seat's Input; a
+// pad type chosen while the seat holds the Mouse makes the Keyboard its
+// Input. Refused (no change) when port_type_unavailable says why.
+void launcher_model_set_port_type(LauncherModel* m, int player, int index);
+// RECOMP_LAUNCHER_SRC_MOUSE/_GUNCON while the seat's Type is a pointer
+// device (Input Mouse or None); 0 for a pad type.
+int launcher_model_port_type_pointer(const LauncherModel* m, int player);
+// 1 when the Input "Mouse" may be chosen for the seat; 0 while another
+// visible seat's pointer device already holds the host mouse.
+int launcher_model_pointer_free_for(const LauncherModel* m, int player);
+// The Input pick of the device lists: seat 0 of a one-card PSX title goes
+// through launcher_model_set_primary_source (PS1 Mouse + pad), every other
+// seat through launcher_model_set_source.
+void launcher_model_choose_source(LauncherModel* m, int player, int kind,
+                                  uint32_t pad_id, const char* pad_name,
+                                  const char* pad_guid);
+
 void launcher_model_deadzone_delta(LauncherModel* m, int player, int delta);
 /* Absolute set, for a drag slider rather than a +/- stepper. Clamped 0..100,
  * and to whole percent: the value the runner consumes is a raw stick radius
  * derived from it, so a fractional percent would not survive the round trip. */
 void launcher_model_set_deadzone(LauncherModel* m, int player, int pct);
 // Set the input source explicitly (used by the device dropdown). kind: 0 None,
-// 1 Keyboard, 2 Gamepad, 3 Mouse (PSX only; None elsewhere). For gamepad, pass the SDL id + display name + GUID
+// 1 Keyboard, 2 Gamepad, 3/4 the host Mouse driving a PS1 Mouse/GunCon Type
+// (PSX only; None elsewhere). For gamepad, pass the SDL id + display name + GUID
 // (GUID may be NULL/empty; then player_gamepad_guid[player] is cleared).
 void launcher_model_set_source(LauncherModel* m, int player, int kind,
                                uint32_t pad_id, const char* pad_name,

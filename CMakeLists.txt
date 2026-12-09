@@ -894,6 +894,16 @@ if(BUILD_TESTING)
     target_compile_definitions(recomp-ui-launcher-negcon-mode-test PRIVATE ${RUI_SDL_DEFS})
     add_test(NAME recomp-ui-launcher-negcon-mode COMMAND recomp-ui-launcher-negcon-mode-test)
 
+    # Controller card: Type (emulated device) vs Input (physical device), and
+    # how seats saved before the split load into them.
+    add_executable(recomp-ui-launcher-port-type-test
+        tests/launcher_port_type_test.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-port-type-test PRIVATE src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-port-type-test PRIVATE ${RUI_SDL_TARGET})
+    target_compile_definitions(recomp-ui-launcher-port-type-test PRIVATE ${RUI_SDL_DEFS})
+    add_test(NAME recomp-ui-launcher-port-type COMMAND recomp-ui-launcher-port-type-test)
+
     # "Start from" on the dashboard: the list the model holds, the choice,
     # what it does to the disc to boot, and what PLAY hands to the host.
     add_executable(recomp-ui-launcher-start-from-test

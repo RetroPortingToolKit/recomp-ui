@@ -42,7 +42,9 @@ typedef struct { const char* label; int code; } ButtonDef;
 // rows). A profile that leaves ControllerSpec.modes NULL keeps the legacy
 // PSX-shaped selector (Analog/D-Pad) with the
 // full button set in every mode — PSX itself is untouched by this concept.
-typedef struct { int mode; const char* label; int button_count; } PadModeDef;
+// `help` (appended; NULL in older initializers) is the Type list's tooltip:
+// what the console sees in the port when this mode is chosen.
+typedef struct { int mode; const char* label; int button_count; const char* help; } PadModeDef;
 
 typedef struct {
     const ButtonDef* buttons; int button_count;   // per-system base set (rebind page)
@@ -91,6 +93,14 @@ typedef struct {
     // adding this changed no console until it opted in. See
     // launcher_model_dashboard_tabbed().
     int  player_tabs;
+    // ---- title-locked pad types ---------------------------------------------
+    // What the Type list shows for a title that locks its pad type
+    // (pad_mode_selectable 0) to a mode the player does not otherwise choose
+    // from: PSX lists one automatic DualShock, but a locked title fixes a
+    // DualShock in analog mode or a plain digital pad, and the list names
+    // that device. NULL (the zero-fill of every older positional initializer)
+    // looks the locked mode up in `modes` / the legacy set, as before.
+    const PadModeDef* locked_modes; int locked_mode_count;
 } ControllerSpec;
 
 // ---- Save module --------------------------------------------------------------
