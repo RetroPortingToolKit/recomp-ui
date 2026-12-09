@@ -5230,7 +5230,21 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     // and Input (the physical device). A console without pad types or
     // pointer devices has the Input list alone.
     const bool  show_type = launcher_model_port_types(m, nullptr, 0) > 0;
-    const float type_w = !show_type ? 0.0f : wide ? px(150.0f) : (cw - gap) * 0.4f;
+    // A wide card gives the Type list room for its longest entry ("Auto
+    // (DualShock)", "DualShock (Analog)"), up to half the controls; short
+    // lists (Genesis 3-Button / 6-Button) keep the old 150.
+    float type_need = 0.0f;
+    if (show_type && wide) {
+        LauncherPortType types[LNG_PORT_TYPE_MAX];
+        int tn = launcher_model_port_types(m, types, LNG_PORT_TYPE_MAX);
+        if (tn > LNG_PORT_TYPE_MAX) tn = LNG_PORT_TYPE_MAX;
+        for (int i = 0; i < tn; ++i)
+            type_need = std::max(type_need, ImGui::CalcTextSize(ui_text(types[i].label)).x);
+        type_need += ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+    }
+    const float type_w = !show_type ? 0.0f
+        : wide ? std::max(px(150.0f), std::min(type_need, (cw - gap) * 0.5f))
+               : (cw - gap) * 0.4f;
     float src_w = show_type ? cw - gap - type_w : cw;
     if (wide && src_w > px(300.0f)) src_w = px(300.0f);
     {
