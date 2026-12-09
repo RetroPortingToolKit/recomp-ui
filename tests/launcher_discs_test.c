@@ -118,12 +118,13 @@ static int fixture_import(const char* disc, const char* sbi, char* out, size_t c
     expect(!strcmp(disc, "selected.cue"), "SBI callback receives the selected disc");
     expect(!strcmp(sbi, "matching.SBI"), "SBI suffix accepts uppercase");
     if (fixture_import_ok == 2) {
-        if (cap <= 600) {
+        const size_t oversized = sizeof(((LauncherModel*)0)->rom_full);
+        if (cap <= oversized) {
             safe_copy(error, error_cap, "Imported disc path is too long");
             return 0;
         }
-        memset(out, 'x', 600);
-        out[600] = '\0';
+        memset(out, 'x', oversized);
+        out[oversized] = '\0';
         return 1;
     }
     if (!fixture_import_ok) {

@@ -31,6 +31,9 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title, int w, int h
     return window_available != 0;
 }
 void launcher_platform_close(LauncherPlatform* p) { (void)p; }
+bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
+    (void)p;(void)window;abort();return false;
+}
 void launcher_platform_set_icon(LauncherPlatform* p, const char* icon) { (void)p; (void)icon; }
 void launcher_platform_set_quit_sdl(bool value) { (void)value; }
 void launcher_platform_set_hidden_window(bool value) { (void)value; }

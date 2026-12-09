@@ -13,6 +13,8 @@ end=source.index('\n}\n',start)+3
 model=(Path(__file__).resolve().parents[1]/'src/common/launcher_model.c').read_text(encoding='utf-8')
 view_start=model.index('void launcher_model_set_view(')
 view_end=model.index('\n}\n',view_start)+3
+available_start=model.index('bool launcher_model_custom_content_available(')
+available_end=model.index('\n}\n',available_start)+3
 fixture=r'''
 #include <cassert>
 #include <cstdint>
@@ -24,11 +26,14 @@ struct RecompLauncherCNetplayCallbacks {
     int (*in_lobby)(void*);
 };
 enum LngView { LNG_VIEW_DASHBOARD, LNG_VIEW_SETTINGS, LNG_VIEW_NETPLAY_MODE,
-    LNG_VIEW_NETPLAY_SIGNIN, LNG_VIEW_NETPLAY, LNG_VIEW_LOBBY, LNG_VIEW__COUNT };
+    LNG_VIEW_NETPLAY_SIGNIN, LNG_VIEW_NETPLAY, LNG_VIEW_LOBBY,
+    LNG_VIEW_CUSTOM_CONTENT, LNG_VIEW__COUNT };
 struct Library {int tabbed_room=1;};
+struct CustomContent {bool entry_count=false,entry_get=false;};
 struct LauncherModel {
     uint32_t netplay_chat_seen_seq=0,netplay_chat_latest_seq=0;
     int netplay_room_tab=0;Library* cartridge_library=nullptr;
+    CustomContent* custom_content=nullptr;
     RecompLauncherCNetplayCallbacks* netplay=nullptr;
     bool netplay_supported=true,netplay_policy_active=false,netplay_list_fresh=false;
     void (*netplay_mode_changed)(int)=nullptr;LngView view=LNG_VIEW_DASHBOARD;
@@ -39,7 +44,7 @@ static std::vector<RecompLauncherCNetplayChatMessage> messages;
 static int count(void*) {return int(messages.size());}
 static int get(void*,int index,RecompLauncherCNetplayChatMessage* out) {*out=messages[index];return 1;}
 static bool recomp_moderation_is_ignored(const char* account) {return !std::strcmp(account,"ignored");}
-'''+source[start:end]+model[view_start:view_end]+r'''
+'''+source[start:end]+model[available_start:available_end]+model[view_start:view_end]+r'''
 int main() {
     LauncherModel model;
     RecompLauncherCNetplayCallbacks cb{nullptr,count,get,in_lobby};

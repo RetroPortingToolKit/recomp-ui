@@ -20,6 +20,13 @@
 #endif
 
 static int window_opened = 0;
+static bool hidden_window;
+static const char* assets_directory;
+void launcher_platform_set_hidden_window(bool value) { hidden_window=value; }
+void launcher_backend_set_assets_directory(const char* directory) { assets_directory=directory; }
+bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
+    (void)p;(void)window;abort();return false;
+}
 
 bool launcher_platform_open(LauncherPlatform* p, const char* title, int w, int h) {
     (void)p; (void)title; (void)w; (void)h;
