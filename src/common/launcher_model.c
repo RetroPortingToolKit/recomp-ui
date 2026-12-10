@@ -6951,7 +6951,7 @@ const char* launcher_model_player_src_label(const LauncherModel* m, int player) 
             strcmp(m->player_pad_name[player], "Gamepad") != 0)
             return m->player_pad_name[player];
         const SystemProfile* profile=(const SystemProfile*)m->profile;
-        if(profile && profile->id && !strcmp(profile->id,"wii"))
+        if(profile && profile->id && (!strcmp(profile->id,"wii") || !strcmp(profile->id,"gamecube")))
             return m->s.player_gamepad_name[player][0]?m->s.player_gamepad_name[player]:"Gamepad (choose device)";
         if (m->s.player_gamepad_guid[player][0])
             return m->s.player_gamepad_guid[player];
