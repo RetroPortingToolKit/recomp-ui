@@ -2116,7 +2116,8 @@ void draw_disc_selector(LauncherModel* m, const LauncherTheme& th, float availw)
     if (count <= 1) return;
     const int sel = launcher_model_disc_selected(m);
 
-    ImGui::TextColored(col(th.text_muted), "%s", ui_text("Disc Selection"));
+    ImGui::TextColored(col(th.text_muted), "%s",
+                       ui_text(m->disc_selection_label ? m->disc_selection_label : "Disc Selection"));
     ImGui::Dummy(ImVec2(0, px(4)));
     ImGui::SetNextItemWidth(availw);
     if (ImGui::BeginCombo("##disc_selection",
@@ -2323,7 +2324,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         float reserve = px(198.0f);
         if (disc_verdict) reserve += px(120.0f);          // taller: icon+headline + tracks row
         // Disc Selection label + combo + spacing, for a multi-image title.
-        if (launcher_model_disc_count(m) > 1) reserve += px(62.0f);
+        if (launcher_model_disc_count(m) > 1) reserve += px(100.0f);
         if (m->saves_supported) reserve += px(96.0f);    // compact SAVES row below Change ROM
         if (m->password_save_path) reserve += px(96.0f); // password-save row (same footprint)
         if (m->bios_name && launcher_model_bios_missing(m)) reserve += px(110.0f);  // "required" notice
@@ -2346,6 +2347,9 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     if (disc_verdict) {
         draw_verdict_block(m, th, availw);
     } else {
+        // A roster on a ROM-hash system (Amiga floppies): the dropdown above
+        // the verified line, which then describes the selected image.
+        draw_disc_selector(m, th, availw);
         const bool verified = launcher_model_rom_verified(m);
         char line[64];
         if (!m->rom_present)   snprintf(line, sizeof(line), ui_text("No %s loaded"), ui_text(noun));
@@ -2382,7 +2386,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // machine. Naming the disc number is what keeps those two apart. A
     // single-image title has nothing to number, so it reads "Browse For Disc"
     // ("Browse For ROM" on cartridge consoles, from the profile's rom_noun).
-    const int disc_no = launcher_model_disc_count(m) > 1
+    const int disc_no = launcher_model_disc_count(m) > 1 && !m->disc_browse_no_number
                             ? launcher_model_disc_number(
                                   m, launcher_model_disc_selected(m))
                             : 0;
@@ -3922,6 +3926,34 @@ static void draw_aspect_row(LauncherModel* m, const LauncherTheme& th) {
     ImGui::PopID();
 }
 
+/* Screen format for games with a real widescreen mode (Settings.widescreen) and,
+ * when the game supports it, an adaptive mode (Settings.adaptive_view) that the
+ * game resolves from the display. Upstream moved the view-mode button into the
+ * in-game overlay; games without that overlay keep it here. */
+static void draw_screen_format_row(LauncherModel* m, const LauncherTheme& th) {
+    if (!m || !m->widescreen_supported) return;
+    static const char* const kFormats[3] = { "4:3 (Original)", "16:9 (Widescreen)", "Adaptive" };
+    const int n = m->adaptive_view_supported ? 3 : 2;
+    int cur = (m->adaptive_view_supported && m->s.adaptive_view) ? 2 : (m->s.widescreen ? 1 : 0);
+    row_label_right("Screen format", th, px(250));
+    ImGui::PushID("screen_format");
+    ImGui::SetNextItemWidth(px(250));
+    if (ImGui::BeginCombo("##format", ui_text(kFormats[cur]))) {
+        for (int i = 0; i < n; ++i)
+            if (ImGui::Selectable(ui_text(kFormats[i]), i == cur)) {
+                m->s.widescreen = i == 1;
+                m->s.adaptive_view = i == 2;
+            }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s", ui_text(m->adaptive_view_supported
+                                    ? "Widescreen shows more of the level at the sides.\n"
+                                      "Adaptive picks 16:9 on a wide monitor and 4:3 on a 4:3 one."
+                                    : "Widescreen shows more of the level at the sides."));
+    ImGui::PopID();
+}
+
 // True when this game exposes ANY of the deeper PSX-style DISPLAY controls.
 // SNES (and any console leaving every has_* flag 0) takes the legacy-only
 // branch below and gets the fixed-band DISPLAY card. Fullscreen is NOT part
@@ -3953,6 +3985,7 @@ bool any_deep_display(const LauncherModel* m) {
 bool video_card_grows(const LauncherModel* m) {
     if (any_deep_display(m)) return true;
     if (has_display_aspect_row(m)) return true;
+    if (m->widescreen_supported) return true;   // the Screen format row
     if (m->has_shader) return true;
     if (m->has_sharp_filter || m->has_affine_filter) return true;
     if (m->has_frame_blend || m->has_vsync) return true;
@@ -4144,6 +4177,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::PopID();
         }
         draw_aspect_row(m, th);
+        draw_screen_format_row(m, th);
         if (m->has_integer_scale) {   // NES module: snap the image to integer multiples
             row_label_right("Integer scaling", th, cb);
             bool is = m->s.integer_scale != 0;
@@ -4381,6 +4415,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         ImGui::PopID();
     }
     draw_aspect_row(m, th);
+    draw_screen_format_row(m, th);
 
     if (row_game_filter(m, th)) {
     } else if (m->has_sharp_filter) {

@@ -252,6 +252,15 @@ static const char* scancode_label(SDL_Scancode sc) {
     return (n && n[0]) ? n : "(unbound)";
 }
 
+/* Amiga: the runner reads the bindings from Settings (GameInfo.settings_bindings) by action index, so a
+ * capture goes into m->s.player_key_bind / player_pad_bind, the values handed back to the host.  Without
+ * this the keyboard capture fell through to the SNES keybinds.ini table and the pad capture to nothing:
+ * the rebind was lost on PLAY. */
+static int amiga_settings_binds(const LauncherModel* m) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    return m && m->settings_bindings && prof && prof->id && !strcmp(prof->id, "amiga");
+}
+
 static int is_snes_profile(const LauncherModel* m) {
     const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
     return prof && prof->id && !strcmp(prof->id, "snes");
@@ -986,6 +995,11 @@ void launcher_binds_set_button_slot(LauncherModel* m, int player, int b,
 }
 
 void launcher_binds_set_button(LauncherModel* m, int player, int b, int scancode) {
+    if (amiga_settings_binds(m)) {
+        if (player < 1 || player > LNG_MAX_PLAYERS || b < 0 || b >= LNG_MAX_BUTTONS) return;
+        m->s.player_key_bind[player - 1][b] = scancode;
+        return;
+    }
     if (is_n64_profile(m)) {
         // Keyboard capture into the N64 store routes through the field API
         // (slot 0) so there is exactly one write path for that store.
@@ -1044,6 +1058,13 @@ void launcher_binds_set_field(LauncherModel* m, int player, int b, int slot,
 void launcher_binds_set_pad_button(LauncherModel* m, int player, int b,
                                    int kind, int code, int axis_dir) {
     if (player < 1 || player > LNG_MAX_PLAYERS) return;
+    if (amiga_settings_binds(m)) {
+        if (b < 0 || b >= LNG_MAX_BUTTONS) return;
+        m->s.player_pad_bind[player - 1][b] =
+            kind == LNG_PADBIND_BUTTON ? RECOMP_LAUNCHER_PAD_BUTTON(code) :
+            kind == LNG_PADBIND_AXIS ? RECOMP_LAUNCHER_PAD_AXIS(code, axis_dir > 0) : 0;
+        return;
+    }
     if (is_psx_profile(m)) {
         if (b < 0 || b >= LNG_PSX_PAD_BUTTON_COUNT) return;
         const char* guid = psx_player_guid(m, player);

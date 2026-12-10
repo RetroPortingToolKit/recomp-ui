@@ -2450,6 +2450,13 @@ typedef struct RecompLauncherCGameInfo {
      * NULL } used when the launcher language is host_text_lang ("it"). */
     const char*        host_text_lang;
     const char* const* host_text;
+    /* The disc roster used as a choice of game VERSION (Zool: AGA floppies, ECS
+     * floppies, CD32), not as discs of one set: disc_selection_label replaces
+     * the "Disc Selection" heading (translated; NULL = "Disc Selection") and
+     * disc_browse_no_number leaves the disc number out of the Browse button.
+     * Appended for ABI stability; zero = old behaviour. */
+    const char*        disc_selection_label;
+    int                disc_browse_no_number;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_DROP_ZONE 1
 #define RECOMP_LAUNCHER_HAS_MANUAL 1

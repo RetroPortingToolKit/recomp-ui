@@ -516,6 +516,8 @@ typedef struct {
     bool tool_restores_defaults;
     bool pointer_settings_hidden;
     const char* pointer_legend;
+    const char* disc_selection_label;   // GameInfo.disc_selection_label (NULL = "Disc Selection")
+    int         disc_browse_no_number;  // GameInfo.disc_browse_no_number
     const char* dashboard_note;
 
     // ---- inferred SystemProfile (launcher_system.h) ----

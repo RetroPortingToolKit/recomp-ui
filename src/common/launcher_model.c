@@ -458,6 +458,8 @@ void launcher_model_init(LauncherModel* m,
         m->tool_restores_defaults = game->tool_restores_defaults != 0;
         m->pointer_settings_hidden = game->pointer_settings_hidden != 0;
         m->pointer_legend       = game->pointer_legend;
+        m->disc_selection_label = game->disc_selection_label;
+        m->disc_browse_no_number = game->disc_browse_no_number;
         m->dashboard_note       = game->dashboard_note;
         if (game->host_text_lang && game->host_text)
             launcher_i18n_set_host_table(game->host_text_lang, game->host_text);
