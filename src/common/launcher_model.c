@@ -3667,9 +3667,16 @@ static void lm_write_sidecar_in_dir(const char* dir, const char* name,
         return;
     }
     FILE* f = fopen(path, "w");
-    if (!f) return;
-    fprintf(f, "%s\n", value);
-    fclose(f);
+    if (!f) {
+        fprintf(stderr,"[launcher] Could not save %s: %s\n",path,strerror(errno));
+        return;
+    }
+    int failed = fprintf(f, "%s\n", value) < 0;
+    int write_error = failed ? errno : 0;
+    if (fclose(f) != 0) { failed = 1; write_error = errno; }
+    if (failed)
+        fprintf(stderr,"[launcher] Could not finish saving %s: %s\n",path,
+            write_error ? strerror(write_error) : "write failed");
 }
 
 /* Dashboard-only cartridge hosts do not run finish_setup(), the wizard's
