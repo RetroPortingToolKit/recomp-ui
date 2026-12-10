@@ -18581,7 +18581,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             g_pad_count = launcher_input_poll(
                 g_pads, LNG_MAX_PADS, m->has_gyro_controls ? 1 : 0);
             const SystemProfile* physical_profile=(const SystemProfile*)m->profile;
-            if(physical_profile && physical_profile->id && !strcmp(physical_profile->id,"wii"))
+            if(physical_profile && physical_profile->id &&
+               (!strcmp(physical_profile->id,"wii") || !strcmp(physical_profile->id,"gamecube")))
                 launcher_model_sync_physical_sources(m,g_pads,g_pad_count);
 
             // PSX: keep Input source labels on concrete pad names (live SDL name
