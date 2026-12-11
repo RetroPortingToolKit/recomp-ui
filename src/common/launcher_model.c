@@ -558,6 +558,7 @@ void launcher_model_init(LauncherModel* m,
         m->num_rom_patterns     = m->rom_patterns ? game->num_rom_patterns : 0;
         m->rom_filter_desc      = game->rom_filter_desc;
         m->has_frame_interp     = game->has_frame_interp != 0;
+        m->frame_interp_any_renderer = game->frame_interp_any_renderer != 0;
         const int interp_max = game->frame_interp_max_fps > 0 ? game->frame_interp_max_fps : 240;
         m->interp_fps_count = 1;
         while (m->interp_fps_count < kInterpFpsCount &&

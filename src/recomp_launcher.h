@@ -3186,7 +3186,11 @@ typedef struct RecompLauncherCGameInfo {
     /* PSX: the host implements pad_mode 4 (RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD,
      * a DualShock held in analog mode). 0 hides that Type. Appended. */
     int has_analog_hold_mode;
+    /* The host's interpolation works independently of the renderer choice.
+     * Zero retains the legacy renderer-dependent visibility. Appended. */
+    int frame_interp_any_renderer;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_INTERP_ANY_RENDERER 1
 #define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
