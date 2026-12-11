@@ -381,7 +381,18 @@ static void test_folder(void) {
     expect(rui_kbp_dir(rui_psx_kb_adapter("ps2"), dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
            "one folder per console");
     expect(rui_psx_kb_adapter("snes") == NULL, "the PlayStation adapter has no other console");
+    set_env(RUI_KBP_ENV_LAUNCHER_DATA, g_dir);
+    snprintf(want, sizeof(want), "%s" SEP "psx", g_dir);
+    expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
+           "the root variable wins over RecompLauncher's data folder");
     set_env(RUI_KBP_ENV_ROOT, "");
+    snprintf(want, sizeof(want), "%s" SEP "keyboard-profiles" SEP "psx", g_dir);
+    expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
+           "under RecompLauncher <data>/keyboard-profiles/<id>, not the settings folder");
+    snprintf(want, sizeof(want), "%s" SEP "keyboard-profiles" SEP "ps2", g_dir);
+    expect(rui_kbp_dir(rui_psx_kb_adapter("ps2"), dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
+           "one folder per console there too");
+    set_env(RUI_KBP_ENV_LAUNCHER_DATA, "");
 #ifdef _WIN32
     set_env("APPDATA", "C:\\Users\\someone\\AppData\\Roaming");
     expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 &&
