@@ -14924,6 +14924,57 @@ static void draw_audio_buffer_setting(LauncherModel* m, const LauncherTheme& th)
     }
 }
 
+static void setup_url_link(const char* label, const char* url);
+
+static void draw_mod_feature_account(LauncherModel* m,
+                                     const RecompLauncherCModFeature& feature) {
+    static std::string selected;
+    static char username[128]{};
+    static char password[512]{};
+    static int last_frame = -1;
+    const std::string key = std::string(feature.package_id) + "/" + feature.id;
+    const int frame = ImGui::GetFrameCount();
+    auto wipe = [&] {
+        volatile char* secret = password;
+        for (size_t i = 0; i < sizeof(password); ++i) secret[i] = 0;
+    };
+    if (selected != key || last_frame + 1 != frame) {
+        wipe(); username[0] = 0; selected = key;
+    }
+    last_frame = frame;
+    const auto* mods = m->mods;
+    if (!mods->feature_account_status || !mods->feature_account_login ||
+        !mods->feature_account_logout) return;
+    RecompLauncherCModAccountState account{};
+    if (!mods->feature_account_status(mods->ctx, feature.package_id, feature.id,
+            launcher_model_effective_rom_path(m), &account)) return;
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", account.status);
+    if (account.game[0])
+        ImGui::Text("%s: %u / %u achievements", account.game, account.unlocked, account.total);
+    if (account.page_label[0] && std::strncmp(account.page_url, "https://", 8) == 0)
+        setup_url_link(ui_text(account.page_label), account.page_url);
+    ImGui::BeginDisabled(account.busy != 0);
+    if (account.logged_in) {
+        wipe();
+        ImGui::Text("Signed in as %s", account.username);
+        if (ImGui::Button(ui_text("Log out"))) {
+            mods->feature_account_logout(mods->ctx, feature.package_id, feature.id);
+            username[0] = 0;
+        }
+    } else {
+        ImGui::InputText(ui_text("Username"), username, sizeof(username));
+        ImGui::InputText(ui_text("Password"), password, sizeof(password), ImGuiInputTextFlags_Password);
+        if (ImGui::Button(ui_text("Log in"))) {
+            mods->feature_account_login(mods->ctx, feature.package_id, feature.id, username, password);
+            wipe();
+        }
+    }
+    ImGui::EndDisabled();
+    if (account.notice[0]) ImGui::TextWrapped("%s", account.notice);
+}
+
 static void draw_mod_feature_diagnostics(
     LauncherModel* m, const LauncherTheme& th,
     const RecompLauncherCModFeature& feature) {
@@ -15464,6 +15515,7 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                     }
                 }
             }
+            draw_mod_feature_account(m, feature);
             draw_mod_feature_diagnostics(m, th, feature);
 
         } else {

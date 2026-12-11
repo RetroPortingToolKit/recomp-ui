@@ -1167,6 +1167,21 @@ typedef struct RecompLauncherCMsuPack {
     const char* name;
 } RecompLauncherCMsuPack;
 
+/* Optional feature-owned account UI. The host owns authentication and secure
+ * storage; this surface never returns or persists passwords or tokens. */
+typedef struct RecompLauncherCModAccountState {
+    char username[128];
+    char status[256];
+    char game[128];
+    char notice[256];
+    int logged_in;
+    int busy;
+    unsigned unlocked, total;
+    /* Optional public page for the recognized game; never include credentials. */
+    char page_url[256];
+    char page_label[64];
+} RecompLauncherCModAccountState;
+
 typedef struct RecompLauncherCModProvider {
     void* ctx;
     int (*package_count)(void* ctx);
@@ -1332,7 +1347,16 @@ typedef struct RecompLauncherCModProvider {
     int (*preset_get)(void* ctx, int index, RecompLauncherCModPreset* out);
     const char* (*preset_current)(void* ctx, const RecompLauncherCSettings* settings);
     int (*preset_apply)(void* ctx, const char* id, RecompLauncherCSettings* settings);
+    /* Optional, statically paired source extension. Returning zero omits the
+     * account form for this feature. Never put credentials in mod options. */
+    int (*feature_account_status)(void* ctx, const char* package_id,
+        const char* feature_id, const char* image_path, RecompLauncherCModAccountState* out);
+    void (*feature_account_login)(void* ctx, const char* package_id,
+        const char* feature_id, const char* username, const char* password);
+    void (*feature_account_logout)(void* ctx, const char* package_id, const char* feature_id);
 } RecompLauncherCModProvider;
+#define RECOMP_LAUNCHER_HAS_MOD_ACCOUNTS 1
+#define RECOMP_LAUNCHER_HAS_MOD_ACCOUNT_LINKS 1
 #define RECOMP_LAUNCHER_HAS_QUICK_MODS 1
 /* RecompLauncherCModFeature carries forces_vsync_off. */
 #define RECOMP_LAUNCHER_HAS_MOD_VSYNC_OFF 1
