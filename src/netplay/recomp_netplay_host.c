@@ -3381,7 +3381,7 @@ static void host_caps_watch_step(void)
  *
  * Only ever toward the host's set, only for a guest, and only when it
  * actually differs. */
-static char g_adopted_set[512];
+static char g_adopted_set[sizeof(((RNetLobbyMatchCaps *)0)->mod_set)];
 
 static void mod_set_sync_step(void)
 {
