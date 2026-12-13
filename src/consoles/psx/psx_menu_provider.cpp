@@ -111,7 +111,28 @@ const RecompRuntimeUiItem g_session_rows[] = {
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kDitherChoices, 3, nullptr},
 };
 constexpr size_t kSessionRowCount = sizeof g_session_rows / sizeof g_session_rows[0];
-RecompRuntimeUiItem g_items[sizeof g_extra / sizeof g_extra[0] + kSessionRowCount];
+RecompRuntimeUiItem g_items[sizeof g_extra / sizeof g_extra[0] + kSessionRowCount +
+                           RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS];
+
+// Title rows (recomp_ui_psx_menu_set_title_rows): copied when set, read on
+// attach and by the callbacks, which route a title row to the title's own
+// item so it can compare pointers or keys.
+RecompUiPsxTitleRows g_title{};
+bool g_has_title = false;
+
+// Title rows live under their own key prefix, so they can never shadow a
+// provider row or a standard one (Pause in menu, Resume, ...).
+bool title_key(const char *key) { return key && !std::strncmp(key, "title.", 6) && key[6]; }
+
+const RecompRuntimeUiItem *title_item(const RecompRuntimeUiItem *item) {
+    if (!g_has_title || !item || !title_key(item->key)) return nullptr;
+    const size_t n = g_title.count < RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS
+                         ? g_title.count : RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS;
+    for (size_t i = 0; i < n; ++i)
+        if (g_title.items[i].key && !std::strcmp(g_title.items[i].key, item->key))
+            return &g_title.items[i];
+    return nullptr;
+}
 
 #if defined(PSX_MENU_HOST_HAS_SESSION)
 bool has_session() { return g_host && g_host->session_get && g_host->session_set && g_host->session_enabled; }
@@ -164,6 +185,8 @@ void apply_video() {
 }
 
 int cb_get(void *, const RecompRuntimeUiItem *item, int *out) {
+    if (const RecompRuntimeUiItem *t = title_item(item))
+        return g_title.get_value ? g_title.get_value(g_title.context, t, out) : 0;
 #if defined(PSX_MENU_HOST_HAS_SESSION)
     if (const int s = session_of(item)) return has_session() ? g_host->session_get(s, out) : 0;
 #endif
@@ -181,6 +204,8 @@ int cb_get(void *, const RecompRuntimeUiItem *item, int *out) {
 }
 
 int cb_set(void *, const RecompRuntimeUiItem *item, int v) {
+    if (const RecompRuntimeUiItem *t = title_item(item))
+        return g_title.set_value ? g_title.set_value(g_title.context, t, v) != 0 : 0;
 #if defined(PSX_MENU_HOST_HAS_SESSION)
     if (const int s = session_of(item)) {
         const int rc = has_session() ? g_host->session_set(s, v) : 0;
@@ -227,6 +252,10 @@ void close_menu() { recomp_runtime_ui_close(g_ui); }
 
 int cb_action(void *, const RecompRuntimeUiItem *item) {
     if (!g_host) return 0;
+    if (const RecompRuntimeUiItem *t = title_item(item)) {
+        g_restart_armed = false;
+        return g_title.run_action ? g_title.run_action(g_title.context, t) : 0;
+    }
 #if defined(PSX_MENU_HOST_HAS_LOOK_ROWS)
     if (is(item, "system.restart_game")) {
         if (!has_session() || !g_host->session_enabled(PSX_MENU_SESSION_RESTART_GAME)) {
@@ -280,6 +309,8 @@ int cb_action(void *, const RecompRuntimeUiItem *item) {
 }
 
 int cb_enabled(void *, const RecompRuntimeUiItem *item) {
+    if (const RecompRuntimeUiItem *t = title_item(item))
+        return g_title.is_enabled ? g_title.is_enabled(g_title.context, t) : 1;
 #if defined(PSX_MENU_HOST_HAS_SESSION)
     if (const int s = session_of(item)) return has_session() && g_host->session_enabled(s);
 #endif
@@ -380,6 +411,20 @@ int p_attach(void *, void *, void *, const PsxMenuHost *host) {
         for (size_t i = LOOK_FIRST; i < kSessionRowCount; ++i) g_items[n++] = g_session_rows[i];
 #endif
     }
+    if (g_has_title) {
+        // After the provider's rows. Only "title." keys, each once.
+        const size_t provider_rows = n;
+        const size_t count = g_title.count < RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS
+                                 ? g_title.count : RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS;
+        for (size_t i = 0; i < count; ++i) {
+            const RecompRuntimeUiItem &row = g_title.items[i];
+            if (!title_key(row.key) || !row.section || !row.label) continue;
+            bool taken = false;
+            for (size_t j = provider_rows; j < n && !taken; ++j)
+                taken = g_items[j].key && !std::strcmp(g_items[j].key, row.key);
+            if (!taken) g_items[n++] = row;
+        }
+    }
     cfg.extra_items = g_items;
     cfg.extra_item_count = n;
     g_ui = recomp_runtime_ui_create_standard(&cfg);
@@ -435,6 +480,14 @@ void input(int in) {
 }  // namespace rui_psx
 
 extern "C" const PsxMenuProvider *recomp_ui_psx_menu_provider(void) { return &rui_psx::g_provider; }
+const RecompUiPsxTitleRows *rui_psx::title_rows_locked() {
+    return rui_psx::g_has_title ? &rui_psx::g_title : nullptr;
+}
+extern "C" void recomp_ui_psx_menu_set_title_rows(const RecompUiPsxTitleRows *rows) {
+    std::lock_guard<std::mutex> lk(rui_psx::lock());
+    rui_psx::g_has_title = rows && rows->items && rows->count;
+    rui_psx::g_title = rui_psx::g_has_title ? *rows : RecompUiPsxTitleRows{};
+}
 extern "C" void recomp_ui_psx_menu_input(int in) {
     std::lock_guard<std::mutex> lk(rui_psx::lock());
     rui_psx::input(in);

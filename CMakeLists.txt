@@ -408,6 +408,22 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME recomp-ui-psx-menu-provider
                  COMMAND $<TARGET_FILE:recomp-ui-psx-menu-provider-test>)
+        # Title rows (recomp_ui_psx_menu_set_title_rows) on the same fake host.
+        add_executable(recomp-ui-psx-menu-title-rows-test
+            tests/psx_menu_title_rows_test.cpp
+            src/consoles/psx/psx_menu_provider.cpp
+            src/common/recomp_runtime_ui.c
+            src/common/launcher_theme_overrides.c
+            src/common/recomp_runtime_settings.c
+            "${RECOMP_UI_PSXRECOMP_ROOT}/runtime/src/host_overlay.c")
+        target_include_directories(recomp-ui-psx-menu-title-rows-test PRIVATE
+            src "${RECOMP_UI_PSXRECOMP_ROOT}/runtime/include")
+        set_target_properties(recomp-ui-psx-menu-title-rows-test PROPERTIES CXX_STANDARD 17)
+        if(WIN32)
+            target_link_libraries(recomp-ui-psx-menu-title-rows-test PRIVATE shell32)
+        endif()
+        add_test(NAME recomp-ui-psx-menu-title-rows
+                 COMMAND $<TARGET_FILE:recomp-ui-psx-menu-title-rows-test>)
     else()
         message(STATUS "recomp-ui: psx menu provider test skipped "
                        "(no psxrecomp at RECOMP_UI_PSXRECOMP_ROOT)")

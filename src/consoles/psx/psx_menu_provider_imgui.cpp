@@ -111,12 +111,20 @@ int sdl_event(const void *p) {
 void draw(int w, int h) {
     std::lock_guard<std::mutex> lk(lock());
     RecompRuntimeUi *ui = model();
-    if (!ui || !recomp_runtime_ui_is_open(ui) || w <= 0 || h <= 0) return;
+    if (!ui || w <= 0 || h <= 0) return;
+    const bool open = recomp_runtime_ui_is_open(ui) != 0;
+    // The title's HUD draws in the same frame, under the menu, while it asks to.
+    const RecompUiPsxTitleRows *title = title_rows_locked();
+    const bool hud = title && title->hud_draw &&
+                     (!title->hud_active || title->hud_active(title->context));
+    if (!open && !hud) return;
     ImGuiContext *prev = ImGui::GetCurrentContext();
     if (!g_ctx) {
         g_ctx = ImGui::CreateContext();
         ImGui::SetCurrentContext(g_ctx);
         ImGui::GetIO().IniFilename = nullptr;
+        // Before the atlas is built (first NewFrame): the title's fonts.
+        if (title && title->hud_setup) title->hud_setup(title->context, ImGui::GetIO().Fonts);
     }
     ImGui::SetCurrentContext(g_ctx);
     if (!g_gl_ready) g_gl_ready = ImGui_ImplOpenGL3_Init(nullptr);
@@ -134,7 +142,8 @@ void draw(int w, int h) {
     g_last_ns = now;
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
-    recomp_runtime_ui_render_imgui(ui);
+    if (hud) title->hud_draw(title->context, w, h);
+    if (open) recomp_runtime_ui_render_imgui(ui);
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     ImGui::SetCurrentContext(prev);
