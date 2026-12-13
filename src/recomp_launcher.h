@@ -2264,6 +2264,18 @@ typedef struct RecompLauncherCSystemFiles {
     int (*set)(void* ctx, const char* id, const char* original_path);
 } RecompLauncherCSystemFiles;
 
+/* Opt-in, host-defined controller choices, independent of physical Input.
+ * The host owns this list for the launcher lifetime. The first matching
+ * choice is the default. A single match is displayed as a fixed label. */
+typedef struct RecompLauncherCControllerType {
+    int mode;                /* value in settings.pad_mode[port] */
+    unsigned ports;          /* bit 0 = Player 1 */
+    int player_limit;        /* when selected on port 1, 0 keeps all seats */
+    const char* label;
+    const char* help;
+    const char* image_path;  /* optional asset, defaults to console pad */
+} RecompLauncherCControllerType;
+
 typedef struct RecompLauncherCGameInfo {
     const char*    name;
     const char*    region;
@@ -3186,7 +3198,11 @@ typedef struct RecompLauncherCGameInfo {
     /* PSX: the host implements pad_mode 4 (RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD,
      * a DualShock held in analog mode). 0 hides that Type. Appended. */
     int has_analog_hold_mode;
+    /* Optional replacement for the console's Type list. */
+    const RecompLauncherCControllerType* controller_types;
+    int controller_type_count;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_CONTROLLER_TYPES 1
 #define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1
 #define RECOMP_LAUNCHER_HAS_VIRTUAL_BUTTONS 1
