@@ -21,6 +21,7 @@
 
 #include <cfloat>
 #include <cstdint>
+#include <vector>
 
 namespace rui_psx {
 namespace {
@@ -29,6 +30,21 @@ ImGuiContext *g_ctx = nullptr;   // GL thread
 bool g_gl_ready = false;
 uint64_t g_last_ns = 0;
 unsigned g_pad_held = 0;         // main thread
+
+// Mouse, while the menu is open. Events arrive on the main thread and are
+// replayed into ImGui on the GL thread (under lock()). Positions are stored
+// as fractions of the window, so HiDPI drawables map correctly. The pointer
+// only counts while it is being used: any keyboard or controller navigation
+// parks it, so a resting cursor's hover never pulls the selection back from
+// the arrow keys.
+struct MouseEvent { enum Kind { POS, BUTTON, WHEEL, PARK } kind; float x, y; int button; bool down; };
+std::vector<MouseEvent> g_mouse_events;  // lock()
+bool g_mouse_active = false;             // lock()
+
+void mouse_park() {
+    if (g_mouse_active) g_mouse_events.push_back({MouseEvent::PARK, 0, 0, 0, false});
+    g_mouse_active = false;
+}
 
 #if defined(LNG_SDL3)
 constexpr unsigned kBack = 1u << SDL_GAMEPAD_BUTTON_BACK;
@@ -43,6 +59,13 @@ int key_input(int key) {
     case SDLK_RIGHT: return RECOMP_RUNTIME_UI_INPUT_RIGHT;
     case SDLK_RETURN: case SDLK_SPACE: case SDLK_KP_ENTER: return RECOMP_RUNTIME_UI_INPUT_ACCEPT;
     case SDLK_ESCAPE: case SDLK_BACKSPACE: return RECOMP_RUNTIME_UI_INPUT_BACK;
+#if defined(LNG_SDL3)
+    // WASD as arrows: compact keyboards put the arrows behind Fn.
+    case SDLK_W: return RECOMP_RUNTIME_UI_INPUT_UP;
+    case SDLK_S: return RECOMP_RUNTIME_UI_INPUT_DOWN;
+    case SDLK_A: return RECOMP_RUNTIME_UI_INPUT_LEFT;
+    case SDLK_D: return RECOMP_RUNTIME_UI_INPUT_RIGHT;
+#endif
     default: return -1;
     }
 }
@@ -65,8 +88,13 @@ int sdl_event(const void *p) {
             return 1;
         }
         if (!open) return 0;
+        // (WASD is safe here: this provider forwards no typed text to ImGui,
+        // so the menu has no text field for the letters to land in.)
         const int in = key_input((int)k);
-        if (in >= 0) recomp_runtime_ui_handle_input(ui, (RecompRuntimeUiInput)in, 1, e.key.repeat ? 1 : 0);
+        if (in >= 0) {
+            mouse_park();
+            recomp_runtime_ui_handle_input(ui, (RecompRuntimeUiInput)in, 1, e.key.repeat ? 1 : 0);
+        }
         return 1;
     }
     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
@@ -80,6 +108,7 @@ int sdl_event(const void *p) {
         }
         if (!open) return 0;
         if (down) {
+            mouse_park();
             int in = -1;
             switch (e.gbutton.button) {
             case SDL_GAMEPAD_BUTTON_DPAD_UP: in = RECOMP_RUNTIME_UI_INPUT_UP; break;
@@ -94,10 +123,47 @@ int sdl_event(const void *p) {
         }
         return 1;
     }
-    if (!open) return 0;
+    if (!open) {
+        if (!g_mouse_events.empty() || g_mouse_active) { g_mouse_events.clear(); g_mouse_active = false; }
+        return 0;
+    }
+    // Mouse: point, click, scroll; right-click or the mouse's back button
+    // goes back a level, like Escape.
+    if (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+        e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL) {
+        const SDL_WindowID id = e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.windowID
+                              : e.type == SDL_EVENT_MOUSE_WHEEL  ? e.wheel.windowID
+                                                                 : e.button.windowID;
+        int ww = 0, wh = 0;
+        SDL_Window *win = SDL_GetWindowFromID(id);
+        if (!win || !SDL_GetWindowSize(win, &ww, &wh) || ww <= 0 || wh <= 0) return 1;
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+            if (g_mouse_active) g_mouse_events.push_back({MouseEvent::WHEEL, 0, e.wheel.y, 0, false});
+            return 1;
+        }
+        const bool button = e.type != SDL_EVENT_MOUSE_MOTION;
+        const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        if (button && (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1)) {
+            // Back. Park the pointer too, or its resting hover would step
+            // straight back into the row it is sitting on next frame.
+            if (down) {
+                recomp_runtime_ui_handle_input(ui, RECOMP_RUNTIME_UI_INPUT_BACK, 1, 0);
+                mouse_park();
+            }
+            return 1;
+        }
+        const float mx = button ? e.button.x : e.motion.x;
+        const float my = button ? e.button.y : e.motion.y;
+        g_mouse_active = true;
+        g_mouse_events.push_back({MouseEvent::POS, mx / (float)ww, my / (float)wh, 0, false});
+        if (button && e.button.button == SDL_BUTTON_LEFT)
+            g_mouse_events.push_back({MouseEvent::BUTTON, 0, 0, ImGuiMouseButton_Left, down});
+        if (g_mouse_events.size() > 256)  // a long stall: keep only the newest
+            g_mouse_events.erase(g_mouse_events.begin(), g_mouse_events.end() - 64);
+        return 1;
+    }
     switch (e.type) {  // the game sees no input while the menu is open
     case SDL_EVENT_KEY_UP: case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_WHEEL:
         return 1;
     default:
         return 0;
@@ -132,9 +198,19 @@ void draw(int w, int h) {
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)w, (float)h);
     io.DisplayFramebufferScale = ImVec2(1, 1);
-    // Keyboard/controller driven: no mouse position, so hover never moves the
-    // model's selection under the player.
-    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    // Mouse events since the last frame, in order; with no pointer in use the
+    // position stays parked, so hover never moves the selection under the
+    // keyboard or controller.
+    for (const MouseEvent &m : g_mouse_events) {
+        switch (m.kind) {
+        case MouseEvent::POS: io.AddMousePosEvent(m.x * (float)w, m.y * (float)h); break;
+        case MouseEvent::BUTTON: io.AddMouseButtonEvent(m.button, m.down); break;
+        case MouseEvent::WHEEL: io.AddMouseWheelEvent(0.0f, m.y); break;
+        case MouseEvent::PARK: io.AddMousePosEvent(-FLT_MAX, -FLT_MAX); break;
+        }
+    }
+    g_mouse_events.clear();
+    if (!g_mouse_active) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     const uint64_t now = SDL_GetPerformanceCounter();
     const uint64_t frequency = SDL_GetPerformanceFrequency();
     io.DeltaTime = g_last_ns && now > g_last_ns && frequency
