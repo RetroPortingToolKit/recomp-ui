@@ -1932,8 +1932,51 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 
 // Uppercase section eyebrow with letter-spacing + a short accent tick, e.g.
 //   ▎ CONTROLLERS   — encodes "this is a section header", arcade panel style.
+/* PSX Settings sidebar state (launcher_psx_settings.inc). While a section is
+ * drawn, its rows are ruled with hairlines (row_label_right), a sub-heading
+ * gets room above it, and an eyebrow that only repeats the section's own title
+ * ("SYSTEM" under General, "AUDIO" under Audio) is left out. */
+static bool g_psx_rows_ruled = false;
+static bool g_psx_row_rule_next = false;
+static bool g_psx_section_has_content = false;
+static const char* g_psx_section_title = nullptr;
+static bool psx_eyebrow_repeats_title(const char* s) {
+    if (!g_psx_section_title || !s) return false;
+    auto same = [](const char* a, const char* b) {
+        for (; *a && *b; ++a, ++b)
+            if (std::toupper((unsigned char)*a) != std::toupper((unsigned char)*b)) return false;
+        return !*a && !*b;
+    };
+    return same(s, g_psx_section_title) ||
+           (same(g_psx_section_title, "General") && same(s, "SYSTEM"));
+}
 void eyebrow_tracked(const char* s) {
     const LauncherTheme& th = *g_th;
+    // Inside a section (its title already drawn) an eyebrow is a sub-heading:
+    // quieter than the title, in muted caps without the accent tick.
+    bool sub_heading = false;
+    if (g_psx_rows_ruled) {
+        g_psx_row_rule_next = false;
+        if (psx_eyebrow_repeats_title(s)) return;
+        if (g_psx_section_has_content) ImGui::Dummy(ImVec2(0, px(14.0f)));
+        g_psx_section_has_content = true;
+        sub_heading = g_psx_section_title != nullptr;
+    }
+    if (sub_heading) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        float x = p.x;
+        const ImU32 c = imcol(th.text_muted, 0.85f);
+        char buf[2] = {0, 0};
+        for (const char* q = s; *q; ++q) {
+            buf[0] = *q;
+            dl->AddText(ImVec2(x, p.y), c, buf);
+            x += ImGui::CalcTextSize(buf).x + px(1.6f);
+        }
+        ImGui::Dummy(ImVec2(x - p.x, ImGui::GetTextLineHeight()));
+        ImGui::Spacing();
+        return;
+    }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = ImGui::GetTextLineHeight();
@@ -2114,16 +2157,59 @@ void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
  */
 static bool g_psx_compact_settings=false;
 static void draw_psx_picture_controls(LauncherModel* m);
+/* The label column of a compact (PSX) settings row. Labels take whatever the
+ * card leaves beside a full-width control, so a wide card keeps its labels on
+ * one line and every control starts at the same x -- checkboxes, fields and
+ * steppers line up in one column on the card's right. A narrow card falls
+ * back to the old fixed column, and the control gets the rest. */
 static float settings_label_width() {
-    return std::min(px(190), ImGui::GetContentRegionAvail().x * 0.48f);
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float fixed = std::min(px(190), avail * 0.48f);
+    const float gap = g_th ? px(g_th->spacing_md) : px(12);
+    return std::max(fixed, avail - px(230) - gap);
 }
 void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     if (g_psx_compact_settings) {
         const float x = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
         const float label_w = settings_label_width();
+        if (g_psx_rows_ruled) {
+            // A hairline between rows of one group (none above a group's
+            // first row): the sidebar's one column reads as a list.
+            if (g_psx_row_rule_next) {
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float ry = at.y - ImGui::GetStyle().ItemSpacing.y * 0.5f;
+                ImGui::GetWindowDrawList()->AddLine(
+                    ImVec2(at.x, ry), ImVec2(at.x + ImGui::GetContentRegionAvail().x, ry),
+                    imcol(th.border, 0.55f), 1.0f);
+            }
+            g_psx_row_rule_next = true;
+            g_psx_section_has_content = true;
+        }
         ImGui::AlignTextToFramePadding();
         ImGui::PushTextWrapPos(x + label_w - px(th.spacing_sm));
-        ImGui::TextColored(col(th.text_muted), "%s", ui_text(text));
+        const char* shown = ui_text(text);
+        // A label that ends in a range or unit, "Rewind buffer (50, 100, 150
+        // or 200)", and does not fit on one line puts the range on a line of
+        // its own, dimmer, instead of letting the wrap split it mid-number.
+        const char* range = nullptr;
+        const size_t len = std::strlen(shown);
+        if (len > 2 && shown[len - 1] == ')' &&
+            ImGui::CalcTextSize(shown).x > label_w - px(th.spacing_sm)) {
+            const char* open = std::strrchr(shown, '(');
+            if (open && open > shown + 1 && open[-1] == ' ') range = open;
+        }
+        if (range) {
+            // One group, so the control that follows lines up with the
+            // label's first line, as it does for a single wrapped label.
+            ImGui::BeginGroup();
+            ImGui::TextColored(col(th.text_muted), "%.*s", (int)(range - 1 - shown), shown);
+            ImVec4 dim = col(th.text_muted);
+            dim.w *= 0.7f;
+            ImGui::TextColored(dim, "%s", range);
+            ImGui::EndGroup();
+        } else {
+            ImGui::TextColored(col(th.text_muted), "%s", shown);
+        }
         ImGui::PopTextWrapPos();
         // A wrapped label reserves its full height before the next row.
         ImGui::SameLine();
@@ -7197,31 +7283,14 @@ void panel_hotkeys_draw(LauncherModel* m, const LauncherTheme* th) {
 // AUDIO in the same right column in composition order; WIDE panels (HOTKEYS)
 // still stack full-width below that — driven by the composition array + the
 // registry's available() gate.
-static void draw_psx_settings_page(LauncherModel* m, const LauncherTheme& th, int page);
+static void draw_psx_settings_sidebar(LauncherModel* m, const LauncherTheme& th);
 static bool psx_has_pgxp_page(LauncherModel* m);
 void draw_settings(LauncherModel* m, const LauncherTheme& th) {
     const auto* settings_profile = (const SystemProfile*)m->profile;
     if (settings_profile && settings_profile->id && !std::strcmp(settings_profile->id, "psx")) {
-        static int last_settings_frame=-2;
-        const int frame=ImGui::GetFrameCount();
-        const bool first=frame!=last_settings_frame+1;
-        last_settings_frame=frame;
-        if (ImGui::BeginTabBar("Settings tabs")) {
-            if (ImGui::BeginTabItem(ui_text("General"),nullptr,first?ImGuiTabItemFlags_SetSelected:0)) {
-                draw_psx_settings_page(m,th,0);ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(ui_text("Display"))) {
-                draw_psx_settings_page(m,th,1);ImGui::EndTabItem();
-            }
-            // The host's PGXP page, when it has one.
-            if (psx_has_pgxp_page(m) && ImGui::BeginTabItem(ui_text("PGXP"))) {
-                draw_psx_settings_page(m,th,2);ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(ui_text("Hotkeys"))) {
-                panel_hotkeys_draw(m,&th);ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
-        }
+        // A list of sections on the left and one column of rows on the right
+        // (launcher_psx_settings.inc).
+        draw_psx_settings_sidebar(m,th);
         return;
     }
     if (m->settings_saved_on_exit) {
@@ -14427,8 +14496,76 @@ static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
     return changed;
 }
 
+/* A whole-number setting whose label lists the only values it takes, as in
+ * "Rewind buffer (50, 100, 150 or 200)" or "Rewind capture interval (1, 4,
+ * 8, 12 or 15 frames)": the values (each inside the option's range), the
+ * label without the list, and the unit after the last value, if any. Returns
+ * the number of values; 0 when the label lists none (a range such as
+ * "(0-32767)" is not a list). */
+static int psx_listed_values(const RecompLauncherCModOption& option, int64_t* values, int max_values,
+                             char* base, size_t base_size, char* unit, size_t unit_size) {
+    const char* label = option.label;
+    const size_t len = std::strlen(label);
+    if (len < 4 || label[len - 1] != ')') return 0;
+    const char* open = std::strrchr(label, '(');
+    if (!open || open == label || open[-1] != ' ') return 0;
+    int count = 0;
+    const char* q = open + 1;
+    unit[0] = 0;
+    for (;;) {
+        while (*q == ' ') ++q;
+        if (*q < '0' || *q > '9') return 0;
+        char* end = nullptr;
+        const long long v = std::strtoll(q, &end, 10);
+        if (count >= max_values || v < option.min_value || v > option.max_value) return 0;
+        values[count++] = v;
+        q = end;
+        if (*q == ',') { ++q; continue; }
+        while (*q == ' ') ++q;
+        if (!std::strncmp(q, "or ", 3)) { q += 3; continue; }
+        if (*q == ')') break;
+        // A unit after the last value: letters and spaces up to the ')'.
+        const char* unit_start = q;
+        while (*q && *q != ')' && (std::isalpha((unsigned char)*q) || *q == ' ')) ++q;
+        if (*q != ')' || q == unit_start) return 0;
+        std::snprintf(unit, unit_size, "%.*s", (int)(q - unit_start), unit_start);
+        break;
+    }
+    if (q[1] != 0 || count < 2) return 0;
+    std::snprintf(base, base_size, "%.*s", (int)(open - 1 - label), label);
+    return count;
+}
+
 static bool draw_mod_integer_option(const RecompLauncherCModOption& option,
                                     char* next, size_t next_size, bool audio_buffer = false) {
+    if (g_psx_compact_settings) {
+        // PSX Settings: a setting that takes only a few listed values is a
+        // dropdown of those values, not a number field that refuses the rest.
+        int64_t values[16];
+        char base[RECOMP_LAUNCHER_MOD_VALUE_MAX], unit[32];
+        const int count = psx_listed_values(option, values, 16, base, sizeof base, unit, sizeof unit);
+        if (count > 0) {
+            mod_option_control(base);
+            const long long current = std::strtoll(option.value, nullptr, 10);
+            char preview[64];
+            std::snprintf(preview, sizeof preview, "%lld%s%s", current, unit[0] ? " " : "", unit);
+            bool changed = false;
+            if (ImGui::BeginCombo("##listed", preview)) {
+                for (int i = 0; i < count; ++i) {
+                    char item[64];
+                    std::snprintf(item, sizeof item, "%lld%s%s", (long long)values[i], unit[0] ? " " : "", unit);
+                    const bool selected = values[i] == current;
+                    if (ImGui::Selectable(item, selected)) {
+                        std::snprintf(next, next_size, "%lld", (long long)values[i]);
+                        changed = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            return changed;
+        }
+    }
     mod_option_control(option.label);
 
     errno = 0;

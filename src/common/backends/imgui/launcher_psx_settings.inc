@@ -197,6 +197,28 @@ static const char* psx_option_card(LauncherModel* m, const RecompLauncherCModFea
     if (!strncmp(o.id,"video.pgxp_",11) && psx_has_pgxp_page(m)) return "PGXP tuning";
     return psx_option_group(o.id);
 }
+// ---- Settings sections (the sidebar) ----------------------------------------
+enum PsxSection { PSX_SEC_GENERAL, PSX_SEC_DISPLAY, PSX_SEC_PICTURE, PSX_SEC_PGXP, PSX_SEC_AUDIO,
+                  PSX_SEC_INPUT, PSX_SEC_REWIND, PSX_SEC_HOTKEYS, PSX_SEC_ADVANCED, PSX_SEC_COUNT };
+static const char* const kPsxSectionNames[PSX_SEC_COUNT]={
+    "General","Display","Picture","PGXP","Audio","Input","Rewind","Hotkeys","Advanced"};
+/* Rows the sidebar files somewhere other than the card the host's grouping
+ * gives them: the BIOS kernel switches are expert settings, and the input
+ * timing switch belongs with the rest of input. -1 keeps a row where it was. */
+static int psx_option_override(const char* id) {
+    if (!strcmp(id,"video.bios_hle") || !strcmp(id,"runtime.bios_hle_keep_intro")) return PSX_SEC_ADVANCED;
+    if (!strcmp(id,"video.low_latency_input")) return PSX_SEC_INPUT;
+    return -1;
+}
+/* The section a host heading's rows go to: by name, else the page's own. */
+static int psx_heading_section(const char* page, const std::string& heading) {
+    if (heading=="Rewind") return PSX_SEC_REWIND;
+    if (heading=="Automatic resolution") return PSX_SEC_DISPLAY;
+    if (heading=="Image filtering" || heading=="CRT filter") return PSX_SEC_PICTURE;
+    if (!strcmp(page,"general")) return PSX_SEC_GENERAL;
+    if (!strcmp(page,"pgxp")) return PSX_SEC_PGXP;
+    return PSX_SEC_PICTURE;
+}
 /* Draws (or, with draw false, counts) the rows of one page that belong to a
  * card (heading null) or to one heading. */
 static int psx_runtime_rows(LauncherModel* m, const char* page, const char* card,
@@ -209,6 +231,8 @@ static int psx_runtime_rows(LauncherModel* m, const char* page, const char* card
         RecompLauncherCModOption o{};
         if (!p->feature_option_get(p->ctx,f.package_id,f.id,i,&o)) continue;
         const bool headed=psx_option_headed(f,o);
+        // The sidebar draws a moved row in its new section only.
+        if (g_psx_rows_ruled && psx_option_override(o.id)>=0) continue;
         if (heading ? !headed || strcmp(o.group,heading) : headed || strcmp(psx_option_card(m,f,o),card)) continue;
         ++count;
         if (draw) draw_mod_feature_option(m,f,o);
@@ -230,17 +254,6 @@ static std::vector<std::string> psx_page_headings(LauncherModel* m, const char* 
             std::find(out.begin(),out.end(),o.group)==out.end()) out.push_back(o.group);
     }
     return out;
-}
-static void psx_heading_card(LauncherModel* m, const char* page, const std::string& heading) {
-    ImGui::PushID(page);
-    if (begin_panel(heading.c_str())) {
-        std::string upper=ui_text(heading.c_str());
-        for (char& c:upper) c=(char)std::toupper((unsigned char)c);
-        eyebrow_tracked(upper.c_str());
-        psx_runtime_rows(m,page,nullptr,heading.c_str());
-    }
-    end_panel();
-    ImGui::PopID();
 }
 static void psx_package_group(LauncherModel* m,const char* package) {
     const auto* p=m->mods;
@@ -275,62 +288,199 @@ static void draw_psx_picture_controls(LauncherModel* m) {
     psx_runtime_group(m,"display","Picture");
     if (!psx_has_pgxp_page(m)) psx_package_group(m,"psx.enhancement.pgxp");
 }
-static void psx_settings_card(LauncherModel* m,const LauncherTheme& th,const char* group) {
-    if (begin_panel(group)) {
-        if (!strcmp(group,"Display")) {
-            draw_display_controls(m,th);
-            if (psx_runtime_rows(m,"display",group,nullptr,false) &&
-                ImGui::CollapsingHeader("PGXP tuning",ImGuiTreeNodeFlags_DefaultOpen)) psx_runtime_group(m,"display",group);
-        } else if (!strcmp(group,"Image")) {
-            eyebrow("IMAGE QUALITY");
-            psx_package_group(m,"psx.enhancement.image-filtering");
-            psx_runtime_group(m,"display",group);
-        } else if (!strcmp(group,"Effects")) {
-            eyebrow("EFFECTS AND PRESENTATION");
-            psx_runtime_group(m,"display",group);
-            psx_package_group(m,"psx.enhancement.crt-filter");
-        } else if (!strcmp(group,"PGXP")) {
-            eyebrow("PGXP");
-            psx_runtime_group(m,"pgxp",group);
-            if (psx_runtime_rows(m,"display","PGXP tuning",nullptr,false) &&
-                ImGui::CollapsingHeader("PGXP tuning",ImGuiTreeNodeFlags_DefaultOpen)) psx_runtime_group(m,"display","PGXP tuning");
-        } else if (!strcmp(group,"PGXP CPU")) {
-            eyebrow("PGXP CPU AND CULLING");
-            psx_package_group(m,"psx.enhancement.pgxp");
-        } else {
-            if (!strcmp(group,"System")) draw_system_controls(m,th);
-            if (!strcmp(group,"Audio")) draw_audio_controls(m,th);
-            if (!strcmp(group,"Input")) { draw_input_controls(m,th); }
-            psx_runtime_group(m,"general",group);
-            if (!strcmp(group,"Audio")) psx_package_group(m,"psx.enhancement.enhanced-audio");
-            if (!strcmp(group,"System")) psx_package_group(m,"psx.feature.rewind");
-        }
+/* The rows the settings cards used to hold, without the card around them:
+ * the same building blocks, in the same order, so every row still appears. */
+static void psx_card_body(LauncherModel* m,const LauncherTheme& th,const char* group) {
+    if (!strcmp(group,"Display")) {
+        draw_display_controls(m,th);
+        if (psx_runtime_rows(m,"display",group,nullptr,false) &&
+            ImGui::CollapsingHeader("PGXP tuning",ImGuiTreeNodeFlags_DefaultOpen)) psx_runtime_group(m,"display",group);
+    } else if (!strcmp(group,"Image")) {
+        eyebrow("IMAGE QUALITY");
+        psx_package_group(m,"psx.enhancement.image-filtering");
+        psx_runtime_group(m,"display",group);
+    } else if (!strcmp(group,"Effects")) {
+        eyebrow("EFFECTS AND PRESENTATION");
+        psx_runtime_group(m,"display",group);
+        psx_package_group(m,"psx.enhancement.crt-filter");
+    } else if (!strcmp(group,"PGXP")) {
+        eyebrow("PGXP");
+        psx_runtime_group(m,"pgxp",group);
+        if (psx_runtime_rows(m,"display","PGXP tuning",nullptr,false) &&
+            ImGui::CollapsingHeader("PGXP tuning",ImGuiTreeNodeFlags_DefaultOpen)) psx_runtime_group(m,"display","PGXP tuning");
+    } else if (!strcmp(group,"PGXP CPU")) {
+        eyebrow("PGXP CPU AND CULLING");
+        psx_package_group(m,"psx.enhancement.pgxp");
+    } else {
+        if (!strcmp(group,"System")) draw_system_controls(m,th);
+        if (!strcmp(group,"Audio")) draw_audio_controls(m,th);
+        if (!strcmp(group,"Input")) draw_input_controls(m,th);
+        psx_runtime_group(m,"general",group);
+        if (!strcmp(group,"Audio")) psx_package_group(m,"psx.enhancement.enhanced-audio");
     }
-    end_panel();
 }
-enum { PSX_SETTINGS_GENERAL=0, PSX_SETTINGS_DISPLAY=1, PSX_SETTINGS_PGXP=2 };
-/* One Settings tab: its fixed cards, then a card for each heading the host
- * gives the page. Three columns on a wide page, two, or one. */
-static void draw_psx_settings_page(LauncherModel* m,const LauncherTheme& th,int page) {
-    static const char* const kCards[][3]={{"System","Audio","Input"},{"Display","Image","Effects"},{"PGXP","PGXP CPU",nullptr}};
-    static const char* const kPages[]={"general","display","pgxp"};
-    if (page<PSX_SETTINGS_GENERAL || page>PSX_SETTINGS_PGXP) return;
-    if (page==PSX_SETTINGS_DISPLAY) draw_psx_presets(m);
-    const float width=ImGui::GetContentRegionAvail().x;
-    const int columns=width>=px(1500)?3:width>=px(840)?2:1;
-    const auto headings=psx_page_headings(m,kPages[page]);
-    g_psx_compact_settings=true;
-    if (ImGui::BeginTable("psx_settings_groups",columns,ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn(); psx_settings_card(m,th,kCards[page][0]);
-        if (columns>1) ImGui::TableNextColumn();
-        psx_settings_card(m,th,kCards[page][1]);
-        if (kCards[page][2]) {
-            // With two columns the third card stacks under the second.
-            if (columns==3 || columns==1) ImGui::TableNextColumn();
-            psx_settings_card(m,th,kCards[page][2]);
-        }
-        for (const auto& heading:headings) { ImGui::TableNextColumn(); psx_heading_card(m,kPages[page],heading); }
-        ImGui::EndTable();
+static bool psx_package_present(LauncherModel* m,const char* package) {
+    const auto* p=m->mods;
+    if (!p || !p->feature_count || !p->feature_get) return false;
+    for (int i=0,n=p->feature_count(p->ctx);i<n;++i) {
+        RecompLauncherCModFeature f{};
+        if (p->feature_get(p->ctx,i,&f) && !strcmp(package,f.package_id)) return true;
     }
+    return false;
+}
+/* Draws (or counts) the moved rows that belong to one section. */
+static int psx_override_rows(LauncherModel* m,int section,bool draw=true) {
+    const auto* p=m->mods;
+    if (!p || !p->feature_count || !p->feature_get || !p->feature_option_get) return 0;
+    int count=0;
+    for (int i=0,n=p->feature_count(p->ctx);i<n;++i) {
+        RecompLauncherCModFeature f{};
+        if (!p->feature_get(p->ctx,i,&f) || strcmp(f.package_id,kPsxSettingsPackage)) continue;
+        for (int j=0;j<f.option_count;++j) {
+            RecompLauncherCModOption o{};
+            if (!p->feature_option_get(p->ctx,f.package_id,f.id,j,&o) || psx_option_override(o.id)!=section) continue;
+            ++count;
+            if (!draw) continue;
+            ImGui::PushID(f.id);
+            ImGui::BeginDisabled(!launcher_model_can_open_mods(m));
+            draw_mod_feature_option(m,f,o);
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+    }
+    return count;
+}
+/* Headings Picture draws beside the rows they belong with, rather than after
+ * everything else: filtering next to image quality, the CRT filter next to
+ * the other effects. */
+static bool psx_heading_inline(const std::string& heading) {
+    return heading=="Image filtering" || heading=="CRT filter";
+}
+/* The host's headings that land in one section, each under its own eyebrow
+ * (left out when it only repeats the section title). With `only`, just that
+ * heading; without it, every heading Picture does not place inline. */
+static int psx_section_headings(LauncherModel* m,int section,bool draw=true,const char* only=nullptr) {
+    static const char* const kPages[]={"general","display","pgxp"};
+    int count=0;
+    for (const char* page:kPages)
+        for (const auto& heading:psx_page_headings(m,page)) {
+            if (psx_heading_section(page,heading)!=section) continue;
+            if (only ? heading!=only : draw && psx_heading_inline(heading)) continue;
+            ++count;
+            if (!draw) continue;
+            ImGui::PushID(page); ImGui::PushID(heading.c_str());
+            std::string upper=ui_text(heading.c_str());
+            for (char& c:upper) c=(char)std::toupper((unsigned char)c);
+            eyebrow_tracked(upper.c_str());
+            psx_runtime_rows(m,page,nullptr,heading.c_str());
+            ImGui::PopID(); ImGui::PopID();
+        }
+    return count;
+}
+static bool psx_section_shown(LauncherModel* m,int section) {
+    RecompLauncherCModFeature f{};
+    switch (section) {
+    case PSX_SEC_PGXP: return psx_has_pgxp_page(m);
+    case PSX_SEC_PICTURE:
+        return psx_feature(m,kPsxSettingsPackage,"display",f) ||
+               psx_package_present(m,"psx.enhancement.image-filtering") ||
+               psx_package_present(m,"psx.enhancement.crt-filter");
+    case PSX_SEC_REWIND:
+        return psx_section_headings(m,section,false)>0 || psx_package_present(m,"psx.feature.rewind");
+    case PSX_SEC_ADVANCED:
+        return psx_override_rows(m,section,false)>0 || psx_section_headings(m,section,false)>0;
+    default: return true;
+    }
+}
+static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int section) {
+    switch (section) {
+    case PSX_SEC_GENERAL: psx_card_body(m,th,"System"); break;
+    case PSX_SEC_DISPLAY: draw_psx_presets(m); psx_card_body(m,th,"Display"); break;
+    case PSX_SEC_PICTURE:
+        psx_card_body(m,th,"Image");
+        psx_section_headings(m,section,true,"Image filtering");
+        psx_card_body(m,th,"Effects");
+        psx_section_headings(m,section,true,"CRT filter");
+        break;
+    case PSX_SEC_PGXP: psx_card_body(m,th,"PGXP"); psx_card_body(m,th,"PGXP CPU"); break;
+    case PSX_SEC_AUDIO: psx_card_body(m,th,"Audio"); break;
+    case PSX_SEC_INPUT: psx_card_body(m,th,"Input"); break;
+    case PSX_SEC_REWIND: psx_package_group(m,"psx.feature.rewind"); break;
+    case PSX_SEC_HOTKEYS: draw_hotkeys_controls(m,th); break;
+    default: break;
+    }
+    psx_section_headings(m,section);
+    psx_override_rows(m,section);
+}
+/* One sidebar entry: the whole row is the button; the selected one is filled
+ * and carries the accent tick the section eyebrows use. */
+static bool psx_nav_item(const char* label,bool selected,const LauncherTheme& th) {
+    const float h=px(38.0f);
+    const ImVec2 p=ImGui::GetCursorScreenPos();
+    const float w=ImGui::GetContentRegionAvail().x;
+    ImGui::PushID(label);
+    const bool clicked=ImGui::InvisibleButton("##section",ImVec2(w,h));
+    const bool hovered=ImGui::IsItemHovered();
+    ImDrawList* dl=ImGui::GetWindowDrawList();
+    const ImVec2 q(p.x+w,p.y+h);
+    if (selected) dl->AddRectFilled(p,q,imcol(th.control),px(th.radius_sm));
+    else if (hovered) dl->AddRectFilled(p,q,imcol(th.control_hovered,0.6f),px(th.radius_sm));
+    if (selected) dl->AddRectFilled(ImVec2(p.x,p.y+h*0.24f),ImVec2(p.x+px(3.0f),p.y+h*0.76f),imcol(th.accent),px(1.5f));
+    const char* text=ui_text(label);
+    dl->AddText(ImVec2(p.x+px(16.0f),p.y+(h-ImGui::GetTextLineHeight())*0.5f),
+                imcol(selected||hovered?th.text:th.text_muted),text);
+    ImGui::PopID();
+    return clicked;
+}
+/* Settings: a list of sections on the left, one column of rows on the right.
+ * Every visit opens on General, as the first tab did. */
+static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) {
+    static int section=PSX_SEC_GENERAL;
+    static int last_frame=-2;
+    const int frame=ImGui::GetFrameCount();
+    if (frame!=last_frame+1) section=PSX_SEC_GENERAL;
+    last_frame=frame;
+    bool shown[PSX_SEC_COUNT];
+    for (int i=0;i<PSX_SEC_COUNT;++i) shown[i]=psx_section_shown(m,i);
+    if (!shown[section]) section=PSX_SEC_GENERAL;
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg,ImVec4(0,0,0,0));
+    ImGui::BeginChild("psx_settings_nav",ImVec2(px(190.0f),0));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(ImGui::GetStyle().ItemSpacing.x,px(3.0f)));
+    for (int i=0;i<PSX_SEC_COUNT;++i) {
+        if (!shown[i]) continue;
+        if (psx_nav_item(kPsxSectionNames[i],i==section,th)) section=i;
+    }
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
+    ImGui::SameLine(0,px(th.spacing_lg));
+    // A thin rule between the list and the rows.
+    {
+        const ImVec2 p=ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x-px(th.spacing_lg)*0.5f,p.y),
+            ImVec2(p.x-px(th.spacing_lg)*0.5f,p.y+ImGui::GetContentRegionAvail().y),imcol(th.border,0.7f),1.0f);
+    }
+    ImGui::BeginChild("psx_settings_body",ImVec2(0,0));
+    ImGui::PushID(section);
+    // One column, never so wide that a label drifts far from its control.
+    const float column_w=std::min(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ScrollbarSize,px(760.0f));
+    ImGui::BeginChild("psx_settings_column",ImVec2(column_w,0),ImGuiChildFlags_AutoResizeY);
+    g_psx_compact_settings=true;
+    g_psx_rows_ruled=true;
+    g_psx_row_rule_next=false;
+    g_psx_section_has_content=false;
+    g_psx_section_title=nullptr;
+    std::string title=ui_text(kPsxSectionNames[section]);
+    for (char& c:title) c=(char)std::toupper((unsigned char)c);
+    eyebrow_tracked(title.c_str());
+    g_psx_section_title=kPsxSectionNames[section];
+    g_psx_section_has_content=false;
+    psx_section_body(m,th,section);
+    g_psx_section_title=nullptr;
+    g_psx_rows_ruled=false;
     g_psx_compact_settings=false;
+    ImGui::EndChild();
+    ImGui::PopID();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
