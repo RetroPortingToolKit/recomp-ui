@@ -511,6 +511,10 @@ void launcher_model_init(LauncherModel* m,
         m->zapper               = game->zapper != 0;
         /* 0 = unset (caller predates the field) -> assume 2 players. */
         m->player_count         = game->num_players ? clampi(game->num_players, 1, LNG_MAX_PLAYERS) : 2;
+        if (game->controller_types && game->controller_type_count > 0) {
+            m->controller_types = game->controller_types;
+            m->controller_type_count = clampi(game->controller_type_count, 1, LNG_PORT_TYPE_MAX);
+        }
         m->controller_port_mask = game->controller_port_mask & ((1u << LNG_MAX_PLAYERS) - 1u);
         m->fixed_controller     = game->fixed_controller;
         m->memcard_slots        = game->memcard_slots;
@@ -995,7 +999,14 @@ void launcher_model_init(LauncherModel* m,
     }
 
     // ---- gate pad_mode per player ----
-    if (m->pad_mode_supported) {
+    if (m->controller_types) {
+        for (int p = 0; p < m->player_count; ++p) {
+            LauncherPortType choices[LNG_PORT_TYPE_MAX];
+            int n = launcher_model_player_port_types(m, p, choices, LNG_PORT_TYPE_MAX);
+            if (n && launcher_model_port_type_index(m, p) < 0)
+                m->s.pad_mode[p] = choices[0].pad_mode;
+        }
+    } else if (m->pad_mode_supported) {
         const SystemProfile* pm_prof = (const SystemProfile*)m->profile;
         const ControllerSpec* pm_spec = pm_prof ? &pm_prof->controller : NULL;
         for (int p = 0; p < LNG_MAX_PLAYERS; ++p) {
@@ -5266,6 +5277,12 @@ int launcher_model_netplay_room_max_players(const LauncherModel* m,
 int launcher_model_visible_player_count(const LauncherModel* m) {
     if (!m) return 1;
     int n = m->player_count > 0 ? m->player_count : 1;
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const RecompLauncherCControllerType* type = &m->controller_types[i];
+        if ((type->ports & 1u) && type->mode == m->s.pad_mode[0] &&
+            type->player_limit > 0 && type->player_limit < n)
+            n = type->player_limit;
+    }
     /* A one-player title shows port 2 only while port 2 holds the mouse (a
      * saved pad + port 2 mouse layout); a mouse in port 1 adds no tab. */
     if (n==1 && m->has_native_mouse && m->s.player_src[1]==RECOMP_LAUNCHER_SRC_MOUSE) n=2;
@@ -6408,6 +6425,10 @@ static void locked_pad_mode_name(const LauncherModel* m, int mode,
 }
 
 int launcher_model_port_types(const LauncherModel* m, LauncherPortType* out, int max) {
+    return launcher_model_player_port_types(m, 0, out, max);
+}
+
+int launcher_model_player_port_types(const LauncherModel* m, int player, LauncherPortType* out, int max) {
     int n = 0;
     if (!m) return 0;
 #define LM_PORT_TYPE(pm, ptr, lbl, hlp) do {                                   \
@@ -6417,6 +6438,15 @@ int launcher_model_port_types(const LauncherModel* m, LauncherPortType* out, int
         }                                                                      \
         ++n;                                                                   \
     } while (0)
+    if (m->controller_types) {
+        if (player < 0 || player >= m->player_count) return 0;
+        for (int i = 0; i < m->controller_type_count; ++i) {
+            const RecompLauncherCControllerType* type = &m->controller_types[i];
+            if ((type->ports & (1u << player)) && type->label)
+                LM_PORT_TYPE(type->mode, 0, type->label, type->help);
+        }
+        return n;
+    }
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     const ControllerSpec* spec = prof ? &prof->controller : NULL;
     if (m->pad_mode_supported) {
@@ -6459,14 +6489,30 @@ int launcher_model_port_type_pointer(const LauncherModel* m, int player) {
     return 0;
 }
 
+int launcher_model_device_option_shown(const LauncherModel* m, int player,
+                                       const RecompLauncherCModOption* option) {
+    if (!m || !option || !option->device_option) return 0;
+    if (player < 0 || player >= LNG_MAX_PLAYERS) return 0;
+    const int pointer = launcher_model_port_type_pointer(m, player);
+    if (option->device_pointer) return pointer == option->device_pointer;
+    if (pointer) return 0;
+    return option->device_pad_mode == 0 ||
+           m->s.pad_mode[player] == option->device_pad_mode;
+}
+
 int launcher_model_port_type_index(const LauncherModel* m, int player) {
     LauncherPortType t[LNG_PORT_TYPE_MAX];
-    int n = launcher_model_port_types(m, t, LNG_PORT_TYPE_MAX);
+    int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
     if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
     const int ptr = launcher_model_port_type_pointer(m, player);
     if (ptr) {
         for (int i = 0; i < n; ++i) if (t[i].pointer == ptr) return i;
+        return -1;
+    }
+    if (m->controller_types) {
+        for (int i = 0; i < n; ++i)
+            if (t[i].pad_mode == m->s.pad_mode[player]) return i;
         return -1;
     }
     if (!m->pad_mode_supported) return -1;
@@ -6481,7 +6527,7 @@ int launcher_model_port_type_index(const LauncherModel* m, int player) {
 
 const char* launcher_model_port_type_label(const LauncherModel* m, int player) {
     LauncherPortType t[LNG_PORT_TYPE_MAX];
-    const int n = launcher_model_port_types(m, t, LNG_PORT_TYPE_MAX);
+    const int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
     const int i = launcher_model_port_type_index(m, player);
     return (i >= 0 && i < n && i < LNG_PORT_TYPE_MAX) ? t[i].label : "\xE2\x80\x94";
 }
@@ -6505,10 +6551,12 @@ int launcher_model_pointer_free_for(const LauncherModel* m, int player) {
 
 const char* launcher_model_port_type_unavailable(const LauncherModel* m, int player, int index) {
     LauncherPortType t[LNG_PORT_TYPE_MAX];
-    int n = launcher_model_port_types(m, t, LNG_PORT_TYPE_MAX);
+    int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
     if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
     if (index < 0 || index >= n) return "Not offered for this game.";
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
+    if (m->controller_types)
+        return player < launcher_model_visible_player_count(m) ? NULL : "This port is disabled.";
     if (t[index].pointer) {
         static char why[96];
         const int o = pointer_holder(m, player);
@@ -6537,9 +6585,14 @@ void launcher_model_choose_source(LauncherModel* m, int player, int kind,
 void launcher_model_set_port_type(LauncherModel* m, int player, int index) {
     LauncherPortType t[LNG_PORT_TYPE_MAX];
     if (!m || launcher_model_port_type_unavailable(m, player, index)) return;
-    launcher_model_port_types(m, t, LNG_PORT_TYPE_MAX);
+    launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
     const LauncherPortType e = t[index];
+    if (m->controller_types) {
+        m->s.pad_mode[player] = e.pad_mode;
+        m->player_tab = launcher_model_player_tab(m);
+        return;
+    }
     if (e.pointer) {
         /* The host mouse is the only input a pointer device has. */
         if (m->s.player_src[player] != e.pointer) {

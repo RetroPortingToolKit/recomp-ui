@@ -401,6 +401,7 @@ bool download_icon_button(const char* id, float side, bool enabled,
 }
 // g_th moved to external linkage above the anonymous namespace (see note).
 
+LauncherTexture g_type_art[LNG_PORT_TYPE_MAX];
 LauncherTexture g_boxart, g_pad, g_pad_analog, g_pad_digital, g_brand, g_memcard, g_fixed_controller;
 LauncherTexture g_source_boxart;
 std::string g_source_boxart_path;
@@ -4340,14 +4341,13 @@ static void draw_host_card_paths(LauncherModel* m, const LauncherTheme& th) {
         const char* labels[2];
         bool on[2];
         const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
+        const bool show_usage = !(m->profile && launcher_console_is_gamecube(m->profile->id));
         const RuiTabIcon icon = has_switch ? RuiTabIcon::StatusDot : RuiTabIcon::None;
         const RuiTabIcon icons[2] = { icon, icon };
         for (int slot = 0; slot < slots; ++slot) {
             snprintf(fallback[slot], sizeof(fallback[slot]), "%s %d", ui_text("Card"), slot + 1);
             labels[slot] = m->card_paths->slots[slot].label ? m->card_paths->slots[slot].label : fallback[slot];
-            // As the PlayStation tabs: the used count on the tab, and its dot
-            // saying whether the card is enabled (optional members only).
-            if (m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
+            if (show_usage && m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
                 snprintf(counted[slot], sizeof(counted[slot]), "%s \xC2\xB7 %d/%d", labels[slot],
                          m->host_card_info[slot].used, m->host_card_info[slot].capacity);
                 labels[slot] = counted[slot];
@@ -4909,7 +4909,7 @@ static void port_type_tooltip(const LauncherPortType& t, const char* why) {
 // Caller draws this row only when the Type has more than one entry.
 void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w) {
     LauncherPortType segs[LNG_PORT_TYPE_MAX];
-    int n = launcher_model_port_types(m, segs, LNG_PORT_TYPE_MAX);
+    int n = launcher_model_player_port_types(m, p, segs, LNG_PORT_TYPE_MAX);
     if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
     if (n <= 0) return;
     const int cur = launcher_model_port_type_index(m, p);
@@ -4952,10 +4952,19 @@ void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w
 // greyed with that entry.
 static void pad_mode_combo(LauncherModel* m, int p, float w) {
     LauncherPortType opts[LNG_PORT_TYPE_MAX];
-    int n = launcher_model_port_types(m, opts, LNG_PORT_TYPE_MAX);
+    int n = launcher_model_player_port_types(m, p, opts, LNG_PORT_TYPE_MAX);
     if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
     const int cur = launcher_model_port_type_index(m, p);
     const bool live = n > 1;
+    if (!live && m->controller_types && cur == 0) {
+        const auto at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
+        ImGui::GetWindowDrawList()->AddText(
+            ImVec2(at.x, at.y + ImGui::GetStyle().FramePadding.y),
+            ImGui::GetColorU32(ImGuiCol_Text), ui_text(opts[cur].label));
+        port_type_tooltip(opts[cur], nullptr);
+        return;
+    }
     ImGui::SetNextItemWidth(w);
     if (!live) ImGui::BeginDisabled();
     if (ImGui::BeginCombo("##padtype", ui_text(launcher_model_port_type_label(m, p)))) {
@@ -5277,6 +5286,11 @@ static int np_guess_local_seat(const LauncherModel* m) {
 // which has pad modes but a SINGLE pad image) always show the generic
 // g_pad. The swap only happens when the profile actually ships the pair.
 static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_seat) {
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const auto& type = m->controller_types[i];
+        if ((type.ports & (1u << pad_seat)) && type.mode == m->s.pad_mode[pad_seat] &&
+            g_type_art[i].id) return g_type_art[i];
+    }
     const SystemProfile* aprof = (const SystemProfile*)m->profile;
     const bool has_swap_art = aprof && aprof->controller.image_analog != nullptr;
     // The art follows the SELECTED mode. The Analog / D-Pad pair right
@@ -5340,7 +5354,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     // Type selector: only when there is a choice -- pad modes the player may
     // pick, or a pointer device the host offers. A title locked to one pad
     // type with no pointer device draws nothing.
-    if (launcher_model_port_types(m, nullptr, 0) > 1) {
+    if (launcher_model_player_port_types(m, p, nullptr, 0) > 1) {
         pad_mode_selector(m, th, p, cw);
         ImGui::Dummy(ImVec2(0, px(6)));
     }
@@ -5448,14 +5462,14 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     // Two lists side by side under their names: Type (the emulated device)
     // and Input (the physical device). A console without pad types or
     // pointer devices has the Input list alone.
-    const bool  show_type = launcher_model_port_types(m, nullptr, 0) > 0;
+    const bool  show_type = launcher_model_player_port_types(m, p, nullptr, 0) > 0;
     // A wide card gives the Type list room for its longest entry ("Auto
     // (DualShock)", "DualShock (Analog)"), up to half the controls; short
     // lists (Genesis 3-Button / 6-Button) keep the old 150.
     float type_need = 0.0f;
-    if (show_type && wide) {
+    if (show_type && (wide || m->controller_types)) {
         LauncherPortType types[LNG_PORT_TYPE_MAX];
-        int tn = launcher_model_port_types(m, types, LNG_PORT_TYPE_MAX);
+        int tn = launcher_model_player_port_types(m, p, types, LNG_PORT_TYPE_MAX);
         if (tn > LNG_PORT_TYPE_MAX) tn = LNG_PORT_TYPE_MAX;
         for (int i = 0; i < tn; ++i)
             type_need = std::max(type_need, ImGui::CalcTextSize(ui_text(types[i].label)).x);
@@ -5464,6 +5478,8 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
                      ImGui::GetStyle().WindowPadding.x * 2.0f;
     }
     const float type_w = !show_type ? 0.0f
+        : m->controller_types ? std::min((cw - gap) * 0.5f,
+              std::max(px(128.0f), type_need - ImGui::GetStyle().WindowPadding.x * 2.0f))
         : wide ? std::max(px(150.0f), std::min(type_need, (cw - gap) * 0.5f))
                : (cw - gap) * 0.4f;
     float src_w = show_type ? cw - gap - type_w : cw;
@@ -5495,8 +5511,10 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
             launcher_model_open_config(m, p);
         ImGui::SameLine(0, wide ? px(16.0f) : gap);
-        const bool on = p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0;
-        const char* st = ui_text(on ? "connected" : "not assigned");
+        const bool missing_pad = m->controller_types && m->s.player_src[p] == 2 && !m->player_pad_id[p];
+        const bool on = !missing_pad &&
+            (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
+        const char* st = ui_text(on ? "connected" : missing_pad ? "disconnected" : "not assigned");
         if (!wide) {
             // center the dot+label within the right half
             const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
@@ -5535,7 +5553,8 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
     for (int t = 0; t < n; ++t) {
         const int port = launcher_model_controller_port(m, t);
         ports[t] = port;
-        assigned[t] = launcher_model_fixed_controller(m, port) || m->s.player_src[port] != 0;
+        assigned[t] = launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
+            (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
     }
     const int was = launcher_model_player_tab(m);
     const int open = rui_player_tabs(n, was, assigned, ImGui::GetContentRegionAvail().x,
@@ -8285,6 +8304,52 @@ static void draw_kb_profile_notes(const LauncherTheme& th) {
 // ControllerSpec.buttons[]/button_count (launcher_system.h) so each system
 // renders its own real vocabulary (SNES: A/B/X/Y/L/R/...; PSX: Triangle/
 // Circle/Cross/Square/L1/L2/R1/R2/L3/R3/...) instead of a hardcoded SNES set.
+static void draw_mod_feature_option(LauncherModel* m,
+                                    const RecompLauncherCModFeature& feature,
+                                    const RecompLauncherCModOption& option);
+
+/* The seat's device configuration: every controller-device option
+ * (RecompLauncherCModOption.device_option) of an enabled feature whose Type
+ * is the seat's current Type, one card per option group, in the order the
+ * host lists them. Nothing at all for a pad seat of a host without such
+ * options, so every existing Configure page is unchanged. */
+static void draw_controller_device_options(LauncherModel* m, int p) {
+    const auto* mods = m->mods;
+    if (!mods || !mods->feature_count || !mods->feature_get ||
+        !mods->feature_option_get || !mods->feature_set_option) return;
+    struct Entry { RecompLauncherCModFeature feature; RecompLauncherCModOption option; };
+    std::vector<Entry> shown;
+    std::vector<std::string> groups;
+    for (int i = 0, n = mods->feature_count(mods->ctx); i < n; ++i) {
+        Entry e{};
+        if (!mods->feature_get(mods->ctx, i, &e.feature) || !e.feature.enabled) continue;
+        for (int j = 0; j < e.feature.option_count; ++j) {
+            if (!mods->feature_option_get(mods->ctx, e.feature.package_id, e.feature.id, j, &e.option) ||
+                !launcher_model_device_option_shown(m, p, &e.option)) continue;
+            if (std::find(groups.begin(), groups.end(), e.option.group) == groups.end())
+                groups.push_back(e.option.group);
+            shown.push_back(e);
+        }
+    }
+    for (const auto& group : groups) {
+        ImGui::PushID(group.c_str());
+        if (begin_panel("cfg_device", 0)) {
+            std::string upper = ui_text(group.empty() ? "Device" : group.c_str());
+            for (char& c : upper) c = (char)std::toupper((unsigned char)c);
+            eyebrow(upper.c_str());
+            ImGui::BeginDisabled(!launcher_model_can_open_mods(m));
+            for (const auto& e : shown) {
+                if (group != e.option.group) continue;
+                ImGui::PushID(e.feature.package_id); ImGui::PushID(e.feature.id);
+                draw_mod_feature_option(m, e.feature, e.option);
+                ImGui::PopID(); ImGui::PopID();
+            }
+            ImGui::EndDisabled();
+        } end_panel();
+        ImGui::PopID();
+    }
+}
+
 void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     if (host_input_available()) { draw_host_controller(m, th); return; }
     const int p = m->cfg_player;
@@ -8533,6 +8598,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                 launcher_model_set_deadzone(m, p, dz);
         }
     } end_panel();
+
+    draw_controller_device_options(m, p);
 
     // Pak for THIS controller port, so it's reachable from the Controller page
     // without going back to the dashboard. Literally the same picker and the
@@ -15706,8 +15773,8 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                 RecompLauncherCModOption option{};
                 if (!mods->feature_option_get(
                         mods->ctx, feature.package_id, feature.id,
-                        index, &option)) {
-                    continue;
+                        index, &option) || option.device_option) {
+                    continue;   /* device options live on the Controller page */
                 }
                 if (last_group != option.group) {
                     last_group = option.group;
@@ -18777,6 +18844,10 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     g_source_boxart_path.clear();
     if (m->fixed_controller && m->fixed_controller->image_path && m->fixed_controller->image_path[0])
         g_fixed_controller = launcher_texture_load(asset(m->fixed_controller->image_path).c_str());
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const char* image = m->controller_types[i].image_path;
+        if (image && *image) g_type_art[i] = launcher_texture_load(asset(image).c_str());
+    }
     // A cover the player fetched (the cover button) goes in front of it.
     if (cover_applies(m)) cover_show(m);
     // Controller art comes from the active SystemProfile's ControllerSpec —
@@ -19241,6 +19312,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_texture_free(&g_boxart);
     launcher_texture_free(&g_source_boxart);
     g_source_boxart_path.clear();
+    for (auto& tex : g_type_art) launcher_texture_free(&tex);
     launcher_texture_free(&g_fixed_controller);
     launcher_texture_free(&g_pad);
     launcher_texture_free(&g_pad_analog);

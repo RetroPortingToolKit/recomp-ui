@@ -588,6 +588,8 @@ typedef struct {
     // (PSX multitap may hide seats 5+).
     int         player_count;
     unsigned    controller_port_mask;
+    const RecompLauncherCControllerType* controller_types;
+    int controller_type_count;
     const RecompLauncherCFixedController* fixed_controller;
     // Memory-card slots the GAME uses (GameInfo.memcard_slots; 0 = profile
     // default). Read through launcher_model_memcard_slot_count().
@@ -1579,6 +1581,7 @@ typedef struct LauncherPortType {
 // Fill `out` (may be NULL) with up to `max` entries; returns the full count.
 // A title-locked pad type is ONE entry naming the locked device.
 int launcher_model_port_types(const LauncherModel* m, LauncherPortType* out, int max);
+int launcher_model_player_port_types(const LauncherModel* m, int player, LauncherPortType* out, int max);
 // Index of the seat's Type in that list; -1 when the stored value is not one.
 int launcher_model_port_type_index(const LauncherModel* m, int player);
 // The Type list's closed-box text for the seat ("—" when none matches).
@@ -1592,6 +1595,10 @@ void launcher_model_set_port_type(LauncherModel* m, int player, int index);
 // RECOMP_LAUNCHER_SRC_MOUSE/_GUNCON while the seat's Type is a pointer
 // device (Input Mouse or None); 0 for a pad type.
 int launcher_model_port_type_pointer(const LauncherModel* m, int player);
+// 1 when `option` is a controller-device option (device_option) for the
+// seat's current Type; 0 for an ordinary option or another Type's.
+int launcher_model_device_option_shown(const LauncherModel* m, int player,
+                                       const RecompLauncherCModOption* option);
 // 1 when the Input "Mouse" may be chosen for the seat; 0 while another
 // visible seat's pointer device already holds the host mouse.
 int launcher_model_pointer_free_for(const LauncherModel* m, int player);

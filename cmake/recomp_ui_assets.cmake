@@ -87,7 +87,9 @@ set(_RUI_CONSOLE_OPTIONAL_ASSETS_psp
     "${RUI_ASSETS}/consoles/psp/img/BOXART-NOTICE.md")
 set(_RUI_CONSOLE_ASSETS_saturn
     "${RUI_ASSETS}/consoles/saturn/img/pad_saturn.jpg")
-set(_RUI_CONSOLE_ASSETS_gamecube)
+set(_RUI_CONSOLE_ASSETS_gamecube
+    "${RUI_ASSETS}/consoles/gamecube/img/pad_gamecube.png"
+    "${RUI_ASSETS}/consoles/gamecube/img/GAMECUBE-PAD-NOTICE.txt")
 set(_RUI_CONSOLE_ASSETS_wii)
 # Xbox hosts supply their own licensed controller photo and title artwork.
 set(_RUI_CONSOLE_ASSETS_xbox)
