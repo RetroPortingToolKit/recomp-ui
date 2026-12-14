@@ -19,11 +19,13 @@
 #pragma once
 
 #include "imgui.h"
+#include "ui_motion.h"   // reduced motion holds the field still
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <vector>
 
 namespace ui_ambient {
@@ -36,7 +38,56 @@ struct Style {
     ImVec4 mote = ImVec4(1, 1, 1, 1);         // motes (pollen, dust, embers, snow)
     ImVec4 glow = ImVec4(1, 0.9f, 0.4f, 1);   // fireflies and sparks
     ImVec4 beam = ImVec4(1, 0.95f, 0.8f, 1);  // light shafts
+    // The canopy's hour: -1 follows the local clock, 0..24 holds that hour.
+    float hour = -1.0f;
 };
+
+// The light through the canopy at an hour of the day: how strong the shafts
+// are, which way they lean (the sun crossing from east to west), their tint,
+// and how many fireflies are out.
+struct Daylight { float beam, lean, flies, motes; ImVec4 tint; };
+
+inline Daylight daylight_at(float h) {
+    struct Key { float h; Daylight d; };
+    static const Key keys[] = {
+        {0.0f,  {0.12f,  0.00f, 1.00f, 0.60f, ImVec4(0.72f, 0.82f, 1.00f, 1)}},   // night: moonlight
+        {5.5f,  {0.22f,  0.30f, 0.80f, 0.75f, ImVec4(0.88f, 0.84f, 1.00f, 1)}},   // before dawn
+        {7.0f,  {0.85f,  0.50f, 0.25f, 1.00f, ImVec4(1.00f, 0.80f, 0.52f, 1)}},   // dawn: low gold
+        {10.0f, {0.95f,  0.30f, 0.15f, 0.95f, ImVec4(1.00f, 0.95f, 0.80f, 1)}},   // morning
+        {13.0f, {1.00f,  0.05f, 0.10f, 0.85f, ImVec4(1.00f, 1.00f, 0.95f, 1)}},   // noon: high, pale
+        {16.5f, {0.95f, -0.30f, 0.20f, 0.95f, ImVec4(1.00f, 0.90f, 0.70f, 1)}},   // afternoon
+        {19.0f, {0.70f, -0.50f, 0.70f, 1.00f, ImVec4(1.00f, 0.62f, 0.42f, 1)}},   // dusk: amber
+        {21.0f, {0.25f, -0.20f, 1.00f, 0.80f, ImVec4(0.80f, 0.80f, 1.00f, 1)}},   // evening
+        {24.0f, {0.12f,  0.00f, 1.00f, 0.60f, ImVec4(0.72f, 0.82f, 1.00f, 1)}},
+    };
+    h = std::fmod(std::fmod(h, 24.0f) + 24.0f, 24.0f);
+    int i = 0;
+    while (i < 7 && h >= keys[i + 1].h) ++i;
+    const Key &a = keys[i], &b = keys[i + 1];
+    float u = (h - a.h) / (b.h - a.h);
+    u = u * u * (3.0f - 2.0f * u);
+    auto mix = [u](float x, float y) { return x + (y - x) * u; };
+    Daylight d;
+    d.beam = mix(a.d.beam, b.d.beam);
+    d.lean = mix(a.d.lean, b.d.lean);
+    d.flies = mix(a.d.flies, b.d.flies);
+    d.motes = mix(a.d.motes, b.d.motes);
+    d.tint = ImVec4(mix(a.d.tint.x, b.d.tint.x), mix(a.d.tint.y, b.d.tint.y),
+                    mix(a.d.tint.z, b.d.tint.z), 1.0f);
+    return d;
+}
+
+// The local time of day as a fraction of hours (14.5 = 2:30 pm).
+inline float local_hour() {
+    const std::time_t now = std::time(nullptr);
+    std::tm t{};
+#if defined(_WIN32)
+    localtime_s(&t, &now);
+#else
+    localtime_r(&now, &t);
+#endif
+    return (float)t.tm_hour + (float)t.tm_min / 60.0f + (float)t.tm_sec / 3600.0f;
+}
 
 inline Preset preset_from_name(const char *name) {
     if (!name || !*name) return Preset::Motes;
@@ -104,12 +155,35 @@ public:
         dt = std::clamp(dt, 0.0f, 0.05f);
         const bool resized = std::fabs(size.x - size_.x) > 1.0f || std::fabs(size.y - size_.y) > 1.0f;
         if (style.preset != style_.preset || std::fabs(style.density - style_.density) > 0.01f ||
-            resized || !seeded_) {
+            !seeded_) {
             origin_ = origin; size_ = size; style_ = style;
             seed();
+        } else if (resized || origin.x != origin_.x || origin.y != origin_.y) {
+            // A resize (or a window dragged while sizing): every mote and
+            // firefly keeps its place relative to the window, rather than the
+            // whole scene being thrown again.
+            const float sx = size.x / std::max(size_.x, 1.0f), sy = size.y / std::max(size_.y, 1.0f);
+            auto remap = [&](ImVec2 &p) {
+                p = ImVec2(origin.x + (p.x - origin_.x) * sx, origin.y + (p.y - origin_.y) * sy);
+            };
+            for (Mote &m : motes_) remap(m.p);
+            for (Fly &f : flies_) remap(f.p);
+            for (Spark &sp : sparks_) remap(sp.p);
+            for (Ripple &r : ripples_) remap(r.at);
+            scale_ = std::max(0.6f, std::min(size.x, size.y) / 720.0f);
         }
         origin_ = origin; size_ = size; style_ = style;
         if (style.preset == Preset::None) return;
+        // The hour: re-read the clock every few seconds.
+        clock_check_ -= dt;
+        if (clock_check_ <= 0.0f || style.hour >= 0.0f) {
+            hour_ = style.hour >= 0.0f ? style.hour : local_hour();
+            clock_check_ = 5.0f;
+        }
+        day_ = style.preset == Preset::Canopy ? daylight_at(hour_)
+                                              : Daylight{1.0f, 0.0f, 1.0f, 1.0f, ImVec4(1, 1, 1, 1)};
+        // Reduced motion: the scene holds still, a painting of this moment.
+        if (ui_motion::reduced()) return;
         time_ += dt;
         scale_ = std::max(0.6f, std::min(size.x, size.y) / 720.0f);
 
@@ -159,7 +233,7 @@ public:
 
     // A click: a ring of air pushes the motes outward.
     void ripple(ImVec2 at, float strength = 1.0f) {
-        if (style_.preset == Preset::None) return;
+        if (style_.preset == Preset::None || ui_motion::reduced()) return;
         ripples_.push_back(Ripple{at, 0.0f, strength});
         const float reach = 170.0f * scale_ * std::sqrt(strength);
         for (Mote &m : motes_) {
@@ -173,7 +247,7 @@ public:
 
     // A burst of sparks, for a moment worth marking.
     void burst(ImVec2 at, int count, float speed = 1.0f) {
-        if (style_.preset == Preset::None) return;
+        if (style_.preset == Preset::None || ui_motion::reduced()) return;
         for (int i = 0; i < count; ++i) {
             const float a = rnd() * 6.2831853f, s = (60.0f + rnd() * 140.0f) * scale_ * speed;
             Spark sp;
@@ -223,6 +297,8 @@ private:
     float pointer_speed_ = 0.0f, rest_ = 0.0f;
     ImVec2 attract_{0, 0};
     float attract_w_ = 0.0f;
+    float hour_ = 12.0f, clock_check_ = 0.0f;
+    Daylight day_{1.0f, 0.0f, 1.0f, 1.0f, ImVec4(1, 1, 1, 1)};
 
     float rnd() {
         rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5;
@@ -266,7 +342,8 @@ private:
             m.twinkle = 0.4f + rnd() * 1.4f;
             motes_.push_back(m);
         }
-        const int nf = (int)std::round(pr.flies * style_.density);
+        // Enough fireflies for the darkest hour; daylight shows fewer.
+        const int nf = (int)std::round(pr.flies * style_.density * 1.5f);
         for (int i = 0; i < nf; ++i) {
             Fly f;
             f.p = ImVec2(origin_.x + rnd() * size_.x, origin_.y + size_.y * (0.25f + 0.7f * rnd()));
@@ -302,11 +379,11 @@ private:
             const float breathe = 0.5f + 0.5f * noise_(i * 3.1f, time_ * 0.05f, 0.5f) * 1.6f;
             Beam b;
             b.x_top = origin_.x + W * kX[i];
-            b.lean = 0.32f + sway;   // horizontal run per unit of drop
+            b.lean = day_.lean + sway;   // horizontal run per unit of drop: the sun's angle
             b.w_top = W * kW[i] * 0.45f;
             b.w_bottom = W * kW[i] * 1.6f;
             b.reach = H * (0.75f + 0.2f * (i & 1));
-            b.strength = std::clamp(breathe, 0.15f, 1.0f);
+            b.strength = std::clamp(breathe, 0.15f, 1.0f) * day_.beam;
             out[n++] = b;
         }
         return n;
@@ -466,8 +543,10 @@ private:
             const float top_a[4] = {0.0f, a, a, 0.0f};
             dl->PrimReserve(18, 8);
             const ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
-            for (int k = 0; k < 4; ++k) dl->PrimWriteVtx(ImVec2(xs0[k], y0), uv, rgba(style_.beam, top_a[k]));
-            for (int k = 0; k < 4; ++k) dl->PrimWriteVtx(ImVec2(xs1[k], y1), uv, rgba(style_.beam, 0.0f));
+            const ImVec4 c(style_.beam.x * day_.tint.x, style_.beam.y * day_.tint.y,
+                           style_.beam.z * day_.tint.z, style_.beam.w);
+            for (int k = 0; k < 4; ++k) dl->PrimWriteVtx(ImVec2(xs0[k], y0), uv, rgba(c, top_a[k]));
+            for (int k = 0; k < 4; ++k) dl->PrimWriteVtx(ImVec2(xs1[k], y1), uv, rgba(c, 0.0f));
             for (int k = 0; k < 3; ++k) {
                 const ImDrawIdx t0 = (ImDrawIdx)(base + k), t1 = (ImDrawIdx)(base + k + 1);
                 const ImDrawIdx b0 = (ImDrawIdx)(base + 4 + k), b1 = (ImDrawIdx)(base + 4 + k + 1);
@@ -483,7 +562,7 @@ private:
             if (m.depth < depth_lo || m.depth >= depth_hi) continue;
             const float tw = 0.55f + 0.45f * std::sin(time_ * m.twinkle + m.phase);
             const float lit = light_at(m.p);
-            const float a = pr.alpha * (0.35f + 0.65f * m.depth) * tw * (1.0f + 2.2f * lit) * alpha;
+            const float a = pr.alpha * day_.motes * (0.35f + 0.65f * m.depth) * tw * (1.0f + 2.2f * lit) * alpha;
             const float r = m.size * scale_ * (0.7f + 0.6f * m.depth) * (1.0f + 0.35f * lit);
             if (a <= 0.01f) continue;
             if (r > 1.6f || lit > 0.2f)
@@ -503,9 +582,14 @@ private:
     }
 
     void draw_flies(ImDrawList *dl, bool front, float alpha) const {
-        for (const Fly &f : flies_) {
+        // Daylight decides how many are out: the first `out` of them, the
+        // last one fading in or out with the hour.
+        const float out = day_.flies * (float)flies_.size() / 1.5f;
+        for (size_t i = 0; i < flies_.size(); ++i) {
+            const Fly &f = flies_[i];
             if (f.front != front) continue;
-            const float b = fly_brightness(f) * alpha;
+            const float present = std::clamp(out - (float)i, 0.0f, 1.0f);
+            const float b = fly_brightness(f) * alpha * present;
             if (b <= 0.01f) continue;
             const float s = scale_ * (0.7f + 0.5f * f.depth);
             glow_disc(dl, f.p, 30.0f * s, rgba(style_.glow, 0.13f * b), rgba(style_.glow, 0.0f), 20);

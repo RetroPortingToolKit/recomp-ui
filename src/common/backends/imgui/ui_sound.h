@@ -67,26 +67,39 @@ inline Palette palette_from_name(const char *name) {
 class Engine {
 public:
     // Opens the stream on first use; later calls only change palette/volume.
+    // Call it from one thread (the UI's); cue() may come from any.
     bool open(Palette palette, float volume) {
-        std::lock_guard<std::mutex> lk(mu_);
-        palette_ = palette;
-        volume_ = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
-        if (opened_ || failed_) return opened_;
-        if (palette_ == Palette::None) return false;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            palette_ = palette;
+            volume_ = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
+            if (opened_ || failed_) return opened_;
+            if (palette_ == Palette::None) return false;
+        }
+        // SDL is called without our lock held: SDL runs the audio callback
+        // under its own lock, and the callback takes ours, so holding ours
+        // across SDL calls could deadlock the two threads. The device starts
+        // paused in both SDL 2 and 3, so the room is ready before it runs.
 #if SDL_MAJOR_VERSION >= 3
-        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { failed_ = true; return false; }
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { std::lock_guard<std::mutex> lk(mu_); failed_ = true; return false; }
         SDL_AudioSpec spec;
         SDL_zero(spec);
         spec.format = SDL_AUDIO_F32;
         spec.channels = 2;
         spec.freq = 48000;
-        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
-                                            &Engine::sdl3_callback, this);
-        if (!stream_) { failed_ = true; return false; }
-        rate_ = 48000.0f;
-        SDL_ResumeAudioStreamDevice(stream_);
+        SDL_AudioStream *stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                                            &Engine::sdl3_callback, this);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!stream) { failed_ = true; return false; }
+            stream_ = stream;
+            rate_ = 48000.0f;
+            reverb_init();
+            opened_ = true;
+        }
+        SDL_ResumeAudioStreamDevice(stream);
 #else
-        if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { failed_ = true; return false; }
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { std::lock_guard<std::mutex> lk(mu_); failed_ = true; return false; }
         SDL_AudioSpec want, have;
         SDL_zero(want);
         want.freq = 48000;
@@ -95,13 +108,17 @@ public:
         want.samples = 512;
         want.callback = &Engine::sdl2_callback;
         want.userdata = this;
-        device_ = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-        if (!device_) { failed_ = true; return false; }
-        rate_ = (float)have.freq;
-        SDL_PauseAudioDevice(device_, 0);
+        const SDL_AudioDeviceID device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!device) { failed_ = true; return false; }
+            device_ = device;
+            rate_ = (float)have.freq;
+            reverb_init();
+            opened_ = true;
+        }
+        SDL_PauseAudioDevice(device, 0);
 #endif
-        reverb_init();
-        opened_ = true;
         return true;
     }
 
@@ -295,7 +312,7 @@ private:
             const float cutoff = v.from * std::pow(v.to / v.from, u);
             const float k = 1.0f - std::exp(-two_pi * cutoff / rate_);
             v.lp += (noise(v) - v.lp) * k;
-            v.lp2 += (v.lp - v.lp2) * k;
+            v.lp2 += (v.lp - v.lp2) * k;   // noise keeps these away from denormals
             const float env = std::sin(3.14159265f * std::min(u, 1.0f));
             return v.lp2 * env * env * v.amp * 2.2f;
         }
@@ -319,7 +336,10 @@ private:
     float comb(int i, float in) {
         std::vector<float> &b = comb_[i];
         const float out = b[comb_pos_[i]];
-        b[comb_pos_[i]] = in + out * 0.46f;
+        // Flush the tail to zero: decaying feedback would otherwise sink into
+        // denormal floats, which x86 handles slowly, on the audio thread.
+        const float next = in + out * 0.46f;
+        b[comb_pos_[i]] = std::fabs(next) < 1e-12f ? 0.0f : next;
         if (++comb_pos_[i] >= b.size()) comb_pos_[i] = 0;
         return out;
     }
@@ -327,12 +347,17 @@ private:
         std::vector<float> &b = ap_[i];
         const float buf = b[ap_pos_[i]];
         const float out = -in + buf;
-        b[ap_pos_[i]] = in + buf * 0.5f;
+        const float next = in + buf * 0.5f;
+        b[ap_pos_[i]] = std::fabs(next) < 1e-12f ? 0.0f : next;
         if (++ap_pos_[i] >= b.size()) ap_pos_[i] = 0;
         return out;
     }
 
     void render_locked(float *out, int frames) {
+        if (!opened_ || comb_[0].empty() || ap_[0].empty()) {   // not ready: silence
+            std::memset(out, 0, sizeof(float) * 2 * (size_t)(frames > 0 ? frames : 0));
+            return;
+        }
         const float dt = 1.0f / rate_;
         const float master = volume_ * 0.9f;
         for (int n = 0; n < frames; ++n) {

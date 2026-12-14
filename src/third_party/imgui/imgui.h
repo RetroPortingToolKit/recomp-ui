@@ -567,6 +567,12 @@ namespace ImGui
     // active this frame (a press, a click into a field), else 0.
     IMGUI_API void          RecompUiState(ImGuiID* hovered, ImGuiID* nav, bool* nav_visible, float* nav_y, ImGuiID* activated);
 #define IMGUI_HAS_RECOMP_UI_STATE 1
+    // recomp-ui: where the keyboard/gamepad focus is, in screen space, while
+    // its cursor shows, with the clip rectangle of its window. A host that
+    // draws its own (gliding) focus ring reads this and sets the NavCursor
+    // colour to transparent. False when there is no visible focus.
+    IMGUI_API bool          RecompNavRect(ImVec2* min, ImVec2* max, ImVec2* clip_min, ImVec2* clip_max);
+#define IMGUI_HAS_RECOMP_NAV_RECT 1
     IMGUI_API bool          SmallButton(const char* label);                                 // button with (FramePadding.y == 0) to easily embed within text
     IMGUI_API bool          InvisibleButton(const char* str_id, const ImVec2& size, ImGuiButtonFlags flags = 0); // flexible button behavior without the visuals, frequently useful to build custom behaviors using the public api (along with IsItemActive, IsItemHovered, etc.)
     IMGUI_API bool          ArrowButton(const char* str_id, ImGuiDir dir);                  // square button with an arrow shape

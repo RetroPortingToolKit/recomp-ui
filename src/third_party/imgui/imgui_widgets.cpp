@@ -185,13 +185,18 @@ static ImU32 RecompEasedFrameColor(ImGuiID id, ImGuiCol idle_col, ImGuiCol hover
 // frames. Notches add up from the destination, not from where the scroll is
 // mid-glide, so a fast flick still travels the full distance. A glide is
 // dropped the moment anything else moves that window.
-struct RecompScrollGlide { ImGuiID Window; float Target; float Applied; };
+struct RecompScrollGlide { ImGuiContext* Ctx; ImGuiID Window; float Target; float Applied; };
 static ImVector<RecompScrollGlide> GRecompScrollGlides;
 
 void ImGui::RecompUiState(ImGuiID* hovered, ImGuiID* nav, bool* nav_visible, float* nav_y, ImGuiID* activated)
 {
     ImGuiContext& g = *GImGui;
-    if (hovered) *hovered = g.HoveredIdIsDisabled ? 0 : g.HoveredId;
+    // Scrollbars are not items to announce: no hover note, no press.
+    auto is_scrollbar = [&](ImGuiWindow* w, ImGuiID id) {
+        return w && id && (id == GetWindowScrollbarID(w, ImGuiAxis_X) || id == GetWindowScrollbarID(w, ImGuiAxis_Y));
+    };
+    if (hovered)
+        *hovered = (g.HoveredIdIsDisabled || is_scrollbar(g.HoveredWindow, g.HoveredId)) ? 0 : g.HoveredId;
     if (nav) *nav = g.NavId;
     if (nav_visible) *nav_visible = g.NavCursorVisible && g.NavId != 0;
     if (nav_y)
@@ -199,11 +204,29 @@ void ImGui::RecompUiState(ImGuiID* hovered, ImGuiID* nav, bool* nav_visible, flo
         *nav_y = -1.0f;
         if (g.NavWindow && g.NavId)
         {
-            const ImRect& r = g.NavWindow->NavRectRel[g.NavLayer];
-            *nav_y = g.NavWindow->Pos.y - g.NavWindow->Scroll.y + (r.Min.y + r.Max.y) * 0.5f;
+            const ImRect r = WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[g.NavLayer]);
+            *nav_y = (r.Min.y + r.Max.y) * 0.5f;
         }
     }
-    if (activated) *activated = (g.ActiveIdIsJustActivated && g.ActiveId) ? g.ActiveId : 0;
+    if (activated)
+        *activated = (g.ActiveIdIsJustActivated && g.ActiveId && !is_scrollbar(g.ActiveIdWindow, g.ActiveId))
+                         ? g.ActiveId : 0;
+}
+
+bool ImGui::RecompNavRect(ImVec2* min, ImVec2* max, ImVec2* clip_min, ImVec2* clip_max)
+{
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* window = g.NavWindow;
+    if (!window || !g.NavId || !g.NavCursorVisible || !g.NavIdIsAlive || window->Hidden)
+        return false;
+    // NavRectRel is refreshed from the focused item's box each frame it is
+    // submitted, so it follows scrolling.
+    const ImRect r = WindowRectRelToAbs(window, window->NavRectRel[g.NavLayer]);
+    if (min) *min = r.Min;
+    if (max) *max = r.Max;
+    if (clip_min) *clip_min = window->InnerClipRect.Min;
+    if (clip_max) *clip_max = window->InnerClipRect.Max;
+    return r.Max.x > r.Min.x && r.Max.y > r.Min.y;
 }
 
 void ImGui::RecompSmoothWheelScroll()
@@ -219,12 +242,13 @@ void ImGui::RecompSmoothWheelScroll()
             const float step = w->ScrollTarget.y - w->Scroll.y;
             RecompScrollGlide* glide = NULL;
             for (RecompScrollGlide& gl : GRecompScrollGlides)
-                if (gl.Window == w->ID) { glide = &gl; break; }
+                if (gl.Ctx == &g && gl.Window == w->ID) { glide = &gl; break; }
             float base = w->Scroll.y;
             if (glide && ImFabs(w->Scroll.y - glide->Applied) <= 1.5f)
                 base = glide->Target;
             const float target = ImClamp(base + step, 0.0f, w->ScrollMax.y);
             if (!glide) { GRecompScrollGlides.push_back(RecompScrollGlide()); glide = &GRecompScrollGlides.back(); }
+            glide->Ctx = &g;
             glide->Window = w->ID;
             glide->Target = target;
             glide->Applied = w->Scroll.y;
@@ -234,6 +258,9 @@ void ImGui::RecompSmoothWheelScroll()
     for (int n = 0; n < GRecompScrollGlides.Size; )
     {
         RecompScrollGlide& gl = GRecompScrollGlides[n];
+        // Each ImGui context (the launcher, the in-game menu) has its own
+        // windows; a glide belongs to the context that started it.
+        if (gl.Ctx != &g) { n++; continue; }
         ImGuiWindow* w = FindWindowByID(gl.Window);
         const bool gone = !w || !w->WasActive;
         const bool taken = !gone && (w->ScrollTarget.y != FLT_MAX || ImFabs(w->Scroll.y - gl.Applied) > 1.5f);

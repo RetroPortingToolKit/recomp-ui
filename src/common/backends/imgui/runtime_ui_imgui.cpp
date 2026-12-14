@@ -653,6 +653,9 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         (ui->config.presentation_flags &
          RECOMP_RUNTIME_UI_PRESENTATION_TOUCH_FRIENDLY) != 0;
 
+    // Reduced motion (the title's [ambient] motion, or the OS's switch): fades
+    // and slides land at once and the background holds still.
+    ui_motion::set_reduced(launcher_reduced_motion() != 0);
     // Opening: the backdrop dims in and the panel fades up into place. A gap in
     // frames (or a quarter second) since the menu was last drawn is an open.
     static int last_frame = -100;
@@ -704,6 +707,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         s.mote = col(mote);
         s.glow = col(glow);
         s.beam = col(beam);
+        s.hour = a->hour;
         ui_ambient::Field &field = ui_ambient::menu_field();
         const ImVec2 pointer = ImGui::IsMousePosValid() ? io.MousePos : ImVec2(-FLT_MAX, -FLT_MAX);
         field.step(ImVec2(0.0f, 0.0f), display, s, pointer, io.DeltaTime);

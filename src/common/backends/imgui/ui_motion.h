@@ -25,6 +25,13 @@ constexpr float kMed   = 16.0f;   // selection slides, page fades (~190 ms)
 constexpr float kSlow  = 10.0f;   // backdrops (~300 ms)
 
 inline bool& busy_slot() { static bool busy = false; return busy; }
+
+// Reduced motion (accessibility): fades and slides land at once, and the
+// living background holds still. Set by the host each frame from the player's
+// choice and the OS's "show animations" switch.
+inline bool& reduced_slot() { static bool reduced = false; return reduced; }
+inline void set_reduced(bool reduced) { reduced_slot() = reduced; }
+inline bool reduced() { return reduced_slot(); }
 inline bool& was_busy_slot() { static bool busy = false; return busy; }
 
 // Something is still moving this frame.
@@ -58,6 +65,7 @@ inline float dt() {
 // One step of an exponential approach. eps is the distance at which the value
 // snaps onto its target (0.002 suits 0..1 values, 0.5 suits pixels).
 inline float approach(float current, float target, float rate, float eps = 0.002f) {
+    if (reduced()) return target;
     const float k = 1.0f - std::exp(-rate * dt());
     const float next = current + (target - current) * k;
     if (std::fabs(target - next) <= eps) return target;
@@ -120,7 +128,7 @@ inline ImU32 with_alpha(ImU32 c, float a) {
 // the public API; with an ImGui that lacks it, the wheel scrolls as before.
 inline void smooth_wheel_scroll() {
 #if defined(IMGUI_HAS_RECOMP_SMOOTH_SCROLL)
-    ImGui::RecompSmoothWheelScroll();
+    if (!reduced()) ImGui::RecompSmoothWheelScroll();
 #endif
 }
 

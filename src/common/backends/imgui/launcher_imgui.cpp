@@ -1640,6 +1640,7 @@ static ui_ambient::Style ambient_style(const LauncherTheme& th) {
     s.mote = v4((a->set_mask & LAUNCHER_AMBIENT_MOTE) ? a->mote : th.text);
     s.glow = v4((a->set_mask & LAUNCHER_AMBIENT_GLOW) ? a->glow : th.accent2);
     s.beam = v4((a->set_mask & LAUNCHER_AMBIENT_BEAM) ? a->beam : th.text);
+    s.hour = a->hour;
     return s;
 }
 
@@ -1790,6 +1791,11 @@ static void apply_theme_style(const LauncherTheme& th) {
     // 1.90.x) calls the same slot NavHighlight.
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19140
     style.Colors[ImGuiCol_NavCursor]       = col(th.focus_ring);
+#if defined(IMGUI_HAS_RECOMP_NAV_RECT)
+    // The launcher draws one focus ring that glides from item to item
+    // (draw_focus_ring); ImGui's own per-item ring stays hidden.
+    style.Colors[ImGuiCol_NavCursor].w = 0.0f;
+#endif
 #else
     style.Colors[ImGuiCol_NavHighlight]    = col(th.focus_ring);
 #endif
@@ -1941,7 +1947,8 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     const float press = ui_motion::fade(item + 1, enabled && act && hov, 40.0f);
     const float now = (float)ImGui::GetTime();
     // At rest a ready button breathes, slowly; pointed at, the fireflies come.
-    const float breathe = enabled ? 0.18f * (0.5f + 0.5f * std::sin(now * 1.7f)) * (1.0f - lift) : 0.0f;
+    const bool still = ui_motion::reduced();
+    const float breathe = enabled && !still ? 0.18f * (0.5f + 0.5f * std::sin(now * 1.7f)) * (1.0f - lift) : 0.0f;
     if (enabled && (hov || foc))
         ui_ambient::launcher_field().attract(ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f));
     if (enabled) glow_rect(dl, mn, mx, r, th.accent, 1.0f + 0.6f * lift + breathe, 6);
@@ -1949,10 +1956,11 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     LngColor bot = enabled ? th.accent_dim : th.panel;
     grad_rect(dl, mn, mx, r, top, bot);
     // Now and then a glint of light crosses the face.
-    if (enabled) {
+    if (enabled && !still) {
         const float period = 7.0f, sweep = 0.9f;
         const float t = std::fmod(now + 2.0f, period) / sweep;
         if (t < 1.0f) {
+            ui_motion::mark_busy();   // a smooth glint, even when nothing else moves
             const float w = mx.x - mn.x, band = std::max(px(18.0f), w * 0.12f);
             const float x = mn.x - band + (w + band * 2.0f) * (t * t * (3.0f - 2.0f * t));
             const float skew = (mx.y - mn.y) * 0.45f;
@@ -1983,10 +1991,12 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
                 r, 0, px(1.0f));  // crisp edge
     // InvisibleButton draws no nav highlight itself — paint the cyan focus ring
     // when nav-focused so the CTA reads as selectable via controller/keyboard.
+#if !defined(IMGUI_HAS_RECOMP_NAV_RECT)   // else the gliding ring covers it
     if (foc) {
         ImVec2 om = ImVec2(mn.x - px(2), mn.y - px(2)), ox = ImVec2(mx.x + px(2), mx.y + px(2));
         dl->AddRect(om, ox, imcol(th.focus_ring), r + px(2), 0, px(th.focus_ring_width));
     }
+#endif
 
     // centered "▶ label"
     float th_h = ImGui::GetTextLineHeight();
@@ -14392,6 +14402,39 @@ static ImVec2 s_launch_fx_at(0, 0);
 static const double kLaunchFxSeconds = 1.05;
 static int s_play_cue_frame = -1;   // PLAY's swell replaces the usual select cue
 
+/* The keyboard/gamepad focus ring: one ring that glides from item to item,
+ * as the settings pill does, and fades in when a pad or the arrow keys take
+ * over (and out when the mouse does). A soft halo sits under the line. */
+static void draw_focus_ring(const LauncherTheme& th) {
+#if defined(IMGUI_HAS_RECOMP_NAV_RECT)
+    ImVec2 mn, mx, cmn, cmx;
+    const bool visible = ImGui::RecompNavRect(&mn, &mx, &cmn, &cmx);
+    static ImVec2 last_mn(0, 0), last_mx(0, 0), last_cmn(0, 0), last_cmx(0, 0);
+    const ImGuiID key = ImGui::GetID("##launcher-focus-ring");
+    const float shown = ui_motion::fade(key, visible, ui_motion::kFast);
+    if (!visible && shown <= 0.0f) return;
+    // Jump (rather than glide) onto the first item after the ring was gone.
+    const bool snap = shown < 0.05f;
+    if (visible) { last_mn = mn; last_mx = mx; last_cmn = cmn; last_cmx = cmx; }
+    const float rate = ui_motion::kMed * 1.35f;
+    const ImVec2 a(ui_motion::glide(key + 1, last_mn.x, snap, rate), ui_motion::glide(key + 2, last_mn.y, snap, rate));
+    const ImVec2 b(ui_motion::glide(key + 3, last_mx.x, snap, rate), ui_motion::glide(key + 4, last_mx.y, snap, rate));
+    const float grow = px(3.0f);
+    const ImVec2 ra(a.x - grow, a.y - grow), rb(b.x + grow, b.y + grow);
+    const float rounding = ImGui::GetStyle().FrameRounding + grow;
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    // The ring may leave the window's box by its own thickness, no further.
+    fg->PushClipRect(ImVec2(last_cmn.x - px(6), last_cmn.y - px(6)),
+                     ImVec2(last_cmx.x + px(6), last_cmx.y + px(6)), false);
+    fg->AddRect(ImVec2(ra.x - px(2), ra.y - px(2)), ImVec2(rb.x + px(2), rb.y + px(2)),
+                imcol(th.focus_ring, 0.22f * shown), rounding + px(2), 0, px(4.0f));
+    fg->AddRect(ra, rb, imcol(th.focus_ring, shown), rounding, 0, px(th.focus_ring_width));
+    fg->PopClipRect();
+#else
+    (void)th;
+#endif
+}
+
 /* The launcher's sound cues, read from what ImGui saw this frame: the pointer
  * reaching a new item plays a note (higher up the screen, higher the note),
  * keyboard or gamepad focus moving plays one too, and a press confirms. */
@@ -14404,6 +14447,11 @@ static void launcher_sound_cues() {
     ImGui::RecompUiState(&hovered, &nav, &nav_visible, &nav_y, &activated);
     const ImGuiIO& io = ImGui::GetIO();
     const float h = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
+    if (s_launch_fx_start >= 0.0) {   // the scene is fading into the game: hush
+        last_hovered = hovered;
+        last_nav = nav_visible ? nav : 0;
+        return;
+    }
     if (hovered && hovered != last_hovered && ImGui::IsMousePosValid() && !nav_visible)
         ui_sound::emit(ui_sound::Cue::Hover, 1.0f - io.MousePos.y / h);
     if (nav_visible && nav && nav != last_nav && nav_y >= 0.0f)
@@ -14416,13 +14464,13 @@ static void launcher_sound_cues() {
 }
 
 static bool launch_fx_holding(const LauncherModel* m) {
-    if (s_launch_fx_start < 0.0) return false;
+    if (s_launch_fx_start < 0.0 || ui_motion::reduced()) return false;
     if (!launcher_model_launch_announced(m)) { s_launch_fx_start = -1.0; return false; }
     return ImGui::GetTime() - s_launch_fx_start < kLaunchFxSeconds;
 }
 
 static void draw_launch_fx(const LauncherModel* m, const LauncherTheme& th, ImVec2 origin, ImVec2 size) {
-    if (s_launch_fx_start < 0.0) return;
+    if (s_launch_fx_start < 0.0 || ui_motion::reduced()) return;
     if (!launcher_model_launch_announced(m)) { s_launch_fx_start = -1.0; return; }
     const float t = (float)std::min(1.0, (ImGui::GetTime() - s_launch_fx_start) / kLaunchFxSeconds);
     ImDrawList* fg = ImGui::GetForegroundDrawList();
@@ -17855,6 +17903,8 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
             ui_sound::install(ui_sound::palette_from_name(snd->palette), snd->volume);
         }
     }
+    // Reduced motion: the player's [ambient] motion or the OS's animation switch.
+    ui_motion::set_reduced(launcher_reduced_motion() != 0);
     {   // The living background (ui_ambient.h): behind the page, and a few
         // motes and fireflies in front of it (not over an open popup).
         ui_ambient::Field& field = ui_ambient::launcher_field();
@@ -17870,8 +17920,9 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
                 field.draw_front(ImGui::GetForegroundDrawList(), 0.5f);
             ui_ambient::vignette(ImGui::GetBackgroundDrawList(), vp->Pos,
                                  ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), 0.28f);
-            // Alive while the window has the focus; idle otherwise.
-            if (!io.AppFocusLost) ui_motion::mark_busy();
+            // Alive while the window has the focus (and motion is wanted);
+            // idle otherwise.
+            if (!io.AppFocusLost && !ui_motion::reduced()) ui_motion::mark_busy();
         }
     }
 
@@ -18075,10 +18126,11 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
             imcol(th.accent2, 0.15f), imcol(th.accent2, 0.9f));
         glow_rect(dl, u, ImVec2(u.x + fw*0.5f, u.y + px(2.0f)), 0, th.accent2, 0.5f, 3);
         // A spark of light runs along the rule now and then.
-        if (ui_ambient::launcher_field().active()) {
+        if (ui_ambient::launcher_field().active() && !ui_motion::reduced()) {
             const float period = 9.0f, run = 2.4f;
             const float t = std::fmod((float)ImGui::GetTime(), period) / run;
             if (t < 1.0f) {
+                ui_motion::mark_busy();
                 const float e = t * t * (3.0f - 2.0f * t);
                 const float x = u.x + fw * e, half = px(70.0f);
                 const float a = std::sin(t * 3.14159265f);
@@ -18123,6 +18175,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
 
     draw_footer(m, th, footer_h);
     launcher_sound_cues();
+    draw_focus_ring(th);
     draw_launch_fx(m, th, vp->Pos, vp->Size);
     if (launch_commit_pending()) {
         /* PLAY queued a job in the footer. Finish this drawing stack without
@@ -18889,8 +18942,23 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         /* Idle between events, but while anything is still easing (a hover,
          * a slide, a scroll) take the next frame at once: vsync paces it, so
          * motion runs at the display's rate instead of stepping at the 16 ms
-         * timeout, which can miss every other refresh. */
-        if (SDL_WaitEventTimeout(&ev, ui_motion::moving() ? 0 : 16)) do {
+         * timeout, which can miss every other refresh. A driver that forces
+         * vsync off would let that spin, so frames in motion are held to
+         * about 144 a second at most. */
+        const bool in_motion = ui_motion::moving();
+        if (in_motion) {
+            static Uint64 last_frame = 0;
+            const Uint64 freq = SDL_GetPerformanceFrequency();
+            const Uint64 min_gap = freq / 144;
+            Uint64 now = SDL_GetPerformanceCounter();
+            if (last_frame && now - last_frame < min_gap) {
+                const Uint64 wait_ms = (min_gap - (now - last_frame)) * 1000 / freq;
+                if (wait_ms > 0) SDL_Delay((Uint32)wait_ms);
+                now = SDL_GetPerformanceCounter();
+            }
+            last_frame = now;
+        }
+        if (SDL_WaitEventTimeout(&ev, in_motion ? 0 : 16)) do {
             /* Window coordinates -> logical units, before anything reads the
              * event. No-op unless the platform layer synthesized the split. */
             scale_mouse_event(ev, p->input_scale);

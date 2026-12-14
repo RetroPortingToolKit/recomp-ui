@@ -41,6 +41,8 @@ int launcher_theme_game_overrides_loaded(void);
 //   mote    = #F2EAD3    ; the drifting motes   (default: the theme's text)
 //   glow    = #D8E060    ; fireflies and sparks (default: the theme's accent2)
 //   beam    = #F6E7B0    ; light shafts         (default: the theme's text)
+//   time    = clock      ; canopy light: clock, dawn, day, dusk or night
+//   motion  = full       ; full, or reduced (also when the OS turns animations off)
 //
 // A title without the section gets the quiet "motes" style.
 #define LAUNCHER_AMBIENT_MOTE 1u
@@ -51,7 +53,15 @@ typedef struct {
     float density;
     uint32_t set_mask;   // LAUNCHER_AMBIENT_* colors given
     LngColor mote, glow, beam;
+    float hour;          // -1: follow the local clock; else the hour to hold
+    int reduced_motion;  // 1: motion = reduced
 } LauncherAmbient;
+
+// Whether the OS asks for less motion (Windows: "Animation effects" off).
+// Cheap after the first call; it re-reads the setting every few calls.
+int launcher_os_reduced_motion(void);
+// Reduced motion from either the title's [ambient] motion or the OS.
+int launcher_reduced_motion(void);
 
 // [sound]: the launcher's and menu's synthesized cues (ui_sound.h).
 //

@@ -2,6 +2,12 @@
 
 #include <ctype.h>
 #include <stddef.h>
+#if defined(_WIN32)
+#include <windows.h>
+#ifndef SPI_GETCLIENTAREAANIMATION   /* older SDK headers gate it behind Vista */
+#define SPI_GETCLIENTAREAANIMATION 0x1042
+#endif
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +43,7 @@ static const OverrideToken k_tokens[LAUNCHER_THEME_OVERRIDE_TOKENS] = {
 
 static LauncherThemeOverrides g_game_overrides;
 static int g_game_overrides_loaded;
-static LauncherAmbient g_game_ambient = {"motes", 1.0f, 0u, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+static LauncherAmbient g_game_ambient = {"motes", 1.0f, 0u, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, -1.0f, 0};
 static LauncherSound g_game_sound = {"soft", 0.5f};
 
 static void trim(const char** begin, const char** end) {
@@ -130,6 +136,20 @@ static int ambient_entry(const char* line, const char* end, LauncherAmbient* out
         out->style[vlen] = '\0';
         return 1;
     }
+    if (klen == 4 && strncmp(kb, "time", 4) == 0) {
+        static const struct { const char* name; float hour; } times[] = {
+            {"clock", -1.0f}, {"dawn", 7.0f}, {"day", 13.0f}, {"dusk", 19.0f}, {"night", 23.0f},
+        };
+        for (size_t i = 0; i < sizeof times / sizeof times[0]; ++i)
+            if (vlen == strlen(times[i].name) && strncmp(vb, times[i].name, vlen) == 0) {
+                out->hour = times[i].hour;
+                return 1;
+            }
+    }
+    if (klen == 6 && strncmp(kb, "motion", 6) == 0) {
+        if (vlen == 4 && strncmp(vb, "full", 4) == 0) { out->reduced_motion = 0; return 1; }
+        if (vlen == 7 && strncmp(vb, "reduced", 7) == 0) { out->reduced_motion = 1; return 1; }
+    }
     if (klen == 7 && strncmp(kb, "density", 7) == 0 && vlen > 0 && vlen < 16) {
         char num[16];
         memcpy(num, vb, vlen);
@@ -160,6 +180,7 @@ int launcher_ambient_parse(const char* text, LauncherAmbient* out) {
     memset(out, 0, sizeof *out);
     memcpy(out->style, "motes", 6);
     out->density = 1.0f;
+    out->hour = -1.0f;
     int count = 0, in_section = 0;
     for (const char* p = text; p && *p;) {
         const char* nl = strchr(p, '\n');
@@ -167,7 +188,7 @@ int launcher_ambient_parse(const char* text, LauncherAmbient* out) {
         const char *b = p, *e = end;
         trim(&b, &e);
         if (b < e && *b == '[')
-            in_section = (size_t)(e - b) == 9 && strncmp(b + 1, "ambient", 7) == 0;
+            in_section = (size_t)(e - b) == 9 && strncmp(b, "[ambient]", 9) == 0;
         else if (b < e && *b != ';' && in_section)
             count += ambient_entry(b, e, out);
         p = nl ? nl + 1 : end;
@@ -176,6 +197,24 @@ int launcher_ambient_parse(const char* text, LauncherAmbient* out) {
 }
 
 const LauncherAmbient* launcher_theme_game_ambient(void) { return &g_game_ambient; }
+
+int launcher_os_reduced_motion(void) {
+#if defined(_WIN32)
+    static int cached = 0, calls = 0;
+    if (calls++ % 120 == 0) {   // the player can flip it while we run
+        BOOL animate = TRUE;
+        if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0))
+            cached = animate ? 0 : 1;
+    }
+    return cached;
+#else
+    return 0;
+#endif
+}
+
+int launcher_reduced_motion(void) {
+    return g_game_ambient.reduced_motion || launcher_os_reduced_motion();
+}
 
 // ---- [sound]
 static int sound_entry(const char* line, const char* end, LauncherSound* out) {
@@ -214,7 +253,7 @@ int launcher_sound_parse(const char* text, LauncherSound* out) {
         const char *b = p, *e = end;
         trim(&b, &e);
         if (b < e && *b == '[')
-            in_section = (size_t)(e - b) == 7 && strncmp(b + 1, "sound", 5) == 0;
+            in_section = (size_t)(e - b) == 7 && strncmp(b, "[sound]", 7) == 0;
         else if (b < e && *b != ';' && in_section)
             count += sound_entry(b, e, out);
         p = nl ? nl + 1 : end;
