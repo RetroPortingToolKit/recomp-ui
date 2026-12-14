@@ -203,12 +203,23 @@ enum PsxSection { PSX_SEC_GENERAL, PSX_SEC_DISPLAY, PSX_SEC_PICTURE, PSX_SEC_PGX
 static const char* const kPsxSectionNames[PSX_SEC_COUNT]={
     "General","Display","Picture","PGXP","Audio","Input","Rewind","Hotkeys","Advanced"};
 /* Rows the sidebar files somewhere other than the card the host's grouping
- * gives them: the BIOS kernel switches are expert settings, and the input
- * timing switch belongs with the rest of input. -1 keeps a row where it was. */
+ * gives them: the BIOS kernel switches are expert settings, the input timing
+ * switch belongs with the rest of input, and the internal resolution sits on
+ * Display beside automatic resolution. -1 keeps a row where it was. */
 static int psx_option_override(const char* id) {
     if (!strcmp(id,"video.bios_hle") || !strcmp(id,"runtime.bios_hle_keep_intro")) return PSX_SEC_ADVANCED;
     if (!strcmp(id,"video.low_latency_input")) return PSX_SEC_INPUT;
+    if (!strcmp(id,"video.internal_resolution")) return PSX_SEC_DISPLAY;
     return -1;
+}
+/* A group of rows inside a card: a collapsing header on the old cards, a
+ * plain sub-heading in the sidebar's flat column (always open). */
+static bool psx_subgroup(const char* label) {
+    if (!g_psx_rows_ruled) return ImGui::CollapsingHeader(label,ImGuiTreeNodeFlags_DefaultOpen);
+    std::string upper=ui_text(label);
+    for (char& c:upper) c=(char)std::toupper((unsigned char)c);
+    eyebrow_tracked(upper.c_str());
+    return true;
 }
 /* The section a host heading's rows go to: by name, else the page's own. */
 static int psx_heading_section(const char* page, const std::string& heading) {
@@ -288,13 +299,14 @@ static void draw_psx_picture_controls(LauncherModel* m) {
     psx_runtime_group(m,"display","Picture");
     if (!psx_has_pgxp_page(m)) psx_package_group(m,"psx.enhancement.pgxp");
 }
+static bool psx_package_present(LauncherModel* m,const char* package);
 /* The rows the settings cards used to hold, without the card around them:
  * the same building blocks, in the same order, so every row still appears. */
 static void psx_card_body(LauncherModel* m,const LauncherTheme& th,const char* group) {
     if (!strcmp(group,"Display")) {
         draw_display_controls(m,th);
         if (psx_runtime_rows(m,"display",group,nullptr,false) &&
-            ImGui::CollapsingHeader("PGXP tuning",ImGuiTreeNodeFlags_DefaultOpen)) psx_runtime_group(m,"display",group);
+            psx_subgroup("PGXP tuning")) psx_runtime_group(m,"display",group);
     } else if (!strcmp(group,"Image")) {
         eyebrow("IMAGE QUALITY");
         psx_package_group(m,"psx.enhancement.image-filtering");
@@ -307,10 +319,13 @@ static void psx_card_body(LauncherModel* m,const LauncherTheme& th,const char* g
         eyebrow("PGXP");
         psx_runtime_group(m,"pgxp",group);
         if (psx_runtime_rows(m,"display","PGXP tuning",nullptr,false) &&
-            ImGui::CollapsingHeader("PGXP tuning",ImGuiTreeNodeFlags_DefaultOpen)) psx_runtime_group(m,"display","PGXP tuning");
+            psx_subgroup("PGXP tuning")) psx_runtime_group(m,"display","PGXP tuning");
     } else if (!strcmp(group,"PGXP CPU")) {
-        eyebrow("PGXP CPU AND CULLING");
-        psx_package_group(m,"psx.enhancement.pgxp");
+        // Only an older host still ships this add-on; no heading over nothing.
+        if (psx_package_present(m,"psx.enhancement.pgxp")) {
+            eyebrow("PGXP CPU AND CULLING");
+            psx_package_group(m,"psx.enhancement.pgxp");
+        }
     } else {
         if (!strcmp(group,"System")) draw_system_controls(m,th);
         if (!strcmp(group,"Audio")) draw_audio_controls(m,th);
@@ -409,8 +424,10 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
     case PSX_SEC_HOTKEYS: draw_hotkeys_controls(m,th); break;
     default: break;
     }
-    psx_section_headings(m,section);
+    // Moved rows first, so they sit with the section's own rows and above
+    // its headed groups (Internal resolution above Automatic resolution).
     psx_override_rows(m,section);
+    psx_section_headings(m,section);
 }
 /* One sidebar entry: the whole row is the button; the selected one is filled
  * and carries the accent tick the section eyebrows use. */
