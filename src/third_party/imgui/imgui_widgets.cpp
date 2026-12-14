@@ -188,6 +188,24 @@ static ImU32 RecompEasedFrameColor(ImGuiID id, ImGuiCol idle_col, ImGuiCol hover
 struct RecompScrollGlide { ImGuiID Window; float Target; float Applied; };
 static ImVector<RecompScrollGlide> GRecompScrollGlides;
 
+void ImGui::RecompUiState(ImGuiID* hovered, ImGuiID* nav, bool* nav_visible, float* nav_y, ImGuiID* activated)
+{
+    ImGuiContext& g = *GImGui;
+    if (hovered) *hovered = g.HoveredIdIsDisabled ? 0 : g.HoveredId;
+    if (nav) *nav = g.NavId;
+    if (nav_visible) *nav_visible = g.NavCursorVisible && g.NavId != 0;
+    if (nav_y)
+    {
+        *nav_y = -1.0f;
+        if (g.NavWindow && g.NavId)
+        {
+            const ImRect& r = g.NavWindow->NavRectRel[g.NavLayer];
+            *nav_y = g.NavWindow->Pos.y - g.NavWindow->Scroll.y + (r.Min.y + r.Max.y) * 0.5f;
+        }
+    }
+    if (activated) *activated = (g.ActiveIdIsJustActivated && g.ActiveId) ? g.ActiveId : 0;
+}
+
 void ImGui::RecompSmoothWheelScroll()
 {
     ImGuiContext& g = *GImGui;

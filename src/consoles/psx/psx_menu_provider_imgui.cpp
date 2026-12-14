@@ -20,8 +20,14 @@
 #endif
 
 #include <cfloat>
+#include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
+
+#include "launcher_theme_overrides.h"   // the title's [sound] palette
+#define UI_SOUND_ENGINE                 // SDL is included above
+#include "backends/imgui/ui_sound.h"
 
 namespace rui_psx {
 namespace {
@@ -29,6 +35,51 @@ namespace {
 ImGuiContext *g_ctx = nullptr;   // GL thread
 bool g_gl_ready = false;
 uint64_t g_last_ns = 0;
+
+// The menu's text: the launcher's own Lato (assets/fonts next to the exe),
+// rastered at the size the menu draws it in this window, so it is sharp
+// rather than ImGui's pixel font scaled up. When the window changes size class
+// (windowed <-> fullscreen) the atlas is rebuilt at the new size. Without the
+// font file the menu keeps ImGui's built-in font, as before.
+constexpr float kMenuBodyPx = 15.0f;   // at a 720-line window (runtime_ui_imgui.cpp)
+float g_font_px = 0.0f;                // GL thread; 0 = not built yet
+void *g_font_data = nullptr;           // owned here (SDL_LoadFile), not by the atlas
+
+float menu_font_px(int w, int h) {
+    const float short_axis = (float)(w < h ? w : h);
+    float scale = short_axis / 720.0f;
+    if (scale < 1.0f) scale = 1.0f;
+    if (scale > 3.0f) scale = 3.0f;
+    return std::round(kMenuBodyPx * scale);
+}
+
+std::string menu_font_path() {
+    std::string dir;
+#if defined(LNG_SDL3)
+    if (const char *base = SDL_GetBasePath()) dir = base;   // SDL keeps this one
+#else
+    if (char *base = SDL_GetBasePath()) { dir = base; SDL_free(base); }
+#endif
+    return dir + "assets/fonts/LatoLatin-Regular.ttf";
+}
+
+void build_fonts(const RecompUiPsxTitleRows *title, float px) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.Fonts->Clear();
+    if (g_font_data) { SDL_free(g_font_data); g_font_data = nullptr; }
+    size_t size = 0;
+    g_font_data = SDL_LoadFile(menu_font_path().c_str(), &size);
+    if (g_font_data && size > 0) {
+        ImFontConfig cfg;
+        cfg.FontDataOwnedByAtlas = false;
+        cfg.OversampleH = 2;
+        cfg.OversampleV = 1;
+        io.Fonts->AddFontFromMemoryTTF(g_font_data, (int)size, px, &cfg);
+    }
+    // Then the title's own fonts (its HUD keeps the ones it asks for).
+    if (title && title->hud_setup) title->hud_setup(title->context, io.Fonts);
+    g_font_px = px;
+}
 unsigned g_pad_held = 0;         // main thread
 
 // Mouse, while the menu is open. Events arrive on the main thread and are
@@ -211,18 +262,44 @@ void draw(int w, int h) {
     const RecompUiPsxTitleRows *title = title_rows_locked();
     const bool hud = title && title->hud_draw &&
                      (!title->hud_active || title->hud_active(title->context));
-    if (!open && !hud) return;
+    // The game fades up from black over its first moments, where the
+    // launcher's PLAY transition left off. Timed from the first frame drawn.
+    static uint64_t boot_ns = 0;
+    const uint64_t frequency_now = SDL_GetPerformanceFrequency();
+    if (!boot_ns) boot_ns = SDL_GetPerformanceCounter();
+    const double since_boot = frequency_now
+        ? (double)(SDL_GetPerformanceCounter() - boot_ns) / (double)frequency_now : 10.0;
+    const float boot_fade = since_boot < 0.9 ? (float)(1.0 - since_boot / 0.9) : 0.0f;
+    // The menu breathes in when it opens and out when it closes.
+    static bool was_open = false;
+    if (open != was_open) {
+        static bool sound_ready = false;
+        if (!sound_ready) {
+            sound_ready = true;
+            const LauncherSound *snd = launcher_theme_game_sound();
+            ui_sound::install(ui_sound::palette_from_name(snd->palette), snd->volume);
+        }
+        ui_sound::emit(open ? ui_sound::Cue::Open : ui_sound::Cue::Close);
+        was_open = open;
+    }
+    if (!open && !hud && boot_fade <= 0.0f) return;
     ImGuiContext *prev = ImGui::GetCurrentContext();
     if (!g_ctx) {
         g_ctx = ImGui::CreateContext();
         ImGui::SetCurrentContext(g_ctx);
         ImGui::GetIO().IniFilename = nullptr;
-        // Before the atlas is built (first NewFrame): the title's fonts.
-        if (title && title->hud_setup) title->hud_setup(title->context, ImGui::GetIO().Fonts);
+        g_font_px = 0.0f;
     }
     ImGui::SetCurrentContext(g_ctx);
     if (!g_gl_ready) g_gl_ready = ImGui_ImplOpenGL3_Init(nullptr);
     if (!g_gl_ready) { ImGui::SetCurrentContext(prev); return; }
+    {   // Fonts before the atlas is built (NewFrame builds it when missing).
+        const float want = menu_font_px(w, h);
+        if (g_font_px == 0.0f || std::fabs(want - g_font_px) > 0.5f) {
+            if (g_font_px != 0.0f) ImGui_ImplOpenGL3_DestroyFontsTexture();
+            build_fonts(title, want);
+        }
+    }
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)w, (float)h);
     io.DisplayFramebufferScale = ImVec2(1, 1);
@@ -246,8 +323,17 @@ void draw(int w, int h) {
     g_last_ns = now;
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
+#if defined(IMGUI_HAS_RECOMP_SMOOTH_SCROLL)
+    ImGui::RecompSmoothWheelScroll();   // the wheel glides, as in the launcher
+#endif
     if (hud) title->hud_draw(title->context, w, h);
     if (open) recomp_runtime_ui_render_imgui(ui);
+    if (boot_fade > 0.0f) {
+        const float a = boot_fade * boot_fade * (3.0f - 2.0f * boot_fade);
+        ImGui::GetForegroundDrawList()->AddRectFilled(
+            ImVec2(0.0f, 0.0f), ImVec2((float)w, (float)h),
+            IM_COL32(0, 0, 0, (int)(255.0f * a)));
+    }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     ImGui::SetCurrentContext(prev);
@@ -264,6 +350,8 @@ void release_gl() {
     g_ctx = nullptr;
     g_gl_ready = false;
     g_last_ns = 0;
+    g_font_px = 0.0f;
+    if (g_font_data) { SDL_free(g_font_data); g_font_data = nullptr; }
 }
 
 }  // namespace rui_psx

@@ -43,6 +43,9 @@
 #include "imgui.h"
 // Eased hovers, slides, page fades and wheel scrolling (ui_motion.h).
 #include "ui_motion.h"
+#include "ui_ambient.h"   // the living background: motes, light shafts, fireflies
+#define UI_SOUND_ENGINE        // SDL is already included (launcher_sdlcompat.h)
+#include "ui_sound.h"     // synthesized cues: hover notes, select, PLAY's swell
 #include "consoles/ps2/ps2_background.hpp"
 #include "consoles/gamecube/gamecube_background.hpp"
 #include "launcher_nav.h"
@@ -1626,6 +1629,20 @@ static void merge_font_if_present(const char* path, float size, float density,
 }
 
 // ---- DPI: rebuild fonts + re-derive style from an unscaled baseline ----------
+/* The title's [ambient] look (theme_game.ini), with colors it leaves out
+ * taken from the theme. */
+static ui_ambient::Style ambient_style(const LauncherTheme& th) {
+    const LauncherAmbient* a = launcher_theme_game_ambient();
+    ui_ambient::Style s;
+    s.preset = ui_ambient::preset_from_name(a->style);
+    s.density = a->density;
+    auto v4 = [](const LngColor& c) { return ImVec4(c.r, c.g, c.b, c.a); };
+    s.mote = v4((a->set_mask & LAUNCHER_AMBIENT_MOTE) ? a->mote : th.text);
+    s.glow = v4((a->set_mask & LAUNCHER_AMBIENT_GLOW) ? a->glow : th.accent2);
+    s.beam = v4((a->set_mask & LAUNCHER_AMBIENT_BEAM) ? a->beam : th.text);
+    return s;
+}
+
 static void apply_theme_style(const LauncherTheme& th);
 void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
                  const char* jp_font_path, const char* symbols_font_path,
@@ -1742,6 +1759,10 @@ static void apply_theme_style(const LauncherTheme& th) {
     style.FrameBorderSize = 1.0f;   // controls get a visible outline
     style.Colors[ImGuiCol_WindowBg]        = col(th.background);
     style.Colors[ImGuiCol_ChildBg]         = col(th.panel);
+    // With a living background the panels are a touch see-through, so the
+    // light and the motes behind them read as one space with the page.
+    if (ui_ambient::preset_from_name(launcher_theme_game_ambient()->style) != ui_ambient::Preset::None)
+        style.Colors[ImGuiCol_ChildBg].w *= 0.9f;
     style.Colors[ImGuiCol_PopupBg]         = col(th.panel);
     style.Colors[ImGuiCol_Border]          = col(th.border);
     style.Colors[ImGuiCol_FrameBg]         = col(th.control);
@@ -1918,11 +1939,46 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     const ImGuiID item = ImGui::GetItemID();
     const float lift = ui_motion::fade(item, enabled && (hov || foc));
     const float press = ui_motion::fade(item + 1, enabled && act && hov, 40.0f);
-    if (enabled) glow_rect(dl, mn, mx, r, th.accent, 1.0f + 0.6f * lift, 6);
+    const float now = (float)ImGui::GetTime();
+    // At rest a ready button breathes, slowly; pointed at, the fireflies come.
+    const float breathe = enabled ? 0.18f * (0.5f + 0.5f * std::sin(now * 1.7f)) * (1.0f - lift) : 0.0f;
+    if (enabled && (hov || foc))
+        ui_ambient::launcher_field().attract(ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f));
+    if (enabled) glow_rect(dl, mn, mx, r, th.accent, 1.0f + 0.6f * lift + breathe, 6);
     LngColor top = enabled ? th.accent : th.panel_hovered;
     LngColor bot = enabled ? th.accent_dim : th.panel;
     grad_rect(dl, mn, mx, r, top, bot);
+    // Now and then a glint of light crosses the face.
+    if (enabled) {
+        const float period = 7.0f, sweep = 0.9f;
+        const float t = std::fmod(now + 2.0f, period) / sweep;
+        if (t < 1.0f) {
+            const float w = mx.x - mn.x, band = std::max(px(18.0f), w * 0.12f);
+            const float x = mn.x - band + (w + band * 2.0f) * (t * t * (3.0f - 2.0f * t));
+            const float skew = (mx.y - mn.y) * 0.45f;
+            const float a = std::sin(t * 3.14159265f) * 0.28f;
+            const ImU32 clear = IM_COL32(255, 255, 255, 0);
+            const ImU32 lit = IM_COL32(255, 255, 255, (int)(255.0f * a));
+            const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+            dl->PushClipRect(mn, mx, true);
+            dl->PrimReserve(12, 6);
+            const ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
+            const float xs[3] = {x - band, x, x + band};
+            const ImU32 cs[3] = {clear, lit, clear};
+            for (int k = 0; k < 3; ++k) dl->PrimWriteVtx(ImVec2(xs[k] + skew, mn.y), uv, cs[k]);
+            for (int k = 0; k < 3; ++k) dl->PrimWriteVtx(ImVec2(xs[k] - skew, mx.y), uv, cs[k]);
+            for (int k = 0; k < 2; ++k) {
+                dl->PrimWriteIdx((ImDrawIdx)(base + k)); dl->PrimWriteIdx((ImDrawIdx)(base + k + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(base + 3 + k + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(base + k)); dl->PrimWriteIdx((ImDrawIdx)(base + 3 + k + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(base + 3 + k));
+            }
+            dl->PopClipRect();
+        }
+    }
     if (press > 0.0f) dl->AddRectFilled(mn, mx, IM_COL32(0, 0, 0, (int)(46.0f * press)), r);
+    if (clk && enabled)
+        ui_ambient::launcher_field().burst(ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f), 28);
     dl->AddRect(mn, mx, enabled ? imcol(th.accent, 0.5f + 0.4f * lift) : imcol(th.border),
                 r, 0, px(1.0f));  // crisp edge
     // InvisibleButton draws no nav highlight itself — paint the cyan focus ring
@@ -14327,7 +14383,81 @@ static bool launch_play_now(LauncherModel* m) {
  * "Launching...", and that picture is on screen while the work runs. Done in
  * the frame of the click, the window stood still showing PLAY for the whole
  * wait and Windows could mark it "Not responding". */
+/* PLAY's transition: the fireflies gather into the button, a warm bloom opens
+ * from it and the scene fades to black, and only then does the launch work
+ * run. Set by the PLAY button; anything that launches another way (a script,
+ * RESUME) skips it. */
+static double s_launch_fx_start = -1.0;
+static ImVec2 s_launch_fx_at(0, 0);
+static const double kLaunchFxSeconds = 1.05;
+static int s_play_cue_frame = -1;   // PLAY's swell replaces the usual select cue
+
+/* The launcher's sound cues, read from what ImGui saw this frame: the pointer
+ * reaching a new item plays a note (higher up the screen, higher the note),
+ * keyboard or gamepad focus moving plays one too, and a press confirms. */
+static void launcher_sound_cues() {
+#if defined(IMGUI_HAS_RECOMP_UI_STATE)
+    static ImGuiID last_hovered = 0, last_nav = 0;
+    ImGuiID hovered = 0, nav = 0, activated = 0;
+    bool nav_visible = false;
+    float nav_y = -1.0f;
+    ImGui::RecompUiState(&hovered, &nav, &nav_visible, &nav_y, &activated);
+    const ImGuiIO& io = ImGui::GetIO();
+    const float h = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
+    if (hovered && hovered != last_hovered && ImGui::IsMousePosValid() && !nav_visible)
+        ui_sound::emit(ui_sound::Cue::Hover, 1.0f - io.MousePos.y / h);
+    if (nav_visible && nav && nav != last_nav && nav_y >= 0.0f)
+        ui_sound::emit(ui_sound::Cue::Nav, 1.0f - nav_y / h);
+    if (activated && s_play_cue_frame != ImGui::GetFrameCount())
+        ui_sound::emit(ui_sound::Cue::Select);
+    last_hovered = hovered;
+    last_nav = nav_visible ? nav : 0;
+#endif
+}
+
+static bool launch_fx_holding(const LauncherModel* m) {
+    if (s_launch_fx_start < 0.0) return false;
+    if (!launcher_model_launch_announced(m)) { s_launch_fx_start = -1.0; return false; }
+    return ImGui::GetTime() - s_launch_fx_start < kLaunchFxSeconds;
+}
+
+static void draw_launch_fx(const LauncherModel* m, const LauncherTheme& th, ImVec2 origin, ImVec2 size) {
+    if (s_launch_fx_start < 0.0) return;
+    if (!launcher_model_launch_announced(m)) { s_launch_fx_start = -1.0; return; }
+    const float t = (float)std::min(1.0, (ImGui::GetTime() - s_launch_fx_start) / kLaunchFxSeconds);
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    ui_ambient::launcher_field().attract(s_launch_fx_at, 1.0f);
+    // The bloom: a soft disc of the accent that opens from the button.
+    const float reach = std::sqrt(size.x * size.x + size.y * size.y);
+    const float r = reach * (0.04f + 0.9f * (1.0f - (1.0f - t) * (1.0f - t)));
+    const float bloom = std::sin(std::min(t / 0.7f, 1.0f) * 3.14159265f) * 0.38f;
+    if (bloom > 0.0f) {
+        const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        const int segs = 48;
+        fg->PrimReserve(segs * 3, segs + 1);
+        const ImDrawIdx base = (ImDrawIdx)fg->_VtxCurrentIdx;
+        fg->PrimWriteVtx(s_launch_fx_at, uv, imcol(th.accent, bloom));
+        for (int i = 0; i < segs; ++i) {
+            const float a = (float)i / segs * 6.2831853f;
+            fg->PrimWriteVtx(ImVec2(s_launch_fx_at.x + std::cos(a) * r, s_launch_fx_at.y + std::sin(a) * r),
+                             uv, imcol(th.accent, 0.0f));
+        }
+        for (int i = 0; i < segs; ++i) {
+            fg->PrimWriteIdx(base);
+            fg->PrimWriteIdx((ImDrawIdx)(base + 1 + i));
+            fg->PrimWriteIdx((ImDrawIdx)(base + 1 + (i + 1) % segs));
+        }
+    }
+    // Then the scene settles into black.
+    const float fade = std::clamp((t - 0.25f) / 0.7f, 0.0f, 1.0f);
+    const float dark = fade * fade * (3.0f - 2.0f * fade);
+    fg->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y),
+                      IM_COL32(0, 0, 0, (int)(255.0f * dark)));
+    ui_motion::mark_busy();
+}
+
 static void launch_play_if_due(LauncherModel* m) {
+    if (launch_fx_holding(m)) return;   // PLAY's transition has its moment first
     if (!launcher_model_launch_due(m)) return;
     launcher_model_launch_finish(m, launch_play_now(m));
 }
@@ -16542,7 +16672,17 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
                            : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
                  ImVec2(play_w, play_h), play_enabled)) {
-        press_play(m);
+        const ImVec2 at((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+                        (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+        const bool resume = m->in_session;
+        if (press_play(m)) {
+            ui_sound::emit(ui_sound::Cue::Play);
+            s_play_cue_frame = ImGui::GetFrameCount();
+            if (!resume && launcher_model_launch_announced(m)) {
+                s_launch_fx_start = ImGui::GetTime();
+                s_launch_fx_at = at;
+            }
+        }
     } else if (launching) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -17707,6 +17847,33 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     ImGui::SetNextWindowSize(vp->Size);
     // CRT ground + scanlines behind everything.
     draw_crt_background(vp->Pos, vp->Size);
+    {   // Sound: the title's palette (theme_game.ini [sound]), opened once.
+        static bool sound_ready = false;
+        if (!sound_ready) {
+            sound_ready = true;
+            const LauncherSound* snd = launcher_theme_game_sound();
+            ui_sound::install(ui_sound::palette_from_name(snd->palette), snd->volume);
+        }
+    }
+    {   // The living background (ui_ambient.h): behind the page, and a few
+        // motes and fireflies in front of it (not over an open popup).
+        ui_ambient::Field& field = ui_ambient::launcher_field();
+        const ImGuiIO& io = ImGui::GetIO();
+        const ImVec2 pointer = ImGui::IsMousePosValid() ? io.MousePos : ImVec2(-FLT_MAX, -FLT_MAX);
+        field.step(vp->Pos, vp->Size, ambient_style(th), pointer, io.DeltaTime);
+        if (field.active()) {
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMousePosValid())
+                field.ripple(io.MousePos, 0.8f);
+            // A touch richer than over a game: the launcher is all atmosphere.
+            field.draw_back(ImGui::GetBackgroundDrawList(), 1.3f, 1.4f);
+            if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+                field.draw_front(ImGui::GetForegroundDrawList(), 0.5f);
+            ui_ambient::vignette(ImGui::GetBackgroundDrawList(), vp->Pos,
+                                 ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), 0.28f);
+            // Alive while the window has the focus; idle otherwise.
+            if (!io.AppFocusLost) ui_motion::mark_busy();
+        }
+    }
 
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));   // let CRT show
     ImGui::Begin("##launcher", nullptr,
@@ -17907,6 +18074,21 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
             imcol(th.accent2, 0.9f), imcol(th.accent2, 0.15f),
             imcol(th.accent2, 0.15f), imcol(th.accent2, 0.9f));
         glow_rect(dl, u, ImVec2(u.x + fw*0.5f, u.y + px(2.0f)), 0, th.accent2, 0.5f, 3);
+        // A spark of light runs along the rule now and then.
+        if (ui_ambient::launcher_field().active()) {
+            const float period = 9.0f, run = 2.4f;
+            const float t = std::fmod((float)ImGui::GetTime(), period) / run;
+            if (t < 1.0f) {
+                const float e = t * t * (3.0f - 2.0f * t);
+                const float x = u.x + fw * e, half = px(70.0f);
+                const float a = std::sin(t * 3.14159265f);
+                dl->AddRectFilledMultiColor(ImVec2(x - half, u.y - px(0.5f)), ImVec2(x, u.y + px(2.5f)),
+                    imcol(th.text, 0.0f), imcol(th.text, 0.85f * a), imcol(th.text, 0.85f * a), imcol(th.text, 0.0f));
+                dl->AddRectFilledMultiColor(ImVec2(x, u.y - px(0.5f)), ImVec2(x + half * 0.4f, u.y + px(2.5f)),
+                    imcol(th.text, 0.85f * a), imcol(th.text, 0.0f), imcol(th.text, 0.0f), imcol(th.text, 0.85f * a));
+                glow_rect(dl, ImVec2(x - px(10), u.y), ImVec2(x + px(4), u.y + px(2.0f)), 0, th.accent2, 0.9f * a, 3);
+            }
+        }
     }
     ImGui::Dummy(ImVec2(0, px(12.0f)));
     (void)hp;
@@ -17940,6 +18122,8 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     end_container();
 
     draw_footer(m, th, footer_h);
+    launcher_sound_cues();
+    draw_launch_fx(m, th, vp->Pos, vp->Size);
     if (launch_commit_pending()) {
         /* PLAY queued a job in the footer. Finish this drawing stack without
          * any later modal/provider/model callbacks; start only after return. */

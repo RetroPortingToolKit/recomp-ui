@@ -32,6 +32,45 @@ int launcher_theme_load_game_overrides(const char* path);
 const LauncherThemeOverrides* launcher_theme_game_overrides(void);
 int launcher_theme_game_overrides_loaded(void);
 
+// [ambient]: the living background behind the launcher and the in-game menu
+// (ui_ambient.h). Every key is optional:
+//
+//   [ambient]
+//   style   = canopy     ; canopy, motes, embers, snow or none (default motes)
+//   density = 1.0        ; 0 to 2: how many motes, fireflies and sparks
+//   mote    = #F2EAD3    ; the drifting motes   (default: the theme's text)
+//   glow    = #D8E060    ; fireflies and sparks (default: the theme's accent2)
+//   beam    = #F6E7B0    ; light shafts         (default: the theme's text)
+//
+// A title without the section gets the quiet "motes" style.
+#define LAUNCHER_AMBIENT_MOTE 1u
+#define LAUNCHER_AMBIENT_GLOW 2u
+#define LAUNCHER_AMBIENT_BEAM 4u
+typedef struct {
+    char style[16];
+    float density;
+    uint32_t set_mask;   // LAUNCHER_AMBIENT_* colors given
+    LngColor mote, glow, beam;
+} LauncherAmbient;
+
+// [sound]: the launcher's and menu's synthesized cues (ui_sound.h).
+//
+//   [sound]
+//   palette = marimba    ; marimba, glass, soft or none (default soft)
+//   volume  = 0.6        ; 0 to 1 (default 0.5)
+typedef struct {
+    char palette[16];
+    float volume;
+} LauncherSound;
+
+int launcher_sound_parse(const char* text, LauncherSound* out);
+const LauncherSound* launcher_theme_game_sound(void);
+
+// Parses the [ambient] section (defaults first); returns the keys read.
+int launcher_ambient_parse(const char* text, LauncherAmbient* out);
+// The loaded game's ambient settings (defaults until loaded).
+const LauncherAmbient* launcher_theme_game_ambient(void);
+
 // Applies the loaded game overrides (none until a host or the launcher loads).
 void launcher_theme_apply_game_overrides(LauncherTheme* t);
 

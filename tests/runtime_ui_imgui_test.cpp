@@ -83,7 +83,10 @@ void render_case(uint32_t presentation_flags, ImVec2 display,
             ImGui::NewFrame();
             recomp_runtime_ui_render_imgui(ui);
             window = ImGui::FindWindowByName("##recomp-runtime-ui");
-            const float expected_font = std::max(1.0f, test.scale / host_font_scale);
+            // Text lands at 15 px x the window's scale, whatever size the
+            // font was rastered at and whatever global scale the host applies.
+            const float expected_font = 15.0f * test.scale /
+                (ImGui::GetIO().Fonts->Fonts[0]->FontSize * host_font_scale);
             assert(std::fabs(window->Size.x - test.width) < 1.0f);
             assert(std::fabs(window->FontWindowScale - expected_font) < 0.001f);
             assert(window->Pos.x >= 0.0f && window->Pos.y >= 0.0f);
@@ -317,17 +320,19 @@ void selection_scroll_case(bool folder_last) {
     /* Navigate the real model, with ImGui keyboard navigation disabled. */
     for (int i = 0; i < 31; ++i)
         recomp_runtime_ui_handle_input(ui, RECOMP_RUNTIME_UI_INPUT_DOWN, 1, 0);
-    frame(); frame();
+    /* Following the selection glides; give it time to arrive. */
+    auto settle = [&]() { for (int i = 0; i < 60; ++i) frame(); };
+    settle();
     assert(ui->row_index == 31 && child->Scroll.y > 500.0f);
     /* An unchanged selection must allow manual scrolling away from it. */
     frame(true); frame(); frame();
     assert(child->Scroll.y == 0.0f);
     recomp_runtime_ui_handle_input(ui, RECOMP_RUNTIME_UI_INPUT_UP, 1, 0);
-    frame(); frame();
+    settle();
     assert(child->Scroll.y > 500.0f);
     for (int i = 0; i < 30; ++i)
         recomp_runtime_ui_handle_input(ui, RECOMP_RUNTIME_UI_INPUT_UP, 1, 0);
-    frame(); frame();
+    settle();
     assert(ui->row_index == 0 && child->Scroll.y < 1.0f);
     ImGui::DestroyContext(); recomp_runtime_ui_destroy(ui);
 }
@@ -400,9 +405,9 @@ int main() {
     confirmation_cadence_case();
     nested_mouse_case();
     toast_case();
-    render_case(0, ImVec2(1280.0f, 720.0f), 779.0f, 671.0f, 781.0f);
-    render_case(0, ImVec2(2880.0f, 1800.0f), 1949.0f, 1679.0f, 1951.0f);
-    render_case(0, ImVec2(2880.0f, 1800.0f), 1949.0f, 1679.0f, 1951.0f, 2.0f);
+    render_case(0, ImVec2(1280.0f, 720.0f), 779.0f, 559.0f, 781.0f);
+    render_case(0, ImVec2(2880.0f, 1800.0f), 1949.0f, 1399.0f, 1951.0f);
+    render_case(0, ImVec2(2880.0f, 1800.0f), 1949.0f, 1399.0f, 1951.0f, 2.0f);
     render_case(RECOMP_RUNTIME_UI_PRESENTATION_TOUCH_FRIENDLY,
                 ImVec2(3088.0f, 1440.0f), 3000.0f, 1300.0f, 3020.0f);
     return 0;

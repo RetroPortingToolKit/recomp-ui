@@ -37,6 +37,8 @@ static const OverrideToken k_tokens[LAUNCHER_THEME_OVERRIDE_TOKENS] = {
 
 static LauncherThemeOverrides g_game_overrides;
 static int g_game_overrides_loaded;
+static LauncherAmbient g_game_ambient = {"motes", 1.0f, 0u, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+static LauncherSound g_game_sound = {"soft", 0.5f};
 
 static void trim(const char** begin, const char** end) {
     while (*begin < *end && isspace((unsigned char)**begin)) ++*begin;
@@ -114,6 +116,114 @@ int launcher_theme_overrides_parse(const char* text, LauncherThemeOverrides* out
     return count;
 }
 
+// ---- [ambient]
+static int ambient_entry(const char* line, const char* end, LauncherAmbient* out) {
+    const char* eq = memchr(line, '=', (size_t)(end - line));
+    if (!eq) return 0;
+    const char *kb = line, *ke = eq, *vb = eq + 1, *ve = end;
+    trim(&kb, &ke);
+    trim(&vb, &ve);
+    strip_inline_comment(vb, &ve);
+    const size_t klen = (size_t)(ke - kb), vlen = (size_t)(ve - vb);
+    if (klen == 5 && strncmp(kb, "style", 5) == 0 && vlen > 0 && vlen < sizeof out->style) {
+        memcpy(out->style, vb, vlen);
+        out->style[vlen] = '\0';
+        return 1;
+    }
+    if (klen == 7 && strncmp(kb, "density", 7) == 0 && vlen > 0 && vlen < 16) {
+        char num[16];
+        memcpy(num, vb, vlen);
+        num[vlen] = '\0';
+        char* stop = NULL;
+        const double d = strtod(num, &stop);
+        if (stop && *stop == '\0' && d >= 0.0 && d <= 2.0) { out->density = (float)d; return 1; }
+    }
+    static const struct { const char* key; uint32_t bit; size_t offset; } colors[] = {
+        {"mote", LAUNCHER_AMBIENT_MOTE, offsetof(LauncherAmbient, mote)},
+        {"glow", LAUNCHER_AMBIENT_GLOW, offsetof(LauncherAmbient, glow)},
+        {"beam", LAUNCHER_AMBIENT_BEAM, offsetof(LauncherAmbient, beam)},
+    };
+    for (size_t i = 0; i < sizeof colors / sizeof colors[0]; ++i) {
+        LngColor c;
+        if (klen == strlen(colors[i].key) && strncmp(kb, colors[i].key, klen) == 0 &&
+            parse_color(vb, vlen, &c)) {
+            *(LngColor*)((char*)out + colors[i].offset) = c;
+            out->set_mask |= colors[i].bit;
+            return 1;
+        }
+    }
+    fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
+    return 0;
+}
+
+int launcher_ambient_parse(const char* text, LauncherAmbient* out) {
+    memset(out, 0, sizeof *out);
+    memcpy(out->style, "motes", 6);
+    out->density = 1.0f;
+    int count = 0, in_section = 0;
+    for (const char* p = text; p && *p;) {
+        const char* nl = strchr(p, '\n');
+        const char* end = nl ? nl : p + strlen(p);
+        const char *b = p, *e = end;
+        trim(&b, &e);
+        if (b < e && *b == '[')
+            in_section = (size_t)(e - b) == 9 && strncmp(b + 1, "ambient", 7) == 0;
+        else if (b < e && *b != ';' && in_section)
+            count += ambient_entry(b, e, out);
+        p = nl ? nl + 1 : end;
+    }
+    return count;
+}
+
+const LauncherAmbient* launcher_theme_game_ambient(void) { return &g_game_ambient; }
+
+// ---- [sound]
+static int sound_entry(const char* line, const char* end, LauncherSound* out) {
+    const char* eq = memchr(line, '=', (size_t)(end - line));
+    if (!eq) return 0;
+    const char *kb = line, *ke = eq, *vb = eq + 1, *ve = end;
+    trim(&kb, &ke);
+    trim(&vb, &ve);
+    strip_inline_comment(vb, &ve);
+    const size_t klen = (size_t)(ke - kb), vlen = (size_t)(ve - vb);
+    if (klen == 7 && strncmp(kb, "palette", 7) == 0 && vlen > 0 && vlen < sizeof out->palette) {
+        memcpy(out->palette, vb, vlen);
+        out->palette[vlen] = '\0';
+        return 1;
+    }
+    if (klen == 6 && strncmp(kb, "volume", 6) == 0 && vlen > 0 && vlen < 16) {
+        char num[16];
+        memcpy(num, vb, vlen);
+        num[vlen] = '\0';
+        char* stop = NULL;
+        const double v = strtod(num, &stop);
+        if (stop && *stop == '\0' && v >= 0.0 && v <= 1.0) { out->volume = (float)v; return 1; }
+    }
+    fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
+    return 0;
+}
+
+int launcher_sound_parse(const char* text, LauncherSound* out) {
+    memset(out, 0, sizeof *out);
+    memcpy(out->palette, "soft", 5);
+    out->volume = 0.5f;
+    int count = 0, in_section = 0;
+    for (const char* p = text; p && *p;) {
+        const char* nl = strchr(p, '\n');
+        const char* end = nl ? nl : p + strlen(p);
+        const char *b = p, *e = end;
+        trim(&b, &e);
+        if (b < e && *b == '[')
+            in_section = (size_t)(e - b) == 7 && strncmp(b + 1, "sound", 5) == 0;
+        else if (b < e && *b != ';' && in_section)
+            count += sound_entry(b, e, out);
+        p = nl ? nl + 1 : end;
+    }
+    return count;
+}
+
+const LauncherSound* launcher_theme_game_sound(void) { return &g_game_sound; }
+
 void launcher_theme_overrides_apply(const LauncherThemeOverrides* o, LauncherTheme* t) {
     for (int i = 0; i < LAUNCHER_THEME_OVERRIDE_TOKENS; ++i)
         if (o->set_mask & (1u << i))
@@ -133,6 +243,8 @@ static char* read_small_file(const char* path) {
 int launcher_theme_load_game_overrides(const char* path) {
     char* text = path ? read_small_file(path) : NULL;
     const int count = launcher_theme_overrides_parse(text, &g_game_overrides);
+    launcher_ambient_parse(text, &g_game_ambient);
+    launcher_sound_parse(text, &g_game_sound);
     free(text);
     g_game_overrides_loaded = 1;
     return count;

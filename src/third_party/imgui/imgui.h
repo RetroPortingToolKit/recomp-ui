@@ -560,6 +560,13 @@ namespace ImGui
     // always wins. RecompFramesEasing() is true while a glide runs.
     IMGUI_API void          RecompSmoothWheelScroll();
 #define IMGUI_HAS_RECOMP_SMOOTH_SCROLL 1
+    // recomp-ui: what the pointer and navigation are on, for sound cues. Call
+    // late in the frame. hovered: the item under the pointer (0 when none or
+    // disabled); nav: the keyboard/gamepad item, nav_visible when its cursor
+    // shows, nav_y its centre on screen; activated: an item that became
+    // active this frame (a press, a click into a field), else 0.
+    IMGUI_API void          RecompUiState(ImGuiID* hovered, ImGuiID* nav, bool* nav_visible, float* nav_y, ImGuiID* activated);
+#define IMGUI_HAS_RECOMP_UI_STATE 1
     IMGUI_API bool          SmallButton(const char* label);                                 // button with (FramePadding.y == 0) to easily embed within text
     IMGUI_API bool          InvisibleButton(const char* str_id, const ImVec2& size, ImGuiButtonFlags flags = 0); // flexible button behavior without the visuals, frequently useful to build custom behaviors using the public api (along with IsItemActive, IsItemHovered, etc.)
     IMGUI_API bool          ArrowButton(const char* str_id, ImGuiDir dir);                  // square button with an arrow shape
