@@ -431,6 +431,9 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
 }
 /* One sidebar entry: the whole row is the button; the selected one is filled
  * and carries the accent tick the section eyebrows use. */
+/* One sidebar entry. The chosen entry's fill and accent tick are not drawn
+ * here: the sidebar draws one pill that slides to whichever entry is chosen.
+ * Here: a hover fill that fades in and out, and a label that brightens. */
 static bool psx_nav_item(const char* label,bool selected,const LauncherTheme& th) {
     const float h=px(38.0f);
     const ImVec2 p=ImGui::GetCursorScreenPos();
@@ -438,14 +441,16 @@ static bool psx_nav_item(const char* label,bool selected,const LauncherTheme& th
     ImGui::PushID(label);
     const bool clicked=ImGui::InvisibleButton("##section",ImVec2(w,h));
     const bool hovered=ImGui::IsItemHovered();
+    const float hover=ui_motion::fade(ImGui::GetItemID(),hovered&&!selected);
+    const float lit=ui_motion::fade(ImGui::GetItemID()+1,selected||hovered);
     ImDrawList* dl=ImGui::GetWindowDrawList();
     const ImVec2 q(p.x+w,p.y+h);
-    if (selected) dl->AddRectFilled(p,q,imcol(th.control),px(th.radius_sm));
-    else if (hovered) dl->AddRectFilled(p,q,imcol(th.control_hovered,0.6f),px(th.radius_sm));
-    if (selected) dl->AddRectFilled(ImVec2(p.x,p.y+h*0.24f),ImVec2(p.x+px(3.0f),p.y+h*0.76f),imcol(th.accent),px(1.5f));
+    if (hover>0.0f) dl->AddRectFilled(p,q,imcol(th.control_hovered,0.6f*hover),px(th.radius_sm));
+    const ImVec4 a=col(th.text_muted),b=col(th.text);
+    const ImVec4 c(a.x+(b.x-a.x)*lit,a.y+(b.y-a.y)*lit,a.z+(b.z-a.z)*lit,a.w+(b.w-a.w)*lit);
     const char* text=ui_text(label);
     dl->AddText(ImVec2(p.x+px(16.0f),p.y+(h-ImGui::GetTextLineHeight())*0.5f),
-                imcol(selected||hovered?th.text:th.text_muted),text);
+                ImGui::GetColorU32(c),text);
     ImGui::PopID();
     return clicked;
 }
@@ -455,7 +460,9 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
     static int section=PSX_SEC_GENERAL;
     static int last_frame=-2;
     const int frame=ImGui::GetFrameCount();
-    if (frame!=last_frame+1) section=PSX_SEC_GENERAL;
+    // Settings just opened: start at General, and put the pill straight there.
+    const bool appeared=frame!=last_frame+1;
+    if (appeared) section=PSX_SEC_GENERAL;
     last_frame=frame;
     bool shown[PSX_SEC_COUNT];
     for (int i=0;i<PSX_SEC_COUNT;++i) shown[i]=psx_section_shown(m,i);
@@ -464,9 +471,35 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
     ImGui::PushStyleColor(ImGuiCol_ChildBg,ImVec4(0,0,0,0));
     ImGui::BeginChild("psx_settings_nav",ImVec2(px(190.0f),0));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(ImGui::GetStyle().ItemSpacing.x,px(3.0f)));
-    for (int i=0;i<PSX_SEC_COUNT;++i) {
-        if (!shown[i]) continue;
-        if (psx_nav_item(kPsxSectionNames[i],i==section,th)) section=i;
+    {
+        // The entries draw on the upper channel; the sliding pill goes under
+        // them once this frame's chosen entry is known.
+        ImDrawList* nav_dl=ImGui::GetWindowDrawList();
+        nav_dl->ChannelsSplit(2);
+        nav_dl->ChannelsSetCurrent(1);
+        const int was=section;
+        float sel_y=-1.0f,sel_h=0.0f,item_w=0.0f;
+        for (int i=0;i<PSX_SEC_COUNT;++i) {
+            if (!shown[i]) continue;
+            const bool clicked=psx_nav_item(kPsxSectionNames[i],i==was,th);
+            if (i==was) {
+                sel_y=ImGui::GetItemRectMin().y-ImGui::GetWindowPos().y;
+                sel_h=ImGui::GetItemRectSize().y;
+                item_w=ImGui::GetItemRectSize().x;
+            }
+            if (clicked) section=i;
+        }
+        nav_dl->ChannelsSetCurrent(0);
+        if (sel_y>=0.0f) {
+            const float y=ui_motion::glide(ImGui::GetID("##psx-nav-pill"),sel_y,appeared);
+            const ImVec2 wp=ImGui::GetWindowPos();
+            const float x=ImGui::GetCursorScreenPos().x;
+            const ImVec2 p(x,wp.y+y),q(x+item_w,wp.y+y+sel_h);
+            nav_dl->AddRectFilled(p,q,imcol(th.control),px(th.radius_sm));
+            nav_dl->AddRectFilled(ImVec2(p.x,p.y+sel_h*0.24f),ImVec2(p.x+px(3.0f),p.y+sel_h*0.76f),
+                                  imcol(th.accent),px(1.5f));
+        }
+        nav_dl->ChannelsMerge();
     }
     ImGui::PopStyleVar();
     ImGui::EndChild();
@@ -478,6 +511,13 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
             ImVec2(p.x-px(th.spacing_lg)*0.5f,p.y+ImGui::GetContentRegionAvail().y),imcol(th.border,0.7f),1.0f);
     }
     ImGui::BeginChild("psx_settings_body",ImVec2(0,0));
+    // One scroll for every section: a new section starts at its top.
+    static int shown_section=-1;
+    if (shown_section!=section) { if (shown_section>=0) ImGui::SetScrollY(0.0f); shown_section=section; }
+    // The new section's rows fade up into place.
+    const float section_in=ui_motion::ease_out(ui_motion::intro(ImGui::GetID("##psx-section-intro"),(ImGuiID)section));
+    if (section_in<1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(1.0f-section_in)*px(8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*(0.2f+0.8f*section_in));
     ImGui::PushID(section);
     // One column, never so wide that a label drifts far from its control.
     const float column_w=std::min(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ScrollbarSize,px(760.0f));
@@ -493,11 +533,13 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
     g_psx_section_title=kPsxSectionNames[section];
     g_psx_section_has_content=false;
     psx_section_body(m,th,section);
+    psx_row_close(ImGui::GetCursorPosY()-ImGui::GetStyle().ItemSpacing.y);
     g_psx_section_title=nullptr;
     g_psx_rows_ruled=false;
     g_psx_compact_settings=false;
     ImGui::EndChild();
     ImGui::PopID();
+    ImGui::PopStyleVar();
     ImGui::EndChild();
     ImGui::PopStyleColor();
 }

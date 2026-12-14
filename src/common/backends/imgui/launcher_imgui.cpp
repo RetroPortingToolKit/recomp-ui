@@ -41,6 +41,8 @@
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 
 #include "imgui.h"
+// Eased hovers, slides, page fades and wheel scrolling (ui_motion.h).
+#include "ui_motion.h"
 #include "consoles/ps2/ps2_background.hpp"
 #include "consoles/gamecube/gamecube_background.hpp"
 #include "launcher_nav.h"
@@ -1727,7 +1729,15 @@ static void apply_theme_style(const LauncherTheme& th) {
 #if defined(__ANDROID__)
     style.TouchExtraPadding = ImVec2(5.0f, 5.0f);
     style.ScrollbarSize = 24.0f;
+#else
+    // A slim scrollbar that sits on the panel rather than in a trough.
+    style.ScrollbarSize = 10.0f;
 #endif
+    style.ScrollbarRounding = 12.0f;
+    style.GrabMinSize = 14.0f;
+    style.PopupRounding = th.radius_sm;
+    style.TabRounding = th.radius_sm;
+    style.PopupBorderSize = 1.0f;
     style.ChildBorderSize = 1.0f;
     style.FrameBorderSize = 1.0f;   // controls get a visible outline
     style.Colors[ImGuiCol_WindowBg]        = col(th.background);
@@ -1750,9 +1760,10 @@ static void apply_theme_style(const LauncherTheme& th) {
     style.Colors[ImGuiCol_TextLink]        = col(th.accent2);
 #endif
     style.Colors[ImGuiCol_Separator]       = col(th.border);
-    style.Colors[ImGuiCol_ScrollbarBg]     = col(th.panel);
+    style.Colors[ImGuiCol_ScrollbarBg]     = ImVec4(0, 0, 0, 0);
     style.Colors[ImGuiCol_ScrollbarGrab]   = col(th.border);
     style.Colors[ImGuiCol_ScrollbarGrabHovered] = col(th.control_hovered);
+    style.Colors[ImGuiCol_ScrollbarGrabActive]  = col(th.accent_dim);
     // Gamepad/keyboard focus ring: bright cyan so a Deck user always sees where
     // they are. NavCursor is the 1.91.4+ name; older ImGui (e.g. an rt64 host on
     // 1.90.x) calls the same slot NavHighlight.
@@ -1902,11 +1913,17 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     // A button that is off is drawn off: the panel's own fill, no glow, a
     // muted label. With the accent fill and only its label faded, a PLAY that
     // refused the disc read as active at a glance.
-    if (enabled) glow_rect(dl, mn, mx, r, th.accent, hov ? 1.6f : 1.0f, 6);
+    // The glow and edge swell in on hover or focus and settle back; a press
+    // shades the face at once and lifts as it is let go.
+    const ImGuiID item = ImGui::GetItemID();
+    const float lift = ui_motion::fade(item, enabled && (hov || foc));
+    const float press = ui_motion::fade(item + 1, enabled && act && hov, 40.0f);
+    if (enabled) glow_rect(dl, mn, mx, r, th.accent, 1.0f + 0.6f * lift, 6);
     LngColor top = enabled ? th.accent : th.panel_hovered;
     LngColor bot = enabled ? th.accent_dim : th.panel;
     grad_rect(dl, mn, mx, r, top, bot);
-    dl->AddRect(mn, mx, enabled ? imcol(th.accent, hov ? 0.9f : 0.5f) : imcol(th.border),
+    if (press > 0.0f) dl->AddRectFilled(mn, mx, IM_COL32(0, 0, 0, (int)(46.0f * press)), r);
+    dl->AddRect(mn, mx, enabled ? imcol(th.accent, 0.5f + 0.4f * lift) : imcol(th.border),
                 r, 0, px(1.0f));  // crisp edge
     // InvisibleButton draws no nav highlight itself — paint the cyan focus ring
     // when nav-focused so the CTA reads as selectable via controller/keyboard.
@@ -1940,6 +1957,18 @@ static bool g_psx_rows_ruled = false;
 static bool g_psx_row_rule_next = false;
 static bool g_psx_section_has_content = false;
 static const char* g_psx_section_title = nullptr;
+/* Where each sidebar row sat last frame, in its window's content space, so a
+ * row can light up under the pointer before its control is drawn. A row runs
+ * from its label to where the next row, sub-heading or section end starts. */
+struct PsxRowSpan { float y0, y1; };
+static std::unordered_map<ImGuiID, PsxRowSpan> g_psx_row_spans;
+static ImGuiID g_psx_open_row = 0;
+static float g_psx_open_row_y0 = 0.0f;
+static void psx_row_close(float y_end) {
+    if (!g_psx_open_row) return;
+    g_psx_row_spans[g_psx_open_row] = PsxRowSpan{g_psx_open_row_y0, y_end};
+    g_psx_open_row = 0;
+}
 static bool psx_eyebrow_repeats_title(const char* s) {
     if (!g_psx_section_title || !s) return false;
     auto same = [](const char* a, const char* b) {
@@ -1957,6 +1986,7 @@ void eyebrow_tracked(const char* s) {
     bool sub_heading = false;
     if (g_psx_rows_ruled) {
         g_psx_row_rule_next = false;
+        psx_row_close(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
         if (psx_eyebrow_repeats_title(s)) return;
         if (g_psx_section_has_content) ImGui::Dummy(ImVec2(0, px(14.0f)));
         g_psx_section_has_content = true;
@@ -2172,7 +2202,35 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     if (g_psx_compact_settings) {
         const float x = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
         const float label_w = settings_label_width();
+        float lit = 0.0f;   // 0..1, the row under the pointer brightens
         if (g_psx_rows_ruled) {
+            const float gap = ImGui::GetStyle().ItemSpacing.y;
+            psx_row_close(y - gap);
+            const ImGuiID rid = ImGui::GetID(text);
+            g_psx_open_row = rid;
+            g_psx_open_row_y0 = y;
+            auto span = g_psx_row_spans.find(rid);
+            if (span != g_psx_row_spans.end()) {
+                const ImVec2 wp = ImGui::GetWindowPos();
+                const ImVec2 mouse = ImGui::GetMousePos();
+                const float my = mouse.y - wp.y + ImGui::GetScrollY();
+                const float mx = mouse.x - wp.x;
+                const bool over = ImGui::IsWindowHovered() &&
+                                  my >= span->second.y0 - gap * 0.5f &&
+                                  my < span->second.y1 + gap * 0.5f &&
+                                  mx >= 0.0f && mx < ImGui::GetWindowWidth();
+                lit = ui_motion::fade(rid, over);
+                if (lit > 0.0f) {
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    const float top = at.y - gap * 0.5f + 1.0f;
+                    const float bottom = at.y + (span->second.y1 - span->second.y0) + gap * 0.5f - 1.0f;
+                    const float inset = px(th.spacing_sm);
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        ImVec2(at.x - inset, top),
+                        ImVec2(at.x + ImGui::GetContentRegionAvail().x + inset, bottom),
+                        imcol(th.control_hovered, 0.45f * lit), px(th.radius_sm));
+                }
+            }
             // A hairline between rows of one group (none above a group's
             // first row): the sidebar's one column reads as a list.
             if (g_psx_row_rule_next) {
@@ -2198,17 +2256,26 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
             const char* open = std::strrchr(shown, '(');
             if (open && open > shown + 1 && open[-1] == ' ') range = open;
         }
+        ImVec4 label_col = col(th.text_muted);
+        if (lit > 0.0f) {
+            const ImVec4 bright = col(th.text);
+            const float k = 0.8f * lit;
+            label_col = ImVec4(label_col.x + (bright.x - label_col.x) * k,
+                               label_col.y + (bright.y - label_col.y) * k,
+                               label_col.z + (bright.z - label_col.z) * k,
+                               label_col.w + (bright.w - label_col.w) * k);
+        }
         if (range) {
             // One group, so the control that follows lines up with the
             // label's first line, as it does for a single wrapped label.
             ImGui::BeginGroup();
-            ImGui::TextColored(col(th.text_muted), "%.*s", (int)(range - 1 - shown), shown);
+            ImGui::TextColored(label_col, "%.*s", (int)(range - 1 - shown), shown);
             ImVec4 dim = col(th.text_muted);
             dim.w *= 0.7f;
             ImGui::TextColored(dim, "%s", range);
             ImGui::EndGroup();
         } else {
-            ImGui::TextColored(col(th.text_muted), "%s", shown);
+            ImGui::TextColored(label_col, "%s", shown);
         }
         ImGui::PopTextWrapPos();
         // A wrapped label reserves its full height before the next row.
@@ -17850,6 +17917,11 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     float body_h = ImGui::GetContentRegionAvail().y - footer_h;
     if (body_h < px(80.0f)) body_h = px(80.0f);
     begin_container("body", ImVec2(0, body_h));
+    // A new view eases in, a short fade and rise, rather than cutting.
+    const float view_in = ui_motion::ease_out(
+        ui_motion::intro(ImGui::GetID("##view-intro"), (ImGuiID)m->view));
+    if (view_in < 1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (1.0f - view_in) * px(10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (0.15f + 0.85f * view_in));
     switch (m->view) {
         case LNG_VIEW_DASHBOARD:  draw_dashboard(m, th, logical_w); break;
         case LNG_VIEW_SETTINGS:   draw_settings(m, th);             break;
@@ -17863,6 +17935,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         case LNG_VIEW_CREDITS:      draw_credits(m, th);             break;
         case LNG_VIEW_LOBBY:        draw_lobby(m, th);               break;
     }
+    ImGui::PopStyleVar();
     reveal_disc_note_in_body();
     end_container();
 
@@ -18629,7 +18702,11 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         }
 
         SDL_Event ev;
-        if (SDL_WaitEventTimeout(&ev, 16)) do {
+        /* Idle between events, but while anything is still easing (a hover,
+         * a slide, a scroll) take the next frame at once: vsync paces it, so
+         * motion runs at the display's rate instead of stepping at the 16 ms
+         * timeout, which can miss every other refresh. */
+        if (SDL_WaitEventTimeout(&ev, ui_motion::moving() ? 0 : 16)) do {
             /* Window coordinates -> logical units, before anything reads the
              * event. No-op unless the platform layer synthesized the split. */
             scale_mouse_event(ev, p->input_scale);
@@ -18821,6 +18898,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         LNG_ImplSDL_NewFrame();
         apply_logical_display(p);   // logical DisplaySize + pixel-density frame
         ImGui::NewFrame();
+        ui_motion::begin_frame();
+        ui_motion::smooth_wheel_scroll();
         if (!provider_job_pending() && m->fixed_controller && m->fixed_controller->test_input &&
             (m->view != LNG_VIEW_DASHBOARD ||
              launcher_model_controller_port(m, launcher_model_player_tab(m)) != m->fixed_controller->port)) {

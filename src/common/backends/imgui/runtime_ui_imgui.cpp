@@ -6,13 +6,25 @@
 #include "launcher_theme_overrides.h"
 
 #include "imgui.h"
+#include "ui_motion.h"   // eased fades and slides (public ImGui API only)
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 
 namespace {
+
+/* True on the frame the menu opens: the pills start in place instead of
+ * sliding in from wherever they were when it last closed. */
+bool g_menu_opened = false;
+
+ImU32 mix_u32(const LngColor &a, const LngColor &b, float t, float alpha = 1.0f) {
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+                                                 a.b + (b.b - a.b) * t,
+                                                 (a.a + (b.a - a.a) * t) * alpha));
+}
 
 ImVec4 col(const LngColor &c, float alpha = 1.0f) {
     return ImVec4(c.r, c.g, c.b, c.a * alpha);
@@ -97,12 +109,22 @@ void tracked_title(const char *text, const LauncherTheme &theme) {
 
 /* The section list, drawn like the launcher's settings sidebar: each entry is
  * one button, the chosen one filled with the accent tick beside it, the others
- * muted until pointed at. The fill is fainter while the rows have the focus. */
+ * muted until pointed at. The fill is fainter while the rows have the focus.
+ * The chosen fill is one pill that slides from entry to entry; a hover fill
+ * fades in and out. */
 void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
                    bool enter_on_click) {
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    ImDrawList *list = ImGui::GetWindowDrawList();
+    list->ChannelsSplit(2);   // 0: fills and the pill, 1: labels
+    // The chosen entry's top in content space (its box reaches half an item
+    // gap above the list, so it can be negative).
+    bool have_pill = false;
+    float pill_y = 0.0f;
+    ImVec2 pill_size(0.0f, 0.0f);
+    float pill_x = 0.0f;
     for (size_t index = 0; index < ui->section_count; ++index) {
         ImGui::PushID(static_cast<int>(index));
         const bool selected = index == ui->section_index;
@@ -110,17 +132,24 @@ void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
                                                ImVec2(0.0f, theme.row_height));
         const bool hovered = ImGui::IsItemHovered();
         {
-            ImDrawList *draw = ImGui::GetWindowDrawList();
             const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-            if (selected)
-                draw->AddRectFilled(min, max, u32(theme.control, ui->in_section ? 0.7f : 1.0f),
+            const ImGuiID id = ImGui::GetItemID();
+            const float hover = ui_motion::fade(id, hovered && !selected);
+            const float lit = ui_motion::fade(id + 1, selected || hovered);
+            list->ChannelsSetCurrent(0);
+            if (hover > 0.0f)
+                list->AddRectFilled(min, max, u32(theme.control_hovered, 0.6f * hover),
                                     theme.radius_sm);
-            else if (hovered)
-                draw->AddRectFilled(min, max, u32(theme.control_hovered, 0.6f), theme.radius_sm);
-            if (selected) accent_tick(draw, min, max, theme);
-            draw->AddText(ImVec2(min.x + theme.spacing_md,
+            list->ChannelsSetCurrent(1);
+            if (selected) {
+                have_pill = true;
+                pill_y = min.y - ImGui::GetWindowPos().y + ImGui::GetScrollY();
+                pill_size = ImVec2(max.x - min.x, max.y - min.y);
+                pill_x = min.x;
+            }
+            list->AddText(ImVec2(min.x + theme.spacing_md,
                                  min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f),
-                          u32(selected || hovered ? theme.text : theme.text_muted),
+                          mix_u32(theme.text_muted, theme.text, lit),
                           ui->sections[index]);
         }
         if ((clicked || hovered) &&
@@ -131,6 +160,17 @@ void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
         }
         ImGui::PopID();
     }
+    if (have_pill) {
+        const float y = ui_motion::glide(ImGui::GetID("##section-pill"), pill_y, g_menu_opened) -
+                        ImGui::GetScrollY() + ImGui::GetWindowPos().y;
+        const float strength = ui_motion::glide(ImGui::GetID("##section-pill-a"),
+                                                ui->in_section ? 0.7f : 1.0f, g_menu_opened);
+        const ImVec2 min(pill_x, y), max(pill_x + pill_size.x, y + pill_size.y);
+        list->ChannelsSetCurrent(0);
+        list->AddRectFilled(min, max, u32(theme.control, strength), theme.radius_sm);
+        accent_tick(list, min, max, theme);
+    }
+    list->ChannelsMerge();
     ImGui::PopStyleColor(3);
 }
 
@@ -158,15 +198,47 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
     ImGui::PopID();
     ImGui::PopID();
     const int row = ui->in_section ? static_cast<int>(ui->row_index) : -1;
-    const bool changed = storage->GetInt(row_key, -2) != row ||
-                         storage->GetInt(page_key, ~page) != page;
+    const bool page_changed = storage->GetInt(page_key, ~page) != page;
+    const bool changed = storage->GetInt(row_key, -2) != row || page_changed;
     storage->SetInt(row_key, row);
     storage->SetInt(page_key, page);
     const size_t count = recomp_runtime_ui_page_entry_count(ui);
+    // A new page's rows fade up into place.
+    const float page_in = ui_motion::ease_out(
+        ui_motion::intro(ImGui::GetID("##page-intro"), static_cast<ImGuiID>(page)));
+    if (page_in < 1.0f)
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (1.0f - page_in) * theme.spacing_md * 0.6f);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (0.2f + 0.8f * page_in));
     // The chosen row: a plain fill with the accent tick, as in the launcher.
-    ImGui::PushStyleColor(ImGuiCol_Header, col(theme.control));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, col(theme.control_hovered, 0.6f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, col(theme.control));
+    // It is one pill that slides from row to row (drawn after the rows, on the
+    // channel under them); a hover fill fades in and out.
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    ImDrawList *list = ImGui::GetWindowDrawList();
+    list->ChannelsSplit(2);   // 0: fills and the pill, 1: everything else
+    list->ChannelsSetCurrent(1);
+    bool have_pill = false;   // a row is chosen (the focus is on the rows)
+    float pill_y = 0.0f, pill_x = 0.0f;
+    ImVec2 pill_size(0.0f, 0.0f);
+    auto row_fills = [&](bool selected) {
+        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        const float hover = ui_motion::fade(ImGui::GetItemID(),
+                                            ImGui::IsItemHovered() && !selected);
+        if (hover > 0.0f) {
+            list->ChannelsSetCurrent(0);
+            list->AddRectFilled(min, max, u32(theme.control_hovered, 0.6f * hover),
+                                theme.radius_sm);
+            list->ChannelsSetCurrent(1);
+        }
+        if (selected) {
+            have_pill = true;
+            pill_y = min.y - ImGui::GetWindowPos().y + ImGui::GetScrollY();
+            pill_x = min.x;
+            pill_size = ImVec2(max.x - min.x, max.y - min.y);
+        }
+    };
+    static std::unordered_map<ImGuiID, ImGuiID> shown_values;
     for (size_t index = 0; index < count; ++index) {
         char folder[96];
         const RecompRuntimeUiItem *item = recomp_runtime_ui_page_entry(
@@ -186,10 +258,13 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
                     /* The remaining rows and hover belong to the parent page.
                      * Draw the new page on the next frame. */
                     ImGui::PopID();
+                    list->ChannelsMerge();
                     ImGui::PopStyleColor(3);
+                    ImGui::PopStyleVar();
                     return;
                 }
             }
+            row_fills(selected);
             reveal_changed_row(changed && static_cast<int>(index) == row);
             if (ImGui::IsItemHovered()) {
                 ui->row_index = index;
@@ -250,14 +325,31 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
             if (item->type != RECOMP_RUNTIME_UI_INT)
                 recomp_runtime_ui_adjust_current(ui, 1, 1, 0);
         }
+        row_fills(selected);
         reveal_changed_row(changed && static_cast<int>(index) == row);
         if (ImGui::IsItemHovered()) {
             ui->row_index = index;
             ui->in_section = 1;
         }
 
-        ImDrawList *draw = ImGui::GetWindowDrawList();
-        if (selected) accent_tick(draw, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), theme);
+        ImDrawList *draw = list;
+        // A value that just changed glows and settles, so a press of left or
+        // right (or -/+) visibly lands.
+        float flash = 0.0f;
+        {
+            const ImGuiID row_id = ImGui::GetItemID();
+            const ImGuiID value_id = ImGui::GetID(value);
+            auto seen = shown_values.find(row_id);
+            float &glow = ui_motion::value(row_id + 2, 0.0f);
+            if (seen == shown_values.end()) {
+                shown_values.emplace(row_id, value_id);
+            } else if (seen->second != value_id) {
+                seen->second = value_id;
+                if (!page_changed) glow = 1.0f;
+            }
+            glow = ui_motion::approach(glow, 0.0f, 7.0f);
+            flash = glow;
+        }
         const ImVec2 end = ImGui::GetItemRectMax();
         const ImVec2 next = ImGui::GetCursorScreenPos();
         const ImU32 label_color = u32(enabled ? theme.text : theme.text_muted,
@@ -270,12 +362,19 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
                                   ui->editing_text && selected;
         if (!editing_this) {
             const ImVec2 value_size = ImGui::CalcTextSize(value);
-            draw->AddText(ImVec2(end.x - theme.spacing_md - value_size.x -
-                                    step_controls_w,
-                                start.y + theme.spacing_sm),
-                          u32(selected && enabled ? theme.accent2
-                                                  : theme.text_muted),
-                          value);
+            const ImVec2 at(end.x - theme.spacing_md - value_size.x - step_controls_w,
+                            start.y + theme.spacing_sm);
+            if (flash > 0.0f) {
+                const float pad = theme.spacing_sm * 0.6f;
+                list->ChannelsSetCurrent(0);
+                list->AddRectFilled(ImVec2(at.x - pad, at.y - pad * 0.5f),
+                                    ImVec2(at.x + value_size.x + pad,
+                                           at.y + value_size.y + pad * 0.5f),
+                                    u32(theme.accent2, 0.22f * flash), theme.radius_sm);
+                list->ChannelsSetCurrent(1);
+            }
+            const LngColor &rest = selected && enabled ? theme.accent2 : theme.text_muted;
+            draw->AddText(at, mix_u32(rest, theme.text, flash * 0.8f), value);
         }
         if (has_desc) {
             draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
@@ -343,7 +442,33 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
         if (!enabled) ImGui::EndDisabled();
         ImGui::PopID();
     }
+    if (have_pill || ui_motion::value(ImGui::GetID("##row-pill-a"), 0.0f) > 0.0f) {
+        // Fades out when the focus goes back to the sections, and jumps
+        // (rather than slides) to a row on a new page or after fading out.
+        float &shown = ui_motion::value(ImGui::GetID("##row-pill-a"), 0.0f);
+        const bool snap = have_pill && (page_changed || g_menu_opened || shown < 0.05f);
+        shown = ui_motion::approach(shown, have_pill ? 1.0f : 0.0f, ui_motion::kFast);
+        float &last_x = ui_motion::value(ImGui::GetID("##row-pill-x"), pill_x);
+        float &last_w = ui_motion::value(ImGui::GetID("##row-pill-w"), pill_size.x);
+        if (have_pill) { last_x = pill_x; last_w = pill_size.x; }
+        // With no row chosen the pill holds where it was while it fades.
+        float &held_y = ui_motion::value(ImGui::GetID("##row-pill-y"), pill_y);
+        float &held_h = ui_motion::value(ImGui::GetID("##row-pill-h"), pill_size.y);
+        const float y = ui_motion::glide(ImGui::GetID("##row-pill-y"),
+                                         have_pill ? pill_y : held_y, snap) -
+                        ImGui::GetScrollY() + ImGui::GetWindowPos().y;
+        const float h = ui_motion::glide(ImGui::GetID("##row-pill-h"),
+                                         have_pill ? pill_size.y : held_h, snap);
+        if (shown > 0.0f && h > 0.0f) {
+            const ImVec2 min(last_x, y), max(last_x + last_w, y + h);
+            list->ChannelsSetCurrent(0);
+            list->AddRectFilled(min, max, u32(theme.control, shown), theme.radius_sm);
+            if (shown > 0.5f) accent_tick(list, min, max, theme);
+        }
+    }
+    list->ChannelsMerge();
     ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
 }
 
 void push_runtime_style(const LauncherTheme &theme, bool touch_friendly,
@@ -391,13 +516,23 @@ void draw_toast(RecompRuntimeUi *ui, const LauncherTheme &theme) {
     ImGuiIO &io = ImGui::GetIO();
     const ImVec2 display = io.DisplaySize;
     if (display.x <= 0.0f || display.y <= 0.0f) return;
-    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, theme.spacing_lg),
+    // A toast drops in and fades up when it appears.
+    static int toast_last_frame = -100;
+    static float toast_t = 1.0f;
+    const int frame = ImGui::GetFrameCount();
+    if (frame != toast_last_frame + 1 && frame != toast_last_frame) toast_t = 0.0f;
+    if (frame != toast_last_frame) toast_t = ui_motion::approach(toast_t, 1.0f, ui_motion::kMed);
+    toast_last_frame = frame;
+    const float toast_in = ui_motion::ease_out(toast_t);
+    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f,
+                                   theme.spacing_lg - (1.0f - toast_in) * theme.spacing_md),
                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.92f * ui->opacity);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme.radius_lg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                         ImVec2(theme.spacing_lg, theme.spacing_md));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * toast_in);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, col(theme.panel));
     ImGui::PushStyleColor(ImGuiCol_Border, col(theme.accent2, 0.85f));
     ImGui::PushStyleColor(ImGuiCol_Text, col(theme.text));
@@ -419,7 +554,7 @@ void draw_toast(RecompRuntimeUi *ui, const LauncherTheme &theme) {
     }
     ImGui::End();
     ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(4);
 }
 
 } // namespace
@@ -440,9 +575,23 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         (ui->config.presentation_flags &
          RECOMP_RUNTIME_UI_PRESENTATION_TOUCH_FRIENDLY) != 0;
 
+    // Opening: the backdrop dims in and the panel fades up into place. A gap in
+    // frames (or a quarter second) since the menu was last drawn is an open.
+    static int last_frame = -100;
+    static double last_time = -1.0;
+    static float open_t = 1.0f;
+    const int frame = ImGui::GetFrameCount();
+    const double now = ImGui::GetTime();
+    g_menu_opened = frame != last_frame + 1 || now - last_time > 0.25;
+    last_frame = frame;
+    last_time = now;
+    if (g_menu_opened) open_t = 0.0f;
+    open_t = ui_motion::approach(open_t, 1.0f, ui_motion::kMed);
+    const float open_in = ui_motion::ease_out(open_t);
+
     ImGui::GetBackgroundDrawList()->AddRectFilled(
         ImVec2(0.0f, 0.0f), display,
-        IM_COL32(0, 0, 0, static_cast<int>(255.0f * ui->dim + 0.5f)));
+        IM_COL32(0, 0, 0, static_cast<int>(255.0f * ui->dim * open_in + 0.5f)));
 
     const float short_axis = std::min(display.x, display.y);
     // The host owns framebuffer/DPI coordinates. Size the desktop menu in
@@ -474,11 +623,13 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
                              ? display.y - margin * 2.0f
                              : max_height;
     const bool wide = width >= (touch_friendly ? 900.0f : 640.0f * desktop_scale);
-    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
+    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f,
+                                   display.y * 0.5f + (1.0f - open_in) * theme.spacing_lg),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
 
     push_runtime_style(theme, touch_friendly, ui->opacity, desktop_scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * open_in);
     // The host drives selection through recomp_runtime_ui_handle_input. ImGui's
     // own keyboard/gamepad navigation would move a second, hidden cursor over
     // the same rows, and Enter / A would activate whichever row that one is
@@ -614,6 +765,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             recomp_runtime_ui_close(ui);
     }
     ImGui::End();
+    ImGui::PopStyleVar();   // the opening fade
     pop_runtime_style();
     // Over the menu too: a shortcut can still answer while it is open.
     if (recomp_runtime_ui_toast_visible(ui)) draw_toast(ui, theme);
