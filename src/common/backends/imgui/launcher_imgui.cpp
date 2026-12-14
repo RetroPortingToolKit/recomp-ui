@@ -8102,6 +8102,52 @@ static void draw_kb_profile_notes(const LauncherTheme& th) {
 // ControllerSpec.buttons[]/button_count (launcher_system.h) so each system
 // renders its own real vocabulary (SNES: A/B/X/Y/L/R/...; PSX: Triangle/
 // Circle/Cross/Square/L1/L2/R1/R2/L3/R3/...) instead of a hardcoded SNES set.
+static void draw_mod_feature_option(LauncherModel* m,
+                                    const RecompLauncherCModFeature& feature,
+                                    const RecompLauncherCModOption& option);
+
+/* The seat's device configuration: every controller-device option
+ * (RecompLauncherCModOption.device_option) of an enabled feature whose Type
+ * is the seat's current Type, one card per option group, in the order the
+ * host lists them. Nothing at all for a pad seat of a host without such
+ * options, so every existing Configure page is unchanged. */
+static void draw_controller_device_options(LauncherModel* m, int p) {
+    const auto* mods = m->mods;
+    if (!mods || !mods->feature_count || !mods->feature_get ||
+        !mods->feature_option_get || !mods->feature_set_option) return;
+    struct Entry { RecompLauncherCModFeature feature; RecompLauncherCModOption option; };
+    std::vector<Entry> shown;
+    std::vector<std::string> groups;
+    for (int i = 0, n = mods->feature_count(mods->ctx); i < n; ++i) {
+        Entry e{};
+        if (!mods->feature_get(mods->ctx, i, &e.feature) || !e.feature.enabled) continue;
+        for (int j = 0; j < e.feature.option_count; ++j) {
+            if (!mods->feature_option_get(mods->ctx, e.feature.package_id, e.feature.id, j, &e.option) ||
+                !launcher_model_device_option_shown(m, p, &e.option)) continue;
+            if (std::find(groups.begin(), groups.end(), e.option.group) == groups.end())
+                groups.push_back(e.option.group);
+            shown.push_back(e);
+        }
+    }
+    for (const auto& group : groups) {
+        ImGui::PushID(group.c_str());
+        if (begin_panel("cfg_device", 0)) {
+            std::string upper = ui_text(group.empty() ? "Device" : group.c_str());
+            for (char& c : upper) c = (char)std::toupper((unsigned char)c);
+            eyebrow(upper.c_str());
+            ImGui::BeginDisabled(!launcher_model_can_open_mods(m));
+            for (const auto& e : shown) {
+                if (group != e.option.group) continue;
+                ImGui::PushID(e.feature.package_id); ImGui::PushID(e.feature.id);
+                draw_mod_feature_option(m, e.feature, e.option);
+                ImGui::PopID(); ImGui::PopID();
+            }
+            ImGui::EndDisabled();
+        } end_panel();
+        ImGui::PopID();
+    }
+}
+
 void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     if (host_input_available()) { draw_host_controller(m, th); return; }
     const int p = m->cfg_player;
@@ -8350,6 +8396,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                 launcher_model_set_deadzone(m, p, dz);
         }
     } end_panel();
+
+    draw_controller_device_options(m, p);
 
     // Pak for THIS controller port, so it's reachable from the Controller page
     // without going back to the dashboard. Literally the same picker and the
@@ -15343,8 +15391,8 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                 RecompLauncherCModOption option{};
                 if (!mods->feature_option_get(
                         mods->ctx, feature.package_id, feature.id,
-                        index, &option)) {
-                    continue;
+                        index, &option) || option.device_option) {
+                    continue;   /* device options live on the Controller page */
                 }
                 if (last_group != option.group) {
                     last_group = option.group;

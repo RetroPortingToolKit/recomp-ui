@@ -1595,6 +1595,10 @@ void launcher_model_set_port_type(LauncherModel* m, int player, int index);
 // RECOMP_LAUNCHER_SRC_MOUSE/_GUNCON while the seat's Type is a pointer
 // device (Input Mouse or None); 0 for a pad type.
 int launcher_model_port_type_pointer(const LauncherModel* m, int player);
+// 1 when `option` is a controller-device option (device_option) for the
+// seat's current Type; 0 for an ordinary option or another Type's.
+int launcher_model_device_option_shown(const LauncherModel* m, int player,
+                                       const RecompLauncherCModOption* option);
 // 1 when the Input "Mouse" may be chosen for the seat; 0 while another
 // visible seat's pointer device already holds the host mouse.
 int launcher_model_pointer_free_for(const LauncherModel* m, int player);

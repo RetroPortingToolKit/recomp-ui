@@ -6489,6 +6489,17 @@ int launcher_model_port_type_pointer(const LauncherModel* m, int player) {
     return 0;
 }
 
+int launcher_model_device_option_shown(const LauncherModel* m, int player,
+                                       const RecompLauncherCModOption* option) {
+    if (!m || !option || !option->device_option) return 0;
+    if (player < 0 || player >= LNG_MAX_PLAYERS) return 0;
+    const int pointer = launcher_model_port_type_pointer(m, player);
+    if (option->device_pointer) return pointer == option->device_pointer;
+    if (pointer) return 0;
+    return option->device_pad_mode == 0 ||
+           m->s.pad_mode[player] == option->device_pad_mode;
+}
+
 int launcher_model_port_type_index(const LauncherModel* m, int player) {
     LauncherPortType t[LNG_PORT_TYPE_MAX];
     int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
