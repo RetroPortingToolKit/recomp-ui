@@ -4122,14 +4122,13 @@ static void draw_host_card_paths(LauncherModel* m, const LauncherTheme& th) {
         const char* labels[2];
         bool on[2];
         const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
+        const bool show_usage = !(m->profile && launcher_console_is_gamecube(m->profile->id));
         const RuiTabIcon icon = has_switch ? RuiTabIcon::StatusDot : RuiTabIcon::None;
         const RuiTabIcon icons[2] = { icon, icon };
         for (int slot = 0; slot < slots; ++slot) {
             snprintf(fallback[slot], sizeof(fallback[slot]), "%s %d", ui_text("Card"), slot + 1);
             labels[slot] = m->card_paths->slots[slot].label ? m->card_paths->slots[slot].label : fallback[slot];
-            // As the PlayStation tabs: the used count on the tab, and its dot
-            // saying whether the card is enabled (optional members only).
-            if (m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
+            if (show_usage && m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
                 snprintf(counted[slot], sizeof(counted[slot]), "%s \xC2\xB7 %d/%d", labels[slot],
                          m->host_card_info[slot].used, m->host_card_info[slot].capacity);
                 labels[slot] = counted[slot];
