@@ -8,6 +8,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 
@@ -61,14 +62,68 @@ void value_text(RecompRuntimeUi *ui, const RecompRuntimeUiItem *item,
     }
 }
 
+/* The accent tick the launcher puts beside a chosen entry and a heading. */
+void accent_tick(ImDrawList *draw, ImVec2 min, ImVec2 max,
+                 const LauncherTheme &theme) {
+    const float h = max.y - min.y;
+    const float w = std::max(3.0f, theme.spacing_sm * 0.4f);
+    // A selectable's box reaches into the window padding, past the clip edge;
+    // the tick sits at the visible edge of the fill.
+    const float x = std::max(min.x, draw->GetClipRectMin().x);
+    draw->AddRectFilled(ImVec2(x, min.y + h * 0.24f),
+                        ImVec2(x + w, min.y + h * 0.76f),
+                        u32(theme.accent), w * 0.5f);
+}
+
+/* A page title as the launcher's settings draw one: the accent tick, then the
+ * title in letter-spaced capitals. */
+void tracked_title(const char *text, const LauncherTheme &theme) {
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetTextLineHeight();
+    const float tick = std::max(3.0f, theme.spacing_sm * 0.4f);
+    draw->AddRectFilled(ImVec2(p.x, p.y + h * 0.12f), ImVec2(p.x + tick, p.y + h * 0.9f),
+                        u32(theme.accent2), tick * 0.5f);
+    float x = p.x + tick + theme.spacing_sm;
+    const float track = std::max(1.0f, theme.spacing_sm * 0.28f);
+    char glyph[2] = {0, 0};
+    for (const char *q = text; *q; ++q) {
+        glyph[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(*q)));
+        draw->AddText(ImVec2(x, p.y), u32(theme.accent2), glyph);
+        x += ImGui::CalcTextSize(glyph).x + track;
+    }
+    ImGui::Dummy(ImVec2(x - p.x, h));
+}
+
+/* The section list, drawn like the launcher's settings sidebar: each entry is
+ * one button, the chosen one filled with the accent tick beside it, the others
+ * muted until pointed at. The fill is fainter while the rows have the focus. */
 void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
                    bool enter_on_click) {
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
     for (size_t index = 0; index < ui->section_count; ++index) {
         ImGui::PushID(static_cast<int>(index));
         const bool selected = index == ui->section_index;
-        const bool clicked = ImGui::Selectable(ui->sections[index], selected, 0,
+        const bool clicked = ImGui::Selectable("##section", selected, 0,
                                                ImVec2(0.0f, theme.row_height));
-        if ((clicked || ImGui::IsItemHovered()) &&
+        const bool hovered = ImGui::IsItemHovered();
+        {
+            ImDrawList *draw = ImGui::GetWindowDrawList();
+            const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+            if (selected)
+                draw->AddRectFilled(min, max, u32(theme.control, ui->in_section ? 0.7f : 1.0f),
+                                    theme.radius_sm);
+            else if (hovered)
+                draw->AddRectFilled(min, max, u32(theme.control_hovered, 0.6f), theme.radius_sm);
+            if (selected) accent_tick(draw, min, max, theme);
+            draw->AddText(ImVec2(min.x + theme.spacing_md,
+                                 min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f),
+                          u32(selected || hovered ? theme.text : theme.text_muted),
+                          ui->sections[index]);
+        }
+        if ((clicked || hovered) &&
             (index != ui->section_index || (clicked && enter_on_click))) {
             const int was_in_section = ui->in_section;
             recomp_runtime_ui_enter_section(ui, index);
@@ -76,6 +131,7 @@ void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
         }
         ImGui::PopID();
     }
+    ImGui::PopStyleColor(3);
 }
 
 /* Host navigation owns selection, so ImGui's keyboard focus cannot reveal it.
@@ -107,6 +163,10 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
     storage->SetInt(row_key, row);
     storage->SetInt(page_key, page);
     const size_t count = recomp_runtime_ui_page_entry_count(ui);
+    // The chosen row: a plain fill with the accent tick, as in the launcher.
+    ImGui::PushStyleColor(ImGuiCol_Header, col(theme.control));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, col(theme.control_hovered, 0.6f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, col(theme.control));
     for (size_t index = 0; index < count; ++index) {
         char folder[96];
         const RecompRuntimeUiItem *item = recomp_runtime_ui_page_entry(
@@ -126,6 +186,7 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
                     /* The remaining rows and hover belong to the parent page.
                      * Draw the new page on the next frame. */
                     ImGui::PopID();
+                    ImGui::PopStyleColor(3);
                     return;
                 }
             }
@@ -146,6 +207,17 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
         ImGui::PushID(static_cast<int>(index));
         if (!enabled) ImGui::BeginDisabled();
         const ImVec2 start = ImGui::GetCursorScreenPos();
+        /* A hairline between rows, as the launcher's settings draw them. None
+         * touches the selected row: its highlight already sets it apart. */
+        const bool after_selected =
+            ui->in_section && index > 0 && index - 1 == ui->row_index;
+        if (index > 0 && !selected && !after_selected) {
+            const float y = start.y - ImGui::GetStyle().ItemSpacing.y * 0.5f;
+            ImGui::GetWindowDrawList()->AddLine(
+                ImVec2(start.x + theme.spacing_md, y),
+                ImVec2(start.x + ImGui::GetContentRegionAvail().x - theme.spacing_md, y),
+                u32(theme.border, 0.55f), 1.0f);
+        }
         /* A description wraps inside the row; the row grows by its extra lines. */
         const bool has_desc = item->description && item->description[0];
         const float desc_wrap_w =
@@ -185,6 +257,7 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
         }
 
         ImDrawList *draw = ImGui::GetWindowDrawList();
+        if (selected) accent_tick(draw, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), theme);
         const ImVec2 end = ImGui::GetItemRectMax();
         const ImVec2 next = ImGui::GetCursorScreenPos();
         const ImU32 label_color = u32(enabled ? theme.text : theme.text_muted,
@@ -251,6 +324,8 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
                 ImVec2(end.x - theme.spacing_sm -
                            step_button_w * 2.0f - step_gap,
                        start.y + (row_h - button_h) * 0.5f));
+            // On the chosen row the buttons would share its fill; lift them.
+            if (selected) ImGui::PushStyleColor(ImGuiCol_Button, col(theme.control_hovered));
             if (ImGui::Button("-", ImVec2(step_button_w, button_h))) {
                 ui->row_index = index;
                 ui->in_section = 1;
@@ -262,11 +337,13 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
                 ui->in_section = 1;
                 recomp_runtime_ui_adjust_current(ui, 1, 1, 0);
             }
+            if (selected) ImGui::PopStyleColor();
             ImGui::SetCursorScreenPos(next);
         }
         if (!enabled) ImGui::EndDisabled();
         ImGui::PopID();
     }
+    ImGui::PopStyleColor(3);
 }
 
 void push_runtime_style(const LauncherTheme &theme, bool touch_friendly,
@@ -471,25 +548,34 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             const float sidebar_w = touch_friendly
                 ? std::clamp(width * 0.20f, 280.0f, 520.0f)
                 : 190.0f * desktop_scale;
-            ImGui::BeginChild("##sections", ImVec2(sidebar_w, content_h), true);
+            // As the launcher's settings: no boxes, the section list on the
+            // left, a hairline, then the rows under a tracked title.
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+            ImGui::BeginChild("##sections", ImVec2(sidebar_w, content_h), false);
             draw_sections(ui, theme, false);
             ImGui::EndChild();
-            ImGui::SameLine();
-            ImGui::BeginChild("##items", ImVec2(0.0f, content_h), true);
+            ImGui::SameLine(0.0f, theme.spacing_lg);
+            {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float x = p.x - theme.spacing_lg * 0.5f;
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(x, p.y), ImVec2(x, p.y + content_h),
+                                                    u32(theme.border, 0.7f), 1.0f);
+            }
+            ImGui::BeginChild("##items", ImVec2(0.0f, content_h), false);
             char page_title[256];
             recomp_runtime_ui_page_title(ui, page_title, sizeof(page_title));
             if (ui->page[0]) {
                 if (ImGui::SmallButton("< Back")) recomp_runtime_ui_leave_folder(ui);
                 ImGui::SameLine();
             }
-            ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent2));
-            ImGui::TextUnformatted(page_title);
-            ImGui::PopStyleColor();
-            ImGui::Separator();
+            tracked_title(page_title, theme);
+            ImGui::Dummy(ImVec2(0.0f, theme.spacing_sm * 0.5f));
             draw_items(ui, theme, touch_friendly, desktop_scale);
             ImGui::EndChild();
+            ImGui::PopStyleColor();
         } else {
-            ImGui::BeginChild("##content", ImVec2(0.0f, content_h), true);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+            ImGui::BeginChild("##content", ImVec2(0.0f, content_h), false);
             if (ui->in_section) {
                 if (ImGui::SmallButton("< Back") &&
                     !recomp_runtime_ui_leave_folder(ui))
@@ -504,10 +590,12 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
                 draw_sections(ui, theme, true);
             }
             ImGui::EndChild();
+            ImGui::PopStyleColor();
         }
 
         ImGui::Separator();
         // Text owns its own wrapping region; it cannot run behind Resume.
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
         ImGui::BeginChild("##footer", ImVec2(text_w, footer_content_h), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PushTextWrapPos(0.0f);
@@ -520,6 +608,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         }
         ImGui::PopTextWrapPos();
         ImGui::EndChild();
+        ImGui::PopStyleColor();
         ImGui::SameLine();
         if (ImGui::Button(close_label, ImVec2(close_w, close_h)))
             recomp_runtime_ui_close(ui);

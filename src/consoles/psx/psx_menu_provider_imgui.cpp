@@ -70,6 +70,24 @@ int key_input(int key) {
     }
 }
 
+#if defined(LNG_SDL3)
+// The game hides the system pointer while it is fullscreen. The menu shows it
+// for as long as it is open, as the launcher does, and hides it again on the
+// way out only if it was the menu that showed it. Main thread (SDL events).
+bool g_cursor_shown_by_menu = false;
+void sync_cursor(bool open) {
+    if (open && !g_cursor_shown_by_menu && !SDL_CursorVisible()) {
+        SDL_ShowCursor();
+        g_cursor_shown_by_menu = true;
+    } else if (!open && g_cursor_shown_by_menu) {
+        SDL_HideCursor();
+        g_cursor_shown_by_menu = false;
+    }
+}
+#endif
+
+int sdl_event_locked(const SDL_Event &e, RecompRuntimeUi *ui, bool open);
+
 }  // namespace
 
 int sdl_event(const void *p) {
@@ -78,7 +96,16 @@ int sdl_event(const void *p) {
     std::lock_guard<std::mutex> lk(lock());
     RecompRuntimeUi *ui = model();
     if (!ui) return 0;
-    const bool open = recomp_runtime_ui_is_open(ui) != 0;
+    const int handled = sdl_event_locked(e, ui, recomp_runtime_ui_is_open(ui) != 0);
+#if defined(LNG_SDL3)
+    // After the event: it may have opened or closed the menu.
+    sync_cursor(recomp_runtime_ui_is_open(ui) != 0);
+#endif
+    return handled;
+}
+
+namespace {
+int sdl_event_locked(const SDL_Event &e, RecompRuntimeUi *ui, bool open) {
 #if defined(LNG_SDL3)
     if (e.type == SDL_EVENT_KEY_DOWN) {
         const SDL_Keycode k = e.key.key;
@@ -169,10 +196,11 @@ int sdl_event(const void *p) {
         return 0;
     }
 #else
-    (void)e; (void)open;
+    (void)e; (void)ui; (void)open;
     return 0;  // SDL2 hosts: drive it with recomp_ui_psx_menu_input()
 #endif
 }
+}  // namespace
 
 void draw(int w, int h) {
     std::lock_guard<std::mutex> lk(lock());
