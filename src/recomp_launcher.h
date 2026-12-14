@@ -1097,7 +1097,19 @@ typedef struct RecompLauncherCModOption {
     int  allow_wheel;
     /* Decimal slider display; stored values remain integers. Zero means 1. */
     int64_t display_divisor;
+    /* Controller-device option. Zero (the default) is an ordinary option.
+     * Non-zero: the option configures one controller Type, so the Settings
+     * pages and the Mods detail page leave it out and the Controller page's Configure view shows
+     * it, under its group heading, for a seat whose Type matches: the pointer
+     * Type device_pointer when that is non-zero (a player_src value, e.g.
+     * RECOMP_LAUNCHER_SRC_MOUSE), else the pad Type device_pad_mode, or any
+     * pad Type when that is 0. A host lists a device option only when it
+     * offers the device. Appended; RECOMP_LAUNCHER_HAS_DEVICE_OPTIONS. */
+    int device_option;
+    int device_pointer;
+    int device_pad_mode;
 } RecompLauncherCModOption;
+#define RECOMP_LAUNCHER_HAS_DEVICE_OPTIONS 1
 
 typedef struct RecompLauncherCModChoice {
     char value[RECOMP_LAUNCHER_MOD_VALUE_MAX];

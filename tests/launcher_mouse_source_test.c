@@ -296,7 +296,43 @@ static void test_host_seeded_mouse_in_port_2(void) {
     free(m);
 }
 
+/* A controller-device option shows only on a seat whose Type is its device:
+ * a PS1 Mouse option on a Mouse seat, a neGcon option on a neGcon seat, an
+ * any-pad option on every pad Type, and an ordinary option on none. */
+static void test_device_options_follow_type(void) {
+    LauncherModel* m = session(1, SRC_KEYBOARD);
+    if (!m) return;
+    RecompLauncherCModOption mouse_opt, negcon_opt, any_pad_opt, plain_opt;
+    memset(&mouse_opt, 0, sizeof mouse_opt);
+    memset(&negcon_opt, 0, sizeof negcon_opt);
+    memset(&any_pad_opt, 0, sizeof any_pad_opt);
+    memset(&plain_opt, 0, sizeof plain_opt);
+    mouse_opt.device_option = 1; mouse_opt.device_pointer = RECOMP_LAUNCHER_SRC_MOUSE;
+    negcon_opt.device_option = 1; negcon_opt.device_pad_mode = RECOMP_LAUNCHER_PAD_MODE_NEGCON;
+    any_pad_opt.device_option = 1;
+    m->s.pad_mode[0] = 1;
+    expect(!launcher_model_device_option_shown(m, 0, &mouse_opt) &&
+           !launcher_model_device_option_shown(m, 0, &negcon_opt) &&
+           launcher_model_device_option_shown(m, 0, &any_pad_opt) &&
+           !launcher_model_device_option_shown(m, 0, &plain_opt),
+           "an Analog seat shows only the any-pad device option");
+    launcher_model_set_source(m, 0, RECOMP_LAUNCHER_SRC_MOUSE, 0, NULL, NULL);
+    expect(launcher_model_device_option_shown(m, 0, &mouse_opt) &&
+           !launcher_model_device_option_shown(m, 0, &any_pad_opt),
+           "a PS1 Mouse seat shows the PS1 Mouse option, not pad options");
+    launcher_model_set_source(m, 0, SRC_KEYBOARD, 0, NULL, NULL);
+    m->s.pad_mode[0] = RECOMP_LAUNCHER_PAD_MODE_NEGCON;
+    expect(launcher_model_device_option_shown(m, 0, &negcon_opt) &&
+           !launcher_model_device_option_shown(m, 0, &mouse_opt),
+           "a neGcon seat shows the neGcon option");
+    expect(!launcher_model_device_option_shown(m, LNG_MAX_PLAYERS, &any_pad_opt) &&
+           !launcher_model_device_option_shown(NULL, 0, &any_pad_opt),
+           "out-of-range seats show nothing");
+    free(m);
+}
+
 int main(void) {
+    test_device_options_follow_type();
     test_host_without_native_mouse();
     test_psx_offers_mouse();
     test_host_seeded_mouse_survives_init();

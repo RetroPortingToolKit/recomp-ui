@@ -6,7 +6,8 @@
 // option's group is its heading on that page. A heading equal to the page name,
 // or empty from an older host, marks the page's main rows, which keep their
 // place in the page's existing cards; every other heading gets a card of its
-// own, in the order the host lists it.
+// own, in the order the host lists it. A controller-device option
+// (device_option) is drawn on the Controller page instead.
 static const char kPsxSettingsPackage[]="psx.runtime.settings";
 
 static bool psx_feature(LauncherModel* m, const char* package, const char* id,
@@ -207,7 +208,7 @@ static int psx_runtime_rows(LauncherModel* m, const char* page, const char* card
     if (draw) { ImGui::PushID(f.package_id); ImGui::PushID(f.id); ImGui::BeginDisabled(!launcher_model_can_open_mods(m)); }
     for (int i=0;i<f.option_count;++i) {
         RecompLauncherCModOption o{};
-        if (!p->feature_option_get(p->ctx,f.package_id,f.id,i,&o)) continue;
+        if (!p->feature_option_get(p->ctx,f.package_id,f.id,i,&o) || o.device_option) continue;
         const bool headed=psx_option_headed(f,o);
         if (heading ? !headed || strcmp(o.group,heading) : headed || strcmp(psx_option_card(m,f,o),card)) continue;
         ++count;
@@ -226,7 +227,7 @@ static std::vector<std::string> psx_page_headings(LauncherModel* m, const char* 
     if (!p || !p->feature_option_get || !psx_feature(m,kPsxSettingsPackage,page,f)) return out;
     for (int i=0;i<f.option_count;++i) {
         RecompLauncherCModOption o{};
-        if (p->feature_option_get(p->ctx,f.package_id,f.id,i,&o) && psx_option_headed(f,o) &&
+        if (p->feature_option_get(p->ctx,f.package_id,f.id,i,&o) && !o.device_option && psx_option_headed(f,o) &&
             std::find(out.begin(),out.end(),o.group)==out.end()) out.push_back(o.group);
     }
     return out;
@@ -259,7 +260,7 @@ static void psx_package_group(LauncherModel* m,const char* package) {
             ImGui::BeginDisabled(!f.enabled);
             for (int j=0;j<f.option_count;++j) {
                 RecompLauncherCModOption o{};
-                if (p->feature_option_get(p->ctx,f.package_id,f.id,j,&o)) draw_mod_feature_option(m,f,o);
+                if (p->feature_option_get(p->ctx,f.package_id,f.id,j,&o) && !o.device_option) draw_mod_feature_option(m,f,o);
             }
             ImGui::EndDisabled(); ImGui::EndDisabled();
             if (f.status[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s",f.status);
