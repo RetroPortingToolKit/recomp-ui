@@ -90,10 +90,14 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   brand        = Smashing!                 ; name in the header (default: game name)
 //   kicker       = Animal Adventures · Recompiled   ; line under the brand
 //   headline     = The Wild Thornberrys | Animal Adventures   ; | breaks a line
+//   best_resolution = display, 4k            ; PSX: the internal resolution the Best
+//                                            ; picture preset sets (default 4x); any
+//                                            ; others listed also count as Best
 typedef struct {
     char style[16];
     char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
     char brand[48], kicker[96], headline[128];
+    char best_resolution[64];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);

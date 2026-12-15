@@ -72,6 +72,30 @@ static const PsxPresetValue kPsxPreset[] = {
 // The internal resolution when the host has no native resolution list.
 static const PsxPresetValue kPsxPresetRuntimeResolution =
     {kPsxSettingsPackage, nullptr, "video.internal_resolution", "1x", "4x"};
+/* A title's [shell] best_resolution replaces Best's 4x: a comma-separated list
+ * whose first choice Best sets. Returns the choice at `index`, empty past the end. */
+static std::string psx_title_best_resolution(int index) {
+    std::string list=launcher_theme_game_shell()->best_resolution;
+    for (size_t at=0; at<=list.size() && !list.empty();) {
+        const size_t comma=std::min(list.find(',',at),list.size());
+        size_t b=at,e=comma;
+        while (b<e && list[b]==' ') ++b;
+        while (e>b && list[e-1]==' ') --e;
+        if (index--==0) return list.substr(b,e-b);
+        at=comma+1;
+    }
+    return {};
+}
+/* Whether a value is Best's for this entry. The title's other listed
+ * resolutions count too, so picking one by hand does not turn Best off. */
+static bool psx_preset_is_best(const PsxPresetValue& item, const char* value) {
+    if (!strcmp(value,item.best)) return true;
+    if (strcmp(item.option,kPsxPresetRuntimeResolution.option)) return false;
+    std::string choice;
+    for (int i=1; !(choice=psx_title_best_resolution(i)).empty(); ++i)
+        if (choice==value) return true;
+    return false;
+}
 // Presets change visual PGXP overrides only. The player's CPU propagation,
 // precise culling and title-specific tuning remain untouched.
 
@@ -101,8 +125,11 @@ template <typename Fn> static int psx_preset_each(LauncherModel* m, Fn&& fn) {
     RecompLauncherCModFeature f{}; RecompLauncherCModOption o{};
     for (const auto& item:kPsxPreset)
         if (psx_preset_entry(m,item,f,o)) { ++count; if (!fn(item,f,o)) return -1; }
-    if (!launcher_model_internal_resolution_offered(m) && psx_preset_entry(m,kPsxPresetRuntimeResolution,f,o)) {
-        ++count; if (!fn(kPsxPresetRuntimeResolution,f,o)) return -1;
+    const std::string title_best=psx_title_best_resolution(0);
+    PsxPresetValue resolution=kPsxPresetRuntimeResolution;
+    if (!title_best.empty()) resolution.best=title_best.c_str();
+    if (!launcher_model_internal_resolution_offered(m) && psx_preset_entry(m,resolution,f,o)) {
+        ++count; if (!fn(resolution,f,o)) return -1;
     }
     return count;
 }
@@ -123,7 +150,7 @@ static int psx_current_preset(LauncherModel* m) {
     psx_preset_each(m,[&](const PsxPresetValue& item,const RecompLauncherCModFeature&,
                           const RecompLauncherCModOption& o) {
         faithful &= !strcmp(o.value,item.faithful);
-        best &= !strcmp(o.value,item.best);
+        best &= psx_preset_is_best(item,o.value);
         return true;
     });
     if (psx_native_resolution_preset(m)) {

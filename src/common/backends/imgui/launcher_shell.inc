@@ -489,11 +489,15 @@ void shell_card_rect(ImDrawList* dl, const LauncherTheme& th, ImVec2 a, ImVec2 b
 }
 
 
-// Gold brackets at the four corners of a frame.
+// Gold brackets at the four corners of a frame. They stand a little outside
+// it, so a frame flush with the page's edge needs the clip widened sideways to
+// match; up and down, the page still clips them.
 void shell_corners(ImDrawList* dl, const LauncherTheme& th, ImVec2 a, ImVec2 b) {
     const float l = px(22.0f), t = px(2.5f), o = px(6.0f);
     const ImU32 c = imcol(th.accent2, 0.9f);
     const ImVec2 A(a.x - o, a.y - o), B(b.x + o, b.y + o);
+    const ImVec2 cmin = dl->GetClipRectMin(), cmax = dl->GetClipRectMax();
+    dl->PushClipRect(ImVec2(cmin.x - o, cmin.y), ImVec2(cmax.x + o, cmax.y));
     dl->AddRectFilled(A, ImVec2(A.x + l, A.y + t), c);
     dl->AddRectFilled(A, ImVec2(A.x + t, A.y + l), c);
     dl->AddRectFilled(ImVec2(B.x - l, A.y), ImVec2(B.x, A.y + t), c);
@@ -502,6 +506,7 @@ void shell_corners(ImDrawList* dl, const LauncherTheme& th, ImVec2 a, ImVec2 b) 
     dl->AddRectFilled(ImVec2(A.x, B.y - l), ImVec2(A.x + t, B.y), c);
     dl->AddRectFilled(ImVec2(B.x - l, B.y - t), B, c);
     dl->AddRectFilled(ImVec2(B.x - t, B.y - l), B, c);
+    dl->PopClipRect();
 }
 
 

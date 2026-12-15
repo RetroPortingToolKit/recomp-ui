@@ -292,6 +292,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"brand", out->brand, sizeof out->brand, 0},
         {"kicker", out->kicker, sizeof out->kicker, 0},
         {"headline", out->headline, sizeof out->headline, 0},
+        {"best_resolution", out->best_resolution, sizeof out->best_resolution, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
