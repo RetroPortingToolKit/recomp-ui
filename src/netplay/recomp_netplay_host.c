@@ -4062,6 +4062,24 @@ static void auto_log(const char *role, const char *stage)
           rnet_lobby_in_lobby(), err ? err : "");
 }
 
+/* Online rooms are carried over the waiting room's ICE links, and a start
+ * sent before every seat's link has completed is refused by the client
+ * ("ice_not_connected"). A person waits for each seat to say connected; the
+ * headless host must too. 1 when the room needs no links or all are up. */
+static int auto_ice_ready(void)
+{
+#ifdef RUI_HAVE_ICE_HUB
+  RNetHostIceStatus st;
+  memset(&st, 0, sizeof(st));
+  if (!rnet_lobby_host_ice_status(&st) || st.role != 1)
+    return 1;
+  return st.peer_count >= rnet_lobby_member_count() - 1 &&
+         st.completed >= st.peer_count;
+#else
+  return 1;
+#endif
+}
+
 int recomp_netplay_host_auto_launch(const char *role, const char *player_name,
                                     const char *lobby_name, unsigned timeout_ms,
                                     RecompLauncherCNetplayLaunch *out)
@@ -4165,7 +4183,8 @@ int recomp_netplay_host_auto_launch(const char *role, const char *player_name,
       host_ready_sent = 1;
       auto_log(role, "ready_sent");
     }
-    if (is_host && host_ready_sent && cb->all_ready(NULL) && !start_sent) {
+    if (is_host && host_ready_sent && cb->all_ready(NULL) && !start_sent &&
+        auto_ice_ready()) {
       if (cb->request_start(NULL, &settings) != 0) {
         auto_log(role, "start_failed");
         return -9;
