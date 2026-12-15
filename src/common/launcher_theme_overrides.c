@@ -46,6 +46,7 @@ static int g_game_overrides_loaded;
 static LauncherAmbient g_game_ambient = {"motes", 1.0f, 0u, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, -1.0f, 0};
 static LauncherSound g_game_sound = {"soft", 0.5f};
 static LauncherShell g_game_shell;
+static LauncherMap g_game_map;
 
 static void trim(const char** begin, const char** end) {
     while (*begin < *end && isspace((unsigned char)**begin)) ++*begin;
@@ -322,6 +323,124 @@ int launcher_shell_parse(const char* text, LauncherShell* out) {
 
 const LauncherShell* launcher_theme_game_shell(void) { return &g_game_shell; }
 
+// ---- [map]
+static void copy_field(char* dst, size_t cap, const char* b, const char* e) {
+    trim(&b, &e);
+    size_t n = (size_t)(e - b);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, b, n);
+    dst[n] = '\0';
+}
+
+static int parse_unit(const char* b, const char* e, float* out) {
+    char num[32];
+    trim(&b, &e);
+    const size_t n = (size_t)(e - b);
+    if (n == 0 || n >= sizeof num) return 0;
+    memcpy(num, b, n);
+    num[n] = '\0';
+    char* stop = NULL;
+    const double v = strtod(num, &stop);
+    if (!stop || *stop != '\0' || v < 0.0 || v > 1.0) return 0;
+    *out = (float)v;
+    return 1;
+}
+
+// "Name, x, y, b.b[=Part], ..." -- one stop.
+static int map_stop(const char* b, const char* e, LauncherMapStop* s) {
+    memset(s, 0, sizeof *s);
+    const char* field[2 + 2 + LAUNCHER_MAP_FLAGS + 1];
+    const char* fend[2 + 2 + LAUNCHER_MAP_FLAGS + 1];
+    int n = 0;
+    for (const char* p = b; n < (int)(sizeof field / sizeof field[0]);) {
+        const char* c = memchr(p, ',', (size_t)(e - p));
+        field[n] = p;
+        fend[n] = c ? c : e;
+        ++n;
+        if (!c) break;
+        p = c + 1;
+    }
+    if (n < 4 || n > 3 + LAUNCHER_MAP_FLAGS) return 0;
+    copy_field(s->name, sizeof s->name, field[0], fend[0]);
+    if (!s->name[0] || !parse_unit(field[1], fend[1], &s->x) || !parse_unit(field[2], fend[2], &s->y)) return 0;
+    for (int i = 3; i < n; ++i) {
+        const char *fb = field[i], *fe = fend[i];
+        trim(&fb, &fe);
+        const char* eq = memchr(fb, '=', (size_t)(fe - fb));
+        const char* ve = eq ? eq : fe;
+        // "byte.bit": decimal digits, a dot, one digit 0-7.
+        const char* q = fb;
+        unsigned byte = 0, digits = 0;
+        while (q < ve && *q >= '0' && *q <= '9' && digits < 3) byte = byte * 10u + (unsigned)(*q++ - '0'), ++digits;
+        const char* r = q;
+        while (r < ve && (*r == ' ' || *r == '\t')) ++r;
+        if (!digits || byte > 255 || r + 2 > ve || r[0] != '.' || r[1] < '0' || r[1] > '7') return 0;
+        const unsigned bit = (unsigned)(r[1] - '0');
+        for (r += 2; r < ve; ++r) if (*r != ' ' && *r != '\t') return 0;
+        const int k = s->flag_count++;
+        s->byte[k] = (unsigned char)byte;
+        s->bit[k] = (unsigned char)bit;
+        if (eq) copy_field(s->part[k], sizeof s->part[k], eq + 1, fe);
+    }
+    return 1;
+}
+
+static int map_entry(const char* line, const char* end, LauncherMap* out) {
+    const char* eq = memchr(line, '=', (size_t)(end - line));
+    if (!eq) return 0;
+    const char *kb = line, *ke = eq, *vb = eq + 1, *ve = end;
+    trim(&kb, &ke);
+    trim(&vb, &ve);
+    strip_inline_comment(vb, &ve);
+    const size_t klen = (size_t)(ke - kb), vlen = (size_t)(ve - vb);
+    if (klen == 5 && strncmp(kb, "image", 5) == 0 && vlen > 0 && vlen < sizeof out->image && shell_path_ok(vb, vlen)) {
+        copy_field(out->image, sizeof out->image, vb, ve);
+        return 1;
+    }
+    if (klen == 4 && strncmp(kb, "save", 4) == 0 && vlen > 0 && vlen <= 20) {
+        copy_field(out->save, sizeof out->save, vb, ve);
+        return 1;
+    }
+    if (klen == 4 && strncmp(kb, "unit", 4) == 0 && vlen > 0 && vlen < sizeof out->unit) {
+        copy_field(out->unit, sizeof out->unit, vb, ve);
+        return 1;
+    }
+    if (klen == 6 && strncmp(kb, "offset", 6) == 0 && vlen > 0 && vlen < 16) {
+        char num[16];
+        memcpy(num, vb, vlen);
+        num[vlen] = '\0';
+        char* stop = NULL;
+        const long v = strtol(num, &stop, 0);
+        if (stop && *stop == '\0' && v >= 0 && v < 8192) { out->offset = (int)v; return 1; }
+    }
+    if (klen == 4 && strncmp(kb, "stop", 4) == 0 && out->stop_count < LAUNCHER_MAP_STOPS &&
+        map_stop(vb, ve, &out->stops[out->stop_count])) {
+        ++out->stop_count;
+        return 1;
+    }
+    fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
+    return 0;
+}
+
+int launcher_map_parse(const char* text, LauncherMap* out) {
+    memset(out, 0, sizeof *out);
+    int count = 0, in_section = 0;
+    for (const char* p = text; p && *p;) {
+        const char* nl = strchr(p, '\n');
+        const char* end = nl ? nl : p + strlen(p);
+        const char *b = p, *e = end;
+        trim(&b, &e);
+        if (b < e && *b == '[')
+            in_section = (size_t)(e - b) == 5 && strncmp(b, "[map]", 5) == 0;
+        else if (b < e && *b != ';' && in_section)
+            count += map_entry(b, e, out);
+        p = nl ? nl + 1 : end;
+    }
+    return count;
+}
+
+const LauncherMap* launcher_theme_game_map(void) { return &g_game_map; }
+
 void launcher_theme_overrides_apply(const LauncherThemeOverrides* o, LauncherTheme* t) {
     for (int i = 0; i < LAUNCHER_THEME_OVERRIDE_TOKENS; ++i)
         if (o->set_mask & (1u << i))
@@ -344,6 +463,7 @@ int launcher_theme_load_game_overrides(const char* path) {
     launcher_ambient_parse(text, &g_game_ambient);
     launcher_sound_parse(text, &g_game_sound);
     launcher_shell_parse(text, &g_game_shell);
+    launcher_map_parse(text, &g_game_map);
     free(text);
     g_game_overrides_loaded = 1;
     return count;

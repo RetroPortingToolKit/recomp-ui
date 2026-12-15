@@ -99,6 +99,37 @@ typedef struct {
 int launcher_shell_parse(const char* text, LauncherShell* out);
 const LauncherShell* launcher_theme_game_shell(void);
 
+// [map]: a progress map on the shell's Play page, read from the game's own
+// save. Each stop is a place on the map image with the save bits that mark
+// its parts done. Positions are 0 to 1 across and down the image; a flag is
+// "byte.bit" of the save's data (from `offset` in the save's first block),
+// optionally "=Name" for the part it stands for.
+//
+//   [map]
+//   image  = img/map.jpg
+//   save   = BASLUS-01128WILDTHRN   ; the save file's name on the card
+//   offset = 0x200
+//   unit   = chapters                ; what the parts are called
+//   stop   = Egypt, 0.552, 0.439, 0.2=After the Nile Crocodile, 1.2=Sphinx Jinx
+#define LAUNCHER_MAP_STOPS 16
+#define LAUNCHER_MAP_FLAGS 4
+typedef struct {
+    char name[24];
+    float x, y;
+    int flag_count;
+    unsigned char byte[LAUNCHER_MAP_FLAGS], bit[LAUNCHER_MAP_FLAGS];
+    char part[LAUNCHER_MAP_FLAGS][40];
+} LauncherMapStop;
+typedef struct {
+    char image[96], save[24], unit[24];
+    int offset;
+    int stop_count;
+    LauncherMapStop stops[LAUNCHER_MAP_STOPS];
+} LauncherMap;
+
+int launcher_map_parse(const char* text, LauncherMap* out);
+const LauncherMap* launcher_theme_game_map(void);
+
 // Parses the [ambient] section (defaults first); returns the keys read.
 int launcher_ambient_parse(const char* text, LauncherAmbient* out);
 // The loaded game's ambient settings (defaults until loaded).
