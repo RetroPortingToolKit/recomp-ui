@@ -809,10 +809,12 @@ void shell_transform_since(ImDrawList* dl, int start, ImVec2 c, float angle, flo
 }
 
 // Ink on paper: the text with a soft parchment halo so it reads over the map.
-void shell_ink_text(ImDrawList* dl, ImFont* f, ImVec2 p, const char* text, ImU32 ink, ImU32 paper) {
+void shell_ink_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, const char* text, ImU32 ink, ImU32 paper) {
+    if (!f) f = ImGui::GetFont();
+    const float halo = size * 0.08f;
     static const float kHalo[8][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, 1}, {-1, 1}, {1, -1}};
-    for (const auto& o : kHalo) shell_text(dl, f, ImVec2(p.x + o[0] * px(1.6f), p.y + o[1] * px(1.6f)), paper, text);
-    shell_text(dl, f, p, ink, text);
+    for (const auto& o : kHalo) dl->AddText(f, size, ImVec2(p.x + o[0] * halo, p.y + o[1] * halo), paper, text);
+    dl->AddText(f, size, p, ink, text);
 }
 
 // The stop that is hovered or focused, on the map or in the chip row. The
@@ -858,6 +860,11 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     dl->AddRectFilledMultiColor(ImVec2(b.x - burn, a.y), b, clear, edge, edge, clear);
     shell_corners(dl, th, a, b);
 
+    // Everything on the map grows and shrinks with it: drawn for a map 378 units
+    // tall, so a big window does not leave specks on a big sheet, nor a small
+    // one a heap.
+    const float ms = std::min(std::max(h / px(378.0f), 0.75f), 2.6f);
+    auto mp = [ms](float v) { return px(v) * ms; };
     const int n = map->stop_count;
     ImVec2 pos[LAUNCHER_MAP_STOPS];
     int done[LAUNCHER_MAP_STOPS];
@@ -866,7 +873,7 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         pos[i] = ImVec2(a.x + xy.x * w, a.y + xy.y * h);
         done[i] = shell_stop_done(map->stops[i]);
     }
-    const float pin_r = px(8.0f), stamp_r = px(40.0f);
+    const float pin_r = mp(8.0f), stamp_r = mp(40.0f);
     auto complete = [&](int i) { return map->stops[i].flag_count > 0 && done[i] == map->stops[i].flag_count; };
     // Earned postcards stand in for the stamp: a stop with any is drawn as its
     // cards pinned to the map, and takes the room a stamp would.
@@ -877,12 +884,11 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             if (shell_part_card(map->stops[i], k) && shell_part_done(map->stops[i], k)) ++cards[i];
     }
     auto big = [&](int i) { return complete(i) || cards[i] > 0; };
-    // Half the room each stop takes. Postcards shrink with a small map, so
-    // they never bury it; a fanned pair is wider than it is tall.
-    const float card_tall = std::min(stamp_r * 1.05f, h * 0.15f);
+    // Half the room each stop takes; a fanned pair is wider than it is tall.
+    const float card_tall = h * 0.112f;
     float ex[LAUNCHER_MAP_STOPS], ey[LAUNCHER_MAP_STOPS];
     for (int i = 0; i < n; ++i) {
-        ex[i] = ey[i] = complete(i) ? stamp_r : pin_r + px(4.0f);
+        ex[i] = ey[i] = complete(i) ? stamp_r : pin_r + mp(4.0f);
         if (!cards[i]) continue;
         int slots = 0;
         float wide = 0.0f;
@@ -891,8 +897,8 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
                 ++slots;
                 wide = std::max(wide, card_tall * pc->aspect);
             }
-        ex[i] = wide * (0.5f + 0.225f * (slots - 1)) + px(3.0f);
-        ey[i] = card_tall * (0.5f + 0.11f * (slots - 1)) + px(5.0f);
+        ex[i] = wide * (0.5f + 0.225f * (slots - 1)) + mp(3.0f);
+        ey[i] = card_tall * (0.5f + 0.11f * (slots - 1)) + mp(5.0f);
     }
     // Stamps are bigger than pins: two close places (Belize and Colombia)
     // would overlap. Each pushes the other away until they part, all stay
@@ -906,7 +912,7 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
                     // Postcards are boxes: they part the short way, and keep
                     // off a plain pin, which stays where it is.
                     const float bx = at[j].x - at[i].x, by = at[j].y - at[i].y;
-                    const float ox = ex[i] + ex[j] + px(4.0f) - std::fabs(bx), oy = ey[i] + ey[j] + px(4.0f) - std::fabs(by);
+                    const float ox = ex[i] + ex[j] + mp(4.0f) - std::fabs(bx), oy = ey[i] + ey[j] + mp(4.0f) - std::fabs(by);
                     if (ox <= 0.0f || oy <= 0.0f) continue;
                     const float mi = !big(i) ? 0.0f : big(j) ? 0.5f : 1.0f, mj = big(j) ? 1.0f - mi : 0.0f;
                     if (ox < oy) {
@@ -921,7 +927,7 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
                 if (!big(i) || !big(j)) continue;
                 float dx = at[j].x - at[i].x, dy = at[j].y - at[i].y;
                 float d = std::sqrt(dx * dx + dy * dy);
-                const float need = stamp_r * 2.0f + px(4.0f);
+                const float need = stamp_r * 2.0f + mp(4.0f);
                 if (d >= need) continue;
                 if (d < 0.01f) { dx = 1.0f; dy = 0.0f; d = 1.0f; }
                 const float push = (need - d) * 0.5f;
@@ -930,7 +936,7 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             }
         }
         for (int i = 0; i < n; ++i) {
-            const float edge_x = (cards[i] ? ex[i] : stamp_r) + px(6.0f), edge_y = (cards[i] ? ey[i] : stamp_r) + px(6.0f);
+            const float edge_x = (cards[i] ? ex[i] : stamp_r) + mp(6.0f), edge_y = (cards[i] ? ey[i] : stamp_r) + mp(6.0f);
             at[i].x = std::min(std::max(at[i].x, a.x + edge_x), b.x - edge_x);
             at[i].y = std::min(std::max(at[i].y, a.y + edge_y), b.y - edge_y);
         }
@@ -939,7 +945,7 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     // Hit areas first, so hovering any stop is known before anything draws.
     int hot = g_shell_hot_prev;
     for (int i = 0; i < n; ++i) {
-        const ImVec2 r = cards[i] ? ImVec2(ex[i], ey[i]) : complete(i) ? ImVec2(stamp_r, stamp_r) : ImVec2(px(16.0f), px(16.0f));
+        const ImVec2 r = cards[i] ? ImVec2(ex[i], ey[i]) : complete(i) ? ImVec2(stamp_r, stamp_r) : ImVec2(mp(16.0f), mp(16.0f));
         if (big(i)) pos[i] = at[i];   // from here on a stamp is where it was pushed to
         ImGui::SetCursorScreenPos(ImVec2(pos[i].x - r.x, pos[i].y - r.y));
         ImGui::PushID(1000 + i);
@@ -958,15 +964,17 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     for (int i = 0; i < n; ++i) {
         taken.push_back({ImVec2(pos[i].x - ex[i], pos[i].y - ey[i]), ImVec2(pos[i].x + ex[i], pos[i].y + ey[i])});
     }
-    ImFont* lf = g_shell_kicker_sm;
+    ImFont* lf = ms > 1.2f && g_shell_kicker ? g_shell_kicker : g_shell_kicker_sm;   // the nearer raster, so big names stay sharp
+    if (!lf) lf = ImGui::GetFont();
+    const float ls = (g_shell_kicker_sm ? g_shell_kicker_sm->FontSize : ImGui::GetFontSize()) * ms;
     for (int i = 0; i < n; ++i) {
         if (complete(i) && !cards[i]) continue;   // a stamp carries its own name
         const char* name = map->stops[i].name;
-        const ImVec2 ts = shell_text_size(lf, name);
-        const float gap = px(12.0f);
+        const ImVec2 ts = lf->CalcTextSizeA(ls, FLT_MAX, 0.0f, name);
+        const float gap = mp(12.0f);
         const ImVec2 p = pos[i];
         // Clear of the pin, or of its postcards.
-        const float gx = cards[i] ? ex[i] + px(1.0f) : gap, gy = cards[i] ? ey[i] + px(1.0f) : gap;
+        const float gx = cards[i] ? ex[i] + mp(1.0f) : gap, gy = cards[i] ? ey[i] + mp(1.0f) : gap;
         const float fx = gx + gap * 1.2f, up = cards[i] ? gy : 0.0f;
         const ImVec2 tries[] = {
             {p.x + gx, p.y - ts.y * 0.5f}, {p.x - gx - ts.x, p.y - ts.y * 0.5f},
@@ -975,22 +983,28 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             {p.x + fx, p.y + up + gap * 0.6f}, {p.x - fx - ts.x, p.y + up + gap * 0.6f},
             {p.x - ts.x * 0.5f, p.y - gy - gap * 2.0f - ts.y}, {p.x - ts.x * 0.5f, p.y + gy + gap * 2.0f}};
         int pick = 0;
+        float least = FLT_MAX;   // no place is clear: the one that covers least
         for (int t = 0; t < (int)(sizeof tries / sizeof tries[0]); ++t) {
             const Box box{tries[t], ImVec2(tries[t].x + ts.x, tries[t].y + ts.y)};
-            bool clear_here = box.a.x >= a.x + px(4) && box.b.x <= b.x - px(4) && box.a.y >= a.y + px(4) && box.b.y <= b.y - px(4);
-            for (size_t k = 0; clear_here && k < taken.size(); ++k)
-                if (box.a.x < taken[k].b.x && box.b.x > taken[k].a.x && box.a.y < taken[k].b.y && box.b.y > taken[k].a.y)
-                    clear_here = false;
+            bool clear_here = box.a.x >= a.x + mp(4) && box.b.x <= b.x - mp(4) && box.a.y >= a.y + mp(4) && box.b.y <= b.y - mp(4);
+            float over = clear_here ? 0.0f : ts.x * ts.y;   // off the sheet is as bad as covered
+            for (const Box& q : taken) {
+                const float ix = std::min(box.b.x, q.b.x) - std::max(box.a.x, q.a.x), iy = std::min(box.b.y, q.b.y) - std::max(box.a.y, q.a.y);
+                if (ix <= 0.0f || iy <= 0.0f) continue;
+                clear_here = false;
+                over += ix * iy;
+            }
             if (clear_here) { pick = t; break; }
+            if (over < least) { least = over; pick = t; }
         }
         const ImVec2 at = tries[pick];
         taken.push_back({at, ImVec2(at.x + ts.x, at.y + ts.y)});
         if (pick >= 4) {   // set apart: a short ink leader from the pin to the label
             const ImVec2 to(std::min(std::max(p.x, at.x), at.x + ts.x), std::min(std::max(p.y, at.y + ts.y * 0.5f), at.y + ts.y));
-            dl->AddLine(p, to, IM_COL32(59, 44, 27, 150), px(1.2f));
+            dl->AddLine(p, to, IM_COL32(59, 44, 27, 150), mp(1.2f));
         }
         const bool lit = i == hot;
-        shell_ink_text(dl, lf, at, name, lit ? kShellStampInk : kShellInk, kShellPaper);
+        shell_ink_text(dl, lf, ls, at, name, lit ? kShellStampInk : kShellInk, kShellPaper);
     }
 
     // Pins and stamps.
@@ -1004,9 +1018,9 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             // faint outline where one is still to come.
             const ImVec2 home(a.x + shell_stop_xy(map, i).x * w, a.y + shell_stop_xy(map, i).y * h);
             const float moved = std::sqrt((p.x - home.x) * (p.x - home.x) + (p.y - home.y) * (p.y - home.y));
-            if (moved > px(6.0f)) {
-                dl->AddLine(home, p, IM_COL32(168, 54, 14, 170), px(1.5f));
-                dl->AddCircleFilled(home, px(3.5f), kShellStampInk, 12);
+            if (moved > mp(6.0f)) {
+                dl->AddLine(home, p, IM_COL32(168, 54, 14, 170), mp(1.5f));
+                dl->AddCircleFilled(home, mp(3.5f), kShellStampInk, 12);
             }
             const float ch = card_tall * (lit ? 1.12f : 1.0f);
             int slots = 0;
@@ -1023,12 +1037,12 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
                 const ImVec2 p0(c.x - cw * 0.5f, c.y - ch * 0.5f), p1(c.x + cw * 0.5f, c.y + ch * 0.5f);
                 const int start = dl->VtxBuffer.Size;
                 if (shell_part_done(stop, k)) {
-                    dl->AddRectFilled(ImVec2(p0.x + px(2), p0.y + px(4)), ImVec2(p1.x + px(2), p1.y + px(4)), IM_COL32(0, 0, 0, 90), px(2.0f));
+                    dl->AddRectFilled(ImVec2(p0.x + mp(2), p0.y + mp(4)), ImVec2(p1.x + mp(2), p1.y + mp(4)), IM_COL32(0, 0, 0, 90), mp(2.0f));
                     dl->AddImage(tid(pc->tex), p0, p1);
-                    dl->AddCircleFilled(ImVec2(c.x, p0.y + px(5.0f)), px(3.5f), kShellStampInk, 12);   // the pin
+                    dl->AddCircleFilled(ImVec2(c.x, p0.y + mp(5.0f)), mp(3.5f), kShellStampInk, 12);   // the pin
                 } else {
-                    dl->AddRectFilled(p0, p1, IM_COL32(239, 227, 196, 90), px(2.0f));
-                    dl->AddRect(p0, p1, IM_COL32(91, 70, 48, 170), px(2.0f), 0, px(1.5f));
+                    dl->AddRectFilled(p0, p1, IM_COL32(239, 227, 196, 90), mp(2.0f));
+                    dl->AddRect(p0, p1, IM_COL32(91, 70, 48, 170), mp(2.0f), 0, mp(1.5f));
                 }
                 shell_transform_since(dl, start, c, spread * 0.16f - 0.05f, 1.0f);
             }
@@ -1047,22 +1061,22 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             const ImVec2 xy = shell_stop_xy(map, i);
             const ImVec2 home(a.x + xy.x * w, a.y + xy.y * h);
             const float moved = std::sqrt((p.x - home.x) * (p.x - home.x) + (p.y - home.y) * (p.y - home.y));
-            if (moved > px(6.0f) && alpha > 0.5f) {   // its true place: a dot, and a line to the stamp
-                dl->AddLine(home, p, IM_COL32(168, 54, 14, 170), px(1.5f));
-                dl->AddCircleFilled(home, px(3.5f), kShellStampInk, 12);
+            if (moved > mp(6.0f) && alpha > 0.5f) {   // its true place: a dot, and a line to the stamp
+                dl->AddLine(home, p, IM_COL32(168, 54, 14, 170), mp(1.5f));
+                dl->AddCircleFilled(home, mp(3.5f), kShellStampInk, 12);
             }
             const int start = dl->VtxBuffer.Size;
             const ImU32 ink = (kShellStampInk & 0x00FFFFFF) | ((ImU32)(240 * alpha) << 24);
             dl->AddCircleFilled(p, stamp_r, IM_COL32(243, 233, 206, (int)(215 * alpha)), 40);
-            dl->AddCircle(p, stamp_r - px(2.0f), ink, 40, px(3.5f));
-            dl->AddCircle(p, stamp_r - px(7.5f), ink, 40, px(1.5f));
+            dl->AddCircle(p, stamp_r - mp(2.0f), ink, 40, mp(3.5f));
+            dl->AddCircle(p, stamp_r - mp(7.5f), ink, 40, mp(1.5f));
             char line2[32];   // a tick is drawn before it: the stamp's faces have no tick glyph
             snprintf(line2, sizeof line2, "%d of %d", done[i], stop.flag_count);
             std::string upper = stop.name;
             for (char& ch : upper) ch = (char)std::toupper((unsigned char)ch);
             ImFont* sf = g_shell_brand ? g_shell_brand : ImGui::GetFont();
-            float s1 = px(17.0f);
-            const float s2 = px(12.5f), inner = (stamp_r - px(9.0f)) * 2.0f;
+            float s1 = mp(17.0f);
+            const float s2 = mp(12.5f), inner = (stamp_r - mp(9.0f)) * 2.0f;
             ImVec2 t1 = sf->CalcTextSizeA(s1, FLT_MAX, 0.0f, upper.c_str());
             if (t1.x > inner) {   // a long name shrinks to fit the ring
                 s1 *= inner / t1.x;
@@ -1070,13 +1084,13 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             }
             ImFont* bf = g_shell_bold ? g_shell_bold : ImGui::GetFont();
             const ImVec2 t2 = bf->CalcTextSizeA(s2, FLT_MAX, 0.0f, line2);
-            dl->AddText(sf, s1, ImVec2(p.x - t1.x * 0.5f, p.y - t1.y + px(2.0f)), ink, upper.c_str());
-            const float tick = px(9.0f), tx = p.x - (t2.x + tick + px(4.0f)) * 0.5f, ty = p.y + px(3.0f) + t2.y * 0.5f;
+            dl->AddText(sf, s1, ImVec2(p.x - t1.x * 0.5f, p.y - t1.y + mp(2.0f)), ink, upper.c_str());
+            const float tick = mp(9.0f), tx = p.x - (t2.x + tick + mp(4.0f)) * 0.5f, ty = p.y + mp(3.0f) + t2.y * 0.5f;
             dl->PathLineTo(ImVec2(tx, ty));
             dl->PathLineTo(ImVec2(tx + tick * 0.35f, ty + tick * 0.35f));
             dl->PathLineTo(ImVec2(tx + tick, ty - tick * 0.45f));
-            dl->PathStroke(ink, 0, px(2.0f));
-            dl->AddText(bf, s2, ImVec2(tx + tick + px(4.0f), p.y + px(3.0f)), ink, line2);
+            dl->PathStroke(ink, 0, mp(2.0f));
+            dl->AddText(bf, s2, ImVec2(tx + tick + mp(4.0f), p.y + mp(3.0f)), ink, line2);
             shell_transform_since(dl, start, p, -0.21f, scale);
             continue;
         }
@@ -1087,39 +1101,44 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             if (t < 0.6f) {
                 const float k = t / 0.6f;
                 const ImU32 ring = done[i] ? imcol(th.accent_dim, (1.0f - k) * 0.85f) : IM_COL32(91, 70, 48, (int)((1.0f - k) * 190.0f));
-                dl->AddCircle(p, pin_r + k * px(22.0f), ring, 32, px(2.5f));
+                dl->AddCircle(p, pin_r + k * mp(22.0f), ring, 32, mp(2.5f));
             }
             moving = true;
         }
         const float r = pin_r * (lit ? 1.35f : 1.0f);
         if (done[i]) {   // part done: orange, glowing, filled for the share done
             const float glow = still ? 0.6f : 0.45f + 0.25f * std::sin(now * 2.4f + i);
-            for (int g = 3; g >= 1; --g) dl->AddCircleFilled(p, r + px(3.0f) * g, imcol(th.accent, glow * 0.12f * (4 - g)), 24);
+            for (int g = 3; g >= 1; --g) dl->AddCircleFilled(p, r + mp(3.0f) * g, imcol(th.accent, glow * 0.12f * (4 - g)), 24);
             dl->AddCircleFilled(p, r, IM_COL32(239, 227, 196, 235), 24);
             const float pi = 3.14159265f, share = (float)done[i] / (float)stop.flag_count;
             dl->PathLineTo(p);
             dl->PathArcTo(p, r, -pi * 0.5f, -pi * 0.5f + share * 2.0f * pi, 24);
             dl->PathFillConvex(imcol(th.accent_dim));
-            dl->AddCircle(p, r, imcol(th.accent_dim), 24, px(2.5f));
+            dl->AddCircle(p, r, imcol(th.accent_dim), 24, mp(2.5f));
         } else {
             dl->AddCircleFilled(p, r, IM_COL32(239, 227, 196, lit ? 250 : 215), 24);
-            dl->AddCircle(p, r, lit ? kShellStampInk : IM_COL32(91, 70, 48, 255), 24, px(2.5f));
+            dl->AddCircle(p, r, lit ? kShellStampInk : IM_COL32(91, 70, 48, 255), 24, mp(2.5f));
         }
     }
 
     // The hovered stop's card: its parts, ticked or not.
     if (hot >= 0 && hot < n) {
         const LauncherMapStop& stop = map->stops[hot];
+        // Its words never go below their usual size, its pictures follow the map.
+        const float hs = std::min(std::max(ms, 1.0f), 1.8f);
+        auto hp = [hs](float v) { return px(v) * hs; };
+        ImFont* tf = ImGui::GetFont();
+        const float tz = ImGui::GetFontSize() * hs;
         ImFont* nf = g_shell_brand ? g_shell_brand : ImGui::GetFont();
-        const float ns = px(20.0f);
+        const float ns = hp(20.0f);
         const ImVec2 nsz = nf->CalcTextSizeA(ns, FLT_MAX, 0.0f, stop.name);
         float cw = nsz.x;
-        const float line = ImGui::GetTextLineHeight() + px(4.0f);
+        const float line = tz + hp(4.0f);
         for (int k = 0; k < stop.flag_count; ++k)
-            cw = std::max(cw, ImGui::CalcTextSize(stop.part[k][0] ? stop.part[k] : "Part").x + px(22.0f));
-        const float pad = px(12.0f);
+            cw = std::max(cw, tf->CalcTextSizeA(tz, FLT_MAX, 0.0f, stop.part[k][0] ? stop.part[k] : "Part").x + hp(22.0f));
+        const float pad = hp(12.0f);
         // Postcards: one slot per part that has one, the picture once earned.
-        const float card_h = std::min(px(92.0f), h * 0.30f), card_gap = px(10.0f);
+        const float card_h = h * (ms < 1.0f ? 0.30f : 0.25f), card_gap = hp(10.0f);
         float cards_w = 0.0f;
         int card_slots = 0;
         for (int k = 0; k < stop.flag_count; ++k)
@@ -1128,31 +1147,31 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
                 ++card_slots;
             }
         cw = std::max(cw, cards_w);
-        const float cards_block = card_slots ? card_h + px(12.0f) : 0.0f;
+        const float cards_block = card_slots ? card_h + hp(12.0f) : 0.0f;
         const ImVec2 size(cw + pad * 2.0f, nsz.y + line * stop.flag_count + cards_block + pad * 2.0f);
-        const float off = big(hot) ? ex[hot] + px(8.0f) : px(18.0f);
+        const float off = big(hot) ? ex[hot] + hp(8.0f) : hp(18.0f);
         ImVec2 ca(pos[hot].x + off, pos[hot].y - size.y * 0.5f);
-        if (ca.x + size.x > b.x - px(6)) ca.x = pos[hot].x - off - size.x;
-        if (card_slots) ca.x = std::max(ca.x, a.x + px(6));   // a wide card stays on the map
-        ca.y = std::min(std::max(ca.y, a.y + px(6)), b.y - px(6) - size.y);
+        if (ca.x + size.x > b.x - hp(6)) ca.x = pos[hot].x - off - size.x;
+        if (card_slots) ca.x = std::max(ca.x, a.x + hp(6));   // a wide card stays on the map
+        ca.y = std::min(std::max(ca.y, a.y + hp(6)), b.y - hp(6) - size.y);
         const ImVec2 cb(ca.x + size.x, ca.y + size.y);
-        dl->AddRectFilled(ImVec2(ca.x + px(3), ca.y + px(5)), ImVec2(cb.x + px(3), cb.y + px(5)), IM_COL32(0, 0, 0, 70), px(8.0f));
-        dl->AddRectFilled(ca, cb, IM_COL32(246, 238, 214, 250), px(8.0f));
-        dl->AddRect(ca, cb, IM_COL32(91, 70, 48, 255), px(8.0f), 0, px(1.5f));
+        dl->AddRectFilled(ImVec2(ca.x + hp(3), ca.y + hp(5)), ImVec2(cb.x + hp(3), cb.y + hp(5)), IM_COL32(0, 0, 0, 70), hp(8.0f));
+        dl->AddRectFilled(ca, cb, IM_COL32(246, 238, 214, 250), hp(8.0f));
+        dl->AddRect(ca, cb, IM_COL32(91, 70, 48, 255), hp(8.0f), 0, hp(1.5f));
         dl->AddText(nf, ns, ImVec2(ca.x + pad, ca.y + pad), kShellInk, stop.name);
-        float y = ca.y + pad + nsz.y + px(2.0f);
+        float y = ca.y + pad + nsz.y + hp(2.0f);
         for (int k = 0; k < stop.flag_count; ++k) {
             const bool ok = shell_part_done(stop, k);
-            const ImVec2 c(ca.x + pad + px(6.0f), y + line * 0.5f - px(1.0f));
-            if (ok) dl->AddCircleFilled(c, px(5.0f), kShellStampInk, 16);
-            else dl->AddCircle(c, px(5.0f), IM_COL32(91, 70, 48, 255), 16, px(1.5f));
+            const ImVec2 c(ca.x + pad + hp(6.0f), y + line * 0.5f - hp(1.0f));
+            if (ok) dl->AddCircleFilled(c, hp(5.0f), kShellStampInk, 16);
+            else dl->AddCircle(c, hp(5.0f), IM_COL32(91, 70, 48, 255), 16, hp(1.5f));
             char label[48];
             snprintf(label, sizeof label, "%s", stop.part[k][0] ? stop.part[k] : "Part");
-            dl->AddText(ImVec2(ca.x + pad + px(18.0f), y), ok ? kShellInk : IM_COL32(110, 92, 68, 255), label);
+            dl->AddText(tf, tz, ImVec2(ca.x + pad + hp(18.0f), y), ok ? kShellInk : IM_COL32(110, 92, 68, 255), label);
             y += line;
         }
         float x = ca.x + pad + (cw - cards_w) * 0.5f;
-        y += px(10.0f);
+        y += hp(10.0f);
         for (int k = 0, shown = 0; k < stop.flag_count; ++k) {
             const ShellDiscPic* pc = shell_part_card(stop, k);
             if (!pc) continue;
@@ -1160,16 +1179,16 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             const ImVec2 p0(x, y), p1(x + cw_k, y + card_h);
             if (shell_part_done(stop, k)) {   // pinned up, a little askew
                 const int start = dl->VtxBuffer.Size;
-                dl->AddRectFilled(ImVec2(p0.x + px(2), p0.y + px(3)), ImVec2(p1.x + px(2), p1.y + px(3)), IM_COL32(0, 0, 0, 80), px(2.0f));
+                dl->AddRectFilled(ImVec2(p0.x + hp(2), p0.y + hp(3)), ImVec2(p1.x + hp(2), p1.y + hp(3)), IM_COL32(0, 0, 0, 80), hp(2.0f));
                 dl->AddImage(tid(pc->tex), p0, p1);
                 shell_transform_since(dl, start, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f),
                                       (shown % 2 ? 0.035f : -0.03f), 1.0f);
             } else {                          // an empty space on the board
-                dl->AddRectFilled(p0, p1, IM_COL32(222, 204, 168, 255), px(3.0f));
-                dl->AddRect(p0, p1, IM_COL32(150, 124, 88, 200), px(3.0f), 0, px(1.2f));
+                dl->AddRectFilled(p0, p1, IM_COL32(222, 204, 168, 255), hp(3.0f));
+                dl->AddRect(p0, p1, IM_COL32(150, 124, 88, 200), hp(3.0f), 0, hp(1.2f));
                 const char* q = "?";
-                const ImVec2 qs = ImGui::CalcTextSize(q);
-                dl->AddText(ImVec2((p0.x + p1.x - qs.x) * 0.5f, (p0.y + p1.y - qs.y) * 0.5f), IM_COL32(150, 124, 88, 220), q);
+                const ImVec2 qs = tf->CalcTextSizeA(tz, FLT_MAX, 0.0f, q);
+                dl->AddText(tf, tz, ImVec2((p0.x + p1.x - qs.x) * 0.5f, (p0.y + p1.y - qs.y) * 0.5f), IM_COL32(150, 124, 88, 220), q);
             }
             x += cw_k + card_gap;
             ++shown;
@@ -1201,9 +1220,18 @@ void shell_draw_stop_chips(LauncherModel* m, const LauncherTheme& th, ImVec2 o, 
         dl->AddRectFilled(a, b, full ? imcol(th.accent, 0.16f) : imcol(lit ? th.panel_hovered : th.panel, 0.82f), px(10.0f));
         dl->AddRect(a, b, full || lit ? imcol(th.accent, lit ? 1.0f : 0.85f) : imcol(th.border), px(10.0f), 0, px(lit ? 1.5f : 1.0f));
         ImFont* f = g_shell_bold;
-        std::string name = shell_fit_text(stop.name, cw - px(10.0f));
-        const ImVec2 ts = shell_text_size(f, name.c_str());
-        shell_text(dl, f, ImVec2(a.x + (cw - ts.x) * 0.5f, a.y + px(9.0f)), imcol(th.text), name.c_str());
+        // A name a little too long for its chip is set smaller before it is cut.
+        const ImVec2 full_ts = shell_text_size(f, stop.name);
+        const float fit = full_ts.x > 0.0f ? std::min(1.0f, (cw - px(8.0f)) / full_ts.x) : 1.0f;
+        if (fit >= 0.65f) {
+            ImFont* cf = f ? f : ImGui::GetFont();
+            const float cs = (f ? f->FontSize : ImGui::GetFontSize()) * fit;
+            dl->AddText(cf, cs, ImVec2(a.x + (cw - full_ts.x * fit) * 0.5f, a.y + px(9.0f) + full_ts.y * (1.0f - fit) * 0.5f), imcol(th.text), stop.name);
+        } else {
+            std::string name = shell_fit_text(stop.name, cw - px(10.0f));
+            const ImVec2 ts = shell_text_size(f, name.c_str());
+            shell_text(dl, f, ImVec2(a.x + (cw - ts.x) * 0.5f, a.y + px(9.0f)), imcol(th.text), name.c_str());
+        }
         const float r = px(4.5f), step = px(14.0f);
         float x = a.x + cw * 0.5f - step * (stop.flag_count - 1) * 0.5f;
         for (int k = 0; k < stop.flag_count; ++k, x += step) {
@@ -1445,8 +1473,12 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         char note[128];
         if (save.found) snprintf(note, sizeof note, "%s %d  \xC2\xB7  %s %s", ui_text("Read from your save on Card"), save.slot + 1, ui_text("each dot is one of the"), unit);
         else snprintf(note, sizeof note, "%s", ui_text("Each place is stamped as your save finishes it"));
+        // A narrow map has no room for both: the line keeps its first half, or goes.
+        const float note_w = mw - shell_text_size(g_shell_kicker_sm, ui_text("Your expedition")).x - px(16.0f);
+        if (save.found && ImGui::CalcTextSize(note).x > note_w)
+            snprintf(note, sizeof note, "%s %d", ui_text("Read from your save on Card"), save.slot + 1);
         const ImVec2 ns = ImGui::CalcTextSize(note);
-        dl->AddText(ImVec2(mb.x - ns.x, cy + px(6.0f)), imcol(th.text_muted), note);
+        if (ns.x <= note_w) dl->AddText(ImVec2(mb.x - ns.x, cy + px(6.0f)), imcol(th.text_muted), note);
         shell_draw_stop_chips(m, th, ImVec2(ma.x, cy + caption_h), mw);
     } else {
         const float frame_h = std::min(right_w * 0.62f, right_bottom - right_top);
