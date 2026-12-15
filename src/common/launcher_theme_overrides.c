@@ -386,6 +386,75 @@ static int map_stop(const char* b, const char* e, LauncherMapStop* s) {
     return 1;
 }
 
+// "123" or "0x7B": a whole number up to `max`.
+static int parse_uint(const char* b, const char* e, unsigned long max, unsigned long* out) {
+    char num[24];
+    trim(&b, &e);
+    const size_t n = (size_t)(e - b);
+    if (n == 0 || n >= sizeof num || *b == '-' || *b == '+') return 0;
+    memcpy(num, b, n);
+    num[n] = '\0';
+    char* stop = NULL;
+    const unsigned long v = strtoul(num, &stop, 0);
+    if (!stop || *stop != '\0' || v > max) return 0;
+    *out = v;
+    return 1;
+}
+
+// Splits "a, b, c" into at most `cap` fields; returns the count.
+static int split_fields(const char* b, const char* e, const char** fb, const char** fe, int cap) {
+    int n = 0;
+    for (const char* p = b; n < cap;) {
+        const char* c = memchr(p, ',', (size_t)(e - p));
+        fb[n] = p;
+        fe[n] = c ? c : e;
+        ++n;
+        if (!c) return n;
+        p = c + 1;
+    }
+    return cap + 1;   // too many
+}
+
+// "file, offset, WxH[, x0, y0, x1, y1]" from field `at` on.
+static int disc_picture(const char** fb, const char** fe, int at, int n, LauncherDiscPicture* out) {
+    memset(out, 0, sizeof *out);
+    if (n - at != 3 && n - at != 7) return 0;
+    copy_field(out->file, sizeof out->file, fb[at], fe[at]);
+    unsigned long off = 0, v = 0;
+    if (!out->file[0] || !parse_uint(fb[at + 1], fe[at + 1], 0xFFFFFFFFul, &off)) return 0;
+    out->offset = (unsigned)off;
+    const char *sb = fb[at + 2], *se = fe[at + 2];
+    trim(&sb, &se);
+    const char* x = sb;
+    while (x < se && *x != 'x' && *x != 'X') ++x;
+    if (x == se || !parse_uint(sb, x, 4096, &v)) return 0;
+    out->w = (int)v;
+    if (!parse_uint(x + 1, se, 4096, &v)) return 0;
+    out->h = (int)v;
+    if (out->w <= 0 || out->h <= 0 || out->w % 16 || out->h % 16) return 0;
+    if (n - at == 7) {
+        for (int i = 0; i < 4; ++i) {
+            if (!parse_uint(fb[at + 3 + i], fe[at + 3 + i], 4096, &v)) return 0;
+            out->crop[i] = (int)v;
+        }
+        if (out->crop[0] >= out->crop[2] || out->crop[1] >= out->crop[3] || out->crop[2] > out->w || out->crop[3] > out->h)
+            return 0;
+    }
+    return 1;
+}
+
+// "byte.bit" alone.
+static int flag_field(const char* b, const char* e, unsigned char* byte, unsigned char* bit) {
+    trim(&b, &e);
+    const char* dot = memchr(b, '.', (size_t)(e - b));
+    unsigned long v = 0;
+    if (!dot || !parse_uint(b, dot, 255, &v)) return 0;
+    *byte = (unsigned char)v;
+    if (!parse_uint(dot + 1, e, 7, &v) || e - dot != 2) return 0;
+    *bit = (unsigned char)v;
+    return 1;
+}
+
 static int map_entry(const char* line, const char* end, LauncherMap* out) {
     const char* eq = memchr(line, '=', (size_t)(end - line));
     if (!eq) return 0;
@@ -414,6 +483,35 @@ static int map_entry(const char* line, const char* end, LauncherMap* out) {
         const long v = strtol(num, &stop, 0);
         if (stop && *stop == '\0' && v >= 0 && v < 8192) { out->offset = (int)v; return 1; }
     }
+    const char *fb[9], *fe[9];
+    if (klen == 4 && strncmp(kb, "card", 4) == 0 && out->card_count < LAUNCHER_MAP_CARDS) {
+        const int n = split_fields(vb, ve, fb, fe, 8);
+        LauncherMapCard* c = &out->cards[out->card_count];
+        if (n <= 8 && flag_field(fb[0], fe[0], &c->byte, &c->bit) && disc_picture(fb, fe, 1, n, &c->pic)) {
+            ++out->card_count;
+            return 1;
+        }
+    }
+    if (klen == 10 && strncmp(kb, "disc_image", 10) == 0) {
+        const int n = split_fields(vb, ve, fb, fe, 7);
+        if (n <= 7 && disc_picture(fb, fe, 0, n, &out->disc_image)) { out->has_disc_image = 1; return 1; }
+    }
+    if (klen == 8 && strncmp(kb, "disc_pos", 8) == 0) {
+        // Matched to a stop by name, so it may come before or after the stop.
+        const int n = split_fields(vb, ve, fb, fe, 3);
+        char name[24];
+        float x = 0, y = 0;
+        if (n == 3 && out->pos_count < LAUNCHER_MAP_STOPS && parse_unit(fb[1], fe[1], &x) && parse_unit(fb[2], fe[2], &y)) {
+            copy_field(name, sizeof name, fb[0], fe[0]);
+            if (name[0]) {
+                memcpy(out->pos_name[out->pos_count], name, sizeof name);
+                out->pos_x[out->pos_count] = x;
+                out->pos_y[out->pos_count] = y;
+                ++out->pos_count;
+                return 1;
+            }
+        }
+    }
     if (klen == 4 && strncmp(kb, "stop", 4) == 0 && out->stop_count < LAUNCHER_MAP_STOPS &&
         map_stop(vb, ve, &out->stops[out->stop_count])) {
         ++out->stop_count;
@@ -437,6 +535,13 @@ int launcher_map_parse(const char* text, LauncherMap* out) {
             count += map_entry(b, e, out);
         p = nl ? nl + 1 : end;
     }
+    for (int k = 0; k < out->pos_count; ++k)
+        for (int i = 0; i < out->stop_count; ++i)
+            if (strcmp(out->stops[i].name, out->pos_name[k]) == 0) {
+                out->has_disc_pos[i] = 1;
+                out->disc_x[i] = out->pos_x[k];
+                out->disc_y[i] = out->pos_y[k];
+            }
     return count;
 }
 

@@ -720,6 +720,82 @@ void shell_save_icon(ImDrawList* dl, ImVec2 p, float side) {
     }
 }
 
+// ---- pictures from the player's disc -------------------------------------------
+// [map] can name pictures that live on the game's disc (a part's postcard, the
+// map). They are read from the disc the player chose, once it is verified,
+// and kept only as textures: nothing is copied or written anywhere.
+struct ShellDiscPic {
+    LauncherTexture tex{};
+    float aspect = 4.0f / 3.0f;   // as shown, not as stored
+};
+struct ShellDiscArt {
+    std::string disc;   // what they were read from; empty = none
+    ShellDiscPic map;
+    ShellDiscPic cards[LAUNCHER_MAP_CARDS];
+};
+ShellDiscArt g_shell_disc_art;
+
+ShellDiscPic shell_disc_picture(PsxDisc* d, const LauncherDiscPicture& p) {
+    ShellDiscPic out;
+    std::vector<uint8_t> bs(0x40000);   // larger than any still frame
+    const size_t n = psx_disc_read_file(d, p.file, p.offset, bs.data(), bs.size());
+    std::vector<uint8_t> rgba((size_t)p.w * (size_t)p.h * 4u);
+    if (!n || !psx_bs_decode(bs.data(), n, p.w, p.h, rgba.data())) return out;
+    const bool cut = p.crop[2] > 0;
+    const int x0 = cut ? p.crop[0] : 0, y0 = cut ? p.crop[1] : 0;
+    const int cw = (cut ? p.crop[2] : p.w) - x0, ch = (cut ? p.crop[3] : p.h) - y0;
+    std::vector<uint8_t> part((size_t)cw * (size_t)ch * 4u);
+    for (int y = 0; y < ch; ++y)
+        std::memcpy(&part[(size_t)y * cw * 4u], &rgba[((size_t)(y0 + y) * p.w + x0) * 4u], (size_t)cw * 4u);
+    out.tex = launcher_texture_from_rgba(part.data(), cw, ch);
+    // The frame fills a 4:3 screen, so its pixels are not square.
+    out.aspect = (float)cw / (float)ch * ((float)p.h * 4.0f / 3.0f) / (float)p.w;
+    return out;
+}
+
+void shell_disc_art_poll(LauncherModel* m) {
+    ShellDiscArt& a = g_shell_disc_art;
+    const std::string disc = shell_disc_needed(m) ? std::string() : std::string(m->rom_full);
+    if (disc == a.disc) return;
+    launcher_texture_free(&a.map.tex);
+    for (ShellDiscPic& c : a.cards) launcher_texture_free(&c.tex);
+    a = ShellDiscArt();
+    a.disc = disc;
+    const LauncherMap* map = launcher_theme_game_map();
+    if (disc.empty() || (!map->has_disc_image && !map->card_count)) return;
+    PsxDisc* d = psx_disc_open(disc.c_str());
+    if (!d) return;
+    // The disc's map only when every stop has a place on it.
+    bool placed = map->has_disc_image && map->stop_count > 0;
+    for (int i = 0; placed && i < map->stop_count; ++i) placed = map->has_disc_pos[i] != 0;
+    if (placed) a.map = shell_disc_picture(d, map->disc_image);
+    for (int i = 0; i < map->card_count; ++i) a.cards[i] = shell_disc_picture(d, map->cards[i].pic);
+    psx_disc_close(d);
+}
+
+// The postcard a stop's part `k` earns; null when there is none to show.
+const ShellDiscPic* shell_part_card(const LauncherMapStop& stop, int k) {
+    const LauncherMap* map = launcher_theme_game_map();
+    for (int i = 0; i < map->card_count; ++i)
+        if (map->cards[i].byte == stop.byte[k] && map->cards[i].bit == stop.bit[k])
+            return g_shell_disc_art.cards[i].tex.id ? &g_shell_disc_art.cards[i] : nullptr;
+    return nullptr;
+}
+
+// The map's picture: the disc's, when it was read, else the theme's.
+const LauncherTexture& shell_map_tex() {
+    return g_shell_disc_art.map.tex.id ? g_shell_disc_art.map.tex : g_shell_art.map;
+}
+float shell_map_aspect() {
+    if (g_shell_disc_art.map.tex.id) return g_shell_disc_art.map.aspect;
+    return g_shell_art.map.h > 0 ? (float)g_shell_art.map.w / (float)g_shell_art.map.h : 1.0f;
+}
+// A stop's place on the map shown, 0 to 1 across and down.
+ImVec2 shell_stop_xy(const LauncherMap* map, int i) {
+    if (g_shell_disc_art.map.tex.id && map->has_disc_pos[i]) return ImVec2(map->disc_x[i], map->disc_y[i]);
+    return ImVec2(map->stops[i].x, map->stops[i].y);
+}
+
 // ---- the expedition map ---------------------------------------------------------
 // Turns the vertices drawn since `start` about `c`: by `angle` radians, and
 // scaled by `scale`. For the tilted, landing stamps.
@@ -773,7 +849,7 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         dl->AddRectFilled(ImVec2(a.x - g, a.y - g + px(10)), ImVec2(b.x + g, b.y + g + px(10)),
                           IM_COL32(0, 0, 0, 18), px(6.0f) + g);
     }
-    dl->AddImageRounded(tid(g_shell_art.map), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(232, 226, 214, 255), px(6.0f));
+    dl->AddImageRounded(tid(shell_map_tex()), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(232, 226, 214, 255), px(6.0f));
     const float burn = std::min(w, h) * 0.10f;
     const ImU32 edge = IM_COL32(40, 28, 12, 110), clear = IM_COL32(40, 28, 12, 0);
     dl->AddRectFilledMultiColor(a, ImVec2(b.x, a.y + burn), edge, edge, clear, clear);
@@ -786,7 +862,8 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     ImVec2 pos[LAUNCHER_MAP_STOPS];
     int done[LAUNCHER_MAP_STOPS];
     for (int i = 0; i < n; ++i) {
-        pos[i] = ImVec2(a.x + map->stops[i].x * w, a.y + map->stops[i].y * h);
+        const ImVec2 xy = shell_stop_xy(map, i);
+        pos[i] = ImVec2(a.x + xy.x * w, a.y + xy.y * h);
         done[i] = shell_stop_done(map->stops[i]);
     }
     const float pin_r = px(8.0f), stamp_r = px(40.0f);
@@ -889,7 +966,8 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             if (t < 1.0f) moving = true;
             else if (!still && now - (float)g_shell_stamped_at[i] < 0.5f)
                 ui_ambient::launcher_field().burst(p, 18);
-            const ImVec2 home(a.x + stop.x * w, a.y + stop.y * h);
+            const ImVec2 xy = shell_stop_xy(map, i);
+            const ImVec2 home(a.x + xy.x * w, a.y + xy.y * h);
             const float moved = std::sqrt((p.x - home.x) * (p.x - home.x) + (p.y - home.y) * (p.y - home.y));
             if (moved > px(6.0f) && alpha > 0.5f) {   // its true place: a dot, and a line to the stamp
                 dl->AddLine(home, p, IM_COL32(168, 54, 14, 170), px(1.5f));
@@ -962,7 +1040,18 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         for (int k = 0; k < stop.flag_count; ++k)
             cw = std::max(cw, ImGui::CalcTextSize(stop.part[k][0] ? stop.part[k] : "Part").x + px(22.0f));
         const float pad = px(12.0f);
-        const ImVec2 size(cw + pad * 2.0f, nsz.y + line * stop.flag_count + pad * 2.0f);
+        // Postcards: one slot per part that has one, the picture once earned.
+        const float card_h = px(92.0f), card_gap = px(10.0f);
+        float cards_w = 0.0f;
+        int cards = 0;
+        for (int k = 0; k < stop.flag_count; ++k)
+            if (const ShellDiscPic* pc = shell_part_card(stop, k)) {
+                cards_w += (cards ? card_gap : 0.0f) + card_h * pc->aspect;
+                ++cards;
+            }
+        cw = std::max(cw, cards_w);
+        const float cards_block = cards ? card_h + px(12.0f) : 0.0f;
+        const ImVec2 size(cw + pad * 2.0f, nsz.y + line * stop.flag_count + cards_block + pad * 2.0f);
         const float off = complete(hot) ? stamp_r + px(8.0f) : px(18.0f);
         ImVec2 ca(pos[hot].x + off, pos[hot].y - size.y * 0.5f);
         if (ca.x + size.x > b.x - px(6)) ca.x = pos[hot].x - off - size.x;
@@ -982,6 +1071,29 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
             snprintf(label, sizeof label, "%s", stop.part[k][0] ? stop.part[k] : "Part");
             dl->AddText(ImVec2(ca.x + pad + px(18.0f), y), ok ? kShellInk : IM_COL32(110, 92, 68, 255), label);
             y += line;
+        }
+        float x = ca.x + pad + (cw - cards_w) * 0.5f;
+        y += px(10.0f);
+        for (int k = 0, shown = 0; k < stop.flag_count; ++k) {
+            const ShellDiscPic* pc = shell_part_card(stop, k);
+            if (!pc) continue;
+            const float cw_k = card_h * pc->aspect;
+            const ImVec2 p0(x, y), p1(x + cw_k, y + card_h);
+            if (shell_part_done(stop, k)) {   // pinned up, a little askew
+                const int start = dl->VtxBuffer.Size;
+                dl->AddRectFilled(ImVec2(p0.x + px(2), p0.y + px(3)), ImVec2(p1.x + px(2), p1.y + px(3)), IM_COL32(0, 0, 0, 80), px(2.0f));
+                dl->AddImage(tid(pc->tex), p0, p1);
+                shell_transform_since(dl, start, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f),
+                                      (shown % 2 ? 0.035f : -0.03f), 1.0f);
+            } else {                          // an empty space on the board
+                dl->AddRectFilled(p0, p1, IM_COL32(222, 204, 168, 255), px(3.0f));
+                dl->AddRect(p0, p1, IM_COL32(150, 124, 88, 200), px(3.0f), 0, px(1.2f));
+                const char* q = "?";
+                const ImVec2 qs = ImGui::CalcTextSize(q);
+                dl->AddText(ImVec2((p0.x + p1.x - qs.x) * 0.5f, (p0.y + p1.y - qs.y) * 0.5f), IM_COL32(150, 124, 88, 220), q);
+            }
+            x += cw_k + card_gap;
+            ++shown;
         }
     }
     if (moving) ui_motion::mark_busy();
@@ -1133,6 +1245,7 @@ void shell_draw_cover_frame(ImDrawList* dl, const LauncherTheme& th, ImVec2 fa, 
 void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     shell_load_art();
     shell_cards_poll(m);
+    shell_disc_art_poll(m);
     g_shell_hot_prev = g_shell_hover_next >= 0 ? g_shell_hover_next : g_shell_focus_next;
     g_shell_hover_next = g_shell_focus_next = -1;
     const LauncherShell* s = launcher_theme_game_shell();
@@ -1146,7 +1259,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     const float left_w = std::min(px(470.0f), avail.x * 0.36f);
     const float right_x = o.x + left_w + gap, right_w = o.x + avail.x - right_x;
     const float bottom_h = px(92.0f), bottom_y = o.y + avail.y - bottom_h;
-    const bool has_map = g_shell_art.map.id && map->stop_count > 0;
+    const bool has_map = shell_map_tex().id && map->stop_count > 0;
     const bool disc_panel = shell_disc_needed(m) && prof;
 
     // Left: kicker, headline, what the save says, PLAY. The logo stands in
@@ -1238,7 +1351,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         }
     } else if (has_map) {
         const float chips_h = px(56.0f), caption_h = px(30.0f), gaps = px(14.0f) + px(10.0f);
-        const float aspect = (float)g_shell_art.map.w / (float)g_shell_art.map.h;
+        const float aspect = shell_map_aspect();
         float mh = right_bottom - right_top - chips_h - caption_h - gaps;
         float mw = std::min(right_w, mh * aspect);
         mh = mw / aspect;

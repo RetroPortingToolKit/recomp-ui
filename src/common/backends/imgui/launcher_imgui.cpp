@@ -37,6 +37,7 @@
 #include "launcher_mod_preparation.h"
 #include "recomp_moderation.h"   // local ignore/block list (online only)
 #include "consoles/n64/n64_binds.h"   // RUI_N64_FIELD_* for the pad-capture path
+#include "consoles/psx/psx_disc_art.h" // pictures read from the player's disc ([map] card)
 
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 

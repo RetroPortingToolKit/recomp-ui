@@ -115,6 +115,16 @@ const LauncherShell* launcher_theme_game_shell(void);
 //   offset = 0x200
 //   unit   = chapters                ; what the parts are called
 //   stop   = Egypt, 0.552, 0.439, 0.2=After the Nile Crocodile, 1.2=Sphinx Jinx
+//
+// Pictures can also come from the player's own disc (PS1: an MDEC still, see
+// consoles/psx/psx_disc_art.h), read when the disc is verified and never
+// stored. Each is "file, offset, WxH" plus an optional crop "x0, y0, x1, y1"
+// in the frame's pixels; frames are shown at 4:3.
+//
+//   card       = 0.2, GAME.BAF, 0x1356190, 512x240, 14, 24, 487, 224
+//                ; the picture a part earns once its flag is set
+//   disc_image = GAME.BAF, 0x133C020, 512x240   ; the map itself, if found
+//   disc_pos   = Egypt, 0.61, 0.40               ; a stop on the disc's map
 #define LAUNCHER_MAP_STOPS 16
 #define LAUNCHER_MAP_FLAGS 4
 typedef struct {
@@ -125,10 +135,32 @@ typedef struct {
     char part[LAUNCHER_MAP_FLAGS][40];
 } LauncherMapStop;
 typedef struct {
+    char file[64];
+    unsigned offset;
+    int w, h;
+    int crop[4];   // x0, y0, x1, y1; all 0 = the whole frame
+} LauncherDiscPicture;
+#define LAUNCHER_MAP_CARDS 32
+typedef struct {
+    unsigned char byte, bit;   // the save flag that earns it
+    LauncherDiscPicture pic;
+} LauncherMapCard;
+typedef struct {
     char image[96], save[24], unit[24];
     int offset;
     int stop_count;
     LauncherMapStop stops[LAUNCHER_MAP_STOPS];
+    int card_count;
+    LauncherMapCard cards[LAUNCHER_MAP_CARDS];
+    int has_disc_image;
+    LauncherDiscPicture disc_image;
+    // Where each stop sits on the disc's map (same order as `stops`).
+    unsigned char has_disc_pos[LAUNCHER_MAP_STOPS];
+    float disc_x[LAUNCHER_MAP_STOPS], disc_y[LAUNCHER_MAP_STOPS];
+    // disc_pos lines as read, matched to stops by name once the section is read.
+    int pos_count;
+    char pos_name[LAUNCHER_MAP_STOPS][24];
+    float pos_x[LAUNCHER_MAP_STOPS], pos_y[LAUNCHER_MAP_STOPS];
 } LauncherMap;
 
 int launcher_map_parse(const char* text, LauncherMap* out);
