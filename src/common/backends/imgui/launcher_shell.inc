@@ -735,9 +735,17 @@ void shell_ink_text(ImDrawList* dl, ImFont* f, ImVec2 p, const char* text, ImU32
 }
 
 // The stop that is hovered or focused, on the map or in the chip row. The
-// map and the chips draw at different times, so each frame reads the value
-// the last frame left and writes the next.
-int g_shell_hot_prev = -1, g_shell_hot_next = -1;
+// map and the chips draw at different times, so each frame reads what the
+// last frame noted and notes the next.
+int g_shell_hot_prev = -1, g_shell_hover_next = -1, g_shell_focus_next = -1;
+// Notes what an item says this frame. The pointer wins over focus, and focus
+// counts only while a pad or the keyboard is steering: a mouse click leaves
+// its item focused, and that must not keep it lit while the pointer is on
+// another stop.
+void shell_note_hot(int i) {
+    if (ImGui::IsItemHovered()) g_shell_hover_next = i;
+    else if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) g_shell_focus_next = i;
+}
 // When each stop was first drawn as done in this run, for its landing.
 double g_shell_stamped_at[LAUNCHER_MAP_STOPS];
 bool g_shell_stamp_seen[LAUNCHER_MAP_STOPS];
@@ -813,7 +821,8 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         ImGui::SetCursorScreenPos(ImVec2(pos[i].x - r, pos[i].y - r));
         ImGui::PushID(1000 + i);
         ImGui::InvisibleButton("##shell_stop", ImVec2(r * 2.0f, r * 2.0f), ImGuiButtonFlags_EnableNav);
-        if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) g_shell_hot_next = hot = i;
+        shell_note_hot(i);
+        if (ImGui::IsItemHovered()) hot = i;   // the pointer shows at once, not a frame late
         ImGui::PopID();
     }
     if (hot >= 0 && hot < n) ui_ambient::launcher_field().attract(pos[hot]);
@@ -990,7 +999,7 @@ void shell_draw_stop_chips(LauncherModel* m, const LauncherTheme& th, ImVec2 o, 
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(2000 + i);
         ImGui::InvisibleButton("##shell_chip", ImVec2(cw, h), ImGuiButtonFlags_EnableNav);
-        if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) g_shell_hot_next = i;
+        shell_note_hot(i);
         ImGui::PopID();
         const bool lit = g_shell_hot_prev == i;
         dl->AddRectFilled(a, b, full ? imcol(th.accent, 0.16f) : imcol(lit ? th.panel_hovered : th.panel, 0.82f), px(10.0f));
@@ -1119,8 +1128,8 @@ void shell_draw_cover_frame(ImDrawList* dl, const LauncherTheme& th, ImVec2 fa, 
 void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     shell_load_art();
     shell_cards_poll(m);
-    g_shell_hot_prev = g_shell_hot_next;
-    g_shell_hot_next = -1;
+    g_shell_hot_prev = g_shell_hover_next >= 0 ? g_shell_hover_next : g_shell_focus_next;
+    g_shell_hover_next = g_shell_focus_next = -1;
     const LauncherShell* s = launcher_theme_game_shell();
     const LauncherMap* map = launcher_theme_game_map();
     const SystemProfile* prof = (const SystemProfile*)m->profile;
