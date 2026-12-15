@@ -321,7 +321,8 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         if (x + tw > pill_x - px(16.0f)) break;   // narrow window: the rest are cut
         ImGui::SetCursorScreenPos(ImVec2(x, o.y));
         ImGui::PushID(tab);
-        ImGui::BeginDisabled(locked && tab != active);
+        const bool off = (locked && tab != active) || (tab == SHELL_TAB_MODS && !launcher_model_can_open_mods(m));
+        ImGui::BeginDisabled(off);
         const bool clicked = ImGui::InvisibleButton("##shell_tab", ImVec2(tw, h), ImGuiButtonFlags_EnableNav);
         const bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused();
         ImGui::EndDisabled();
@@ -330,7 +331,8 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         const bool on = tab == active;
         const float lift = ui_motion::fade(ImGui::GetID(label), hov || foc);
         LngColor c = on ? th.text : th.text_muted;
-        if (!on) {
+        if (off) c.a *= 0.45f;
+        else if (!on) {
             c.r += (th.text.r - c.r) * lift;
             c.g += (th.text.g - c.g) * lift;
             c.b += (th.text.b - c.b) * lift;
@@ -467,7 +469,7 @@ bool shell_play_cta(const char* id, const char* label, ImVec2 size, bool enabled
 // service instance (RecompCardManager), opens each card file read-only, and
 // reads it again only when its path, size or time changes.
 struct ShellSave {
-    std::string title;
+    std::string title, game_id;
     unsigned blocks = 0, frames = 0;
     uint32_t icon[3][256] = {};
     int slot = 0;
@@ -541,6 +543,7 @@ void shell_cards_poll(LauncherModel* m) {
             const RecompCardSave& src = v->saves[i];
             ShellSave out;
             out.title = src.title && src.title[0] ? src.title : (src.name ? src.name : "");
+            out.game_id = src.game_id ? src.game_id : "";
             out.blocks = src.blocks;
             out.frames = src.icon_frames > 3 ? 3 : src.icon_frames;
             std::memcpy(out.icon, src.icons, sizeof out.icon);
@@ -579,6 +582,18 @@ void shell_format_day(std::time_t when, char* out, size_t cap) {
     if (t.tm_year == today.tm_year && t.tm_yday == today.tm_yday) snprintf(out, cap, "%s", ui_text("today"));
     else if (t.tm_year == today.tm_year && t.tm_yday == today.tm_yday - 1) snprintf(out, cap, "%s", ui_text("yesterday"));
     else std::strftime(out, cap, "%b %d", &t);
+}
+
+// The saves that belong to this game: their id ("SLUS-01128") matches the
+// disc's serial. Until the disc has been read there is nothing to match, and
+// every save is shown, but none is offered as this game's to continue.
+std::vector<const ShellSave*> shell_game_saves(const LauncherModel* m, bool* matched) {
+    std::vector<const ShellSave*> out;
+    const char* serial = m->verify.serial;
+    *matched = serial[0] != '\0';
+    for (const ShellSave& s : g_shell_cards.saves)
+        if (!*matched || s.game_id == serial) out.push_back(&s);
+    return out;
 }
 
 // `text` cut to `width` with an ellipsis, in the current font.
@@ -631,6 +646,7 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
     shell_text(dl, nullptr, ImVec2(o.x + pad, o.y + pad + px(22.0f)), imcol(th.text_muted), ui_text(note));
     // Faithful | Best, a segmented control on the right.
     const char* names[2] = {ui_text("Faithful"), ui_text("Best")};
+    bool tip = false;
     const float seg_w = px(104.0f), seg_h = px(36.0f);
     const ImVec2 sa(o.x + w - pad - seg_w * 2.0f, o.y + (h - seg_h) * 0.5f);
     dl->AddRectFilled(sa, ImVec2(sa.x + seg_w * 2.0f, sa.y + seg_h), imcol(th.background, 0.6f), seg_h * 0.5f);
@@ -641,6 +657,7 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
         if (ImGui::InvisibleButton("##shell_preset", ImVec2(seg_w, seg_h), ImGuiButtonFlags_EnableNav) && cur != i)
             psx_apply_preset(m, i == 1);
         const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        tip |= ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
         ImGui::PopID();
         if (cur == i) dl->AddRectFilled(ImVec2(a.x + px(3), a.y + px(3)), ImVec2(b.x - px(3), b.y - px(3)),
                                         imcol(th.accent), (seg_h - px(6)) * 0.5f);
@@ -650,7 +667,7 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
         dl->AddText(ImVec2((a.x + b.x - tsz.x) * 0.5f, (a.y + b.y - tsz.y) * 0.5f),
                     imcol(cur == i ? th.accent_text : th.text), names[i]);
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+    if (tip)
         ImGui::SetTooltip("%s", ui_text("Applies next launch. Audio, bindings, cards and game tuning are kept."));
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(w, h));
@@ -659,7 +676,8 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
 void shell_draw_saves(LauncherModel* m, const LauncherTheme& th, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetCursorScreenPos();
-    const auto& saves = g_shell_cards.saves;
+    bool matched = false;
+    const std::vector<const ShellSave*> saves = shell_game_saves(m, &matched);
     shell_text(dl, g_shell_bold, o, imcol(th.text), ui_text("Your saves"));
     const bool cards_tab = shell_tab_offered(m, SHELL_TAB_CARDS);
     if (cards_tab) {   // "Memory Cards >" on the right of the heading
@@ -674,6 +692,7 @@ void shell_draw_saves(LauncherModel* m, const LauncherTheme& th, float w) {
     const float tile_w = px(264.0f), tile_h = px(64.0f), gap = px(12.0f);
     if (saves.empty()) {
         const char* none = !m->card_manager ? "Saves show here once a memory card is set up."
+                         : !g_shell_cards.saves.empty() ? "No saves for this game on your cards yet."
                          : m->s.memcard_path[0][0] || m->s.memcard_path[1][0] ? "No saves on your cards yet."
                                                                               : "No memory card chosen yet.";
         dl->AddText(ImVec2(o.x, top + px(4.0f)), imcol(th.text_muted), ui_text(none));
@@ -684,7 +703,7 @@ void shell_draw_saves(LauncherModel* m, const LauncherTheme& th, float w) {
     const int fit = std::max(1, (int)((w + gap) / (tile_w + gap)));
     const int shown = std::min((int)saves.size(), fit);
     for (int i = 0; i < shown; ++i) {
-        const ShellSave& s = saves[i];
+        const ShellSave& s = *saves[i];
         const ImVec2 a(o.x + (tile_w + gap) * i, top), b(a.x + tile_w, a.y + tile_h);
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(i);
@@ -738,14 +757,24 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     // page never shows the same mark twice.
     const bool disc_panel = shell_disc_needed(m) && prof;
     const bool show_logo = g_shell_art.logo.id && (disc_panel || !g_boxart.id);
-    const auto& saves = g_shell_cards.saves;
+    bool matched = false;
+    const std::vector<const ShellSave*> mine = shell_game_saves(m, &matched);
+    // A PS1 save has no date of its own. The card file does: the runtime
+    // writes it only when a game saves, so its time is when this card was
+    // last saved to. With one save on it, that is the save; with several,
+    // the card is all that can honestly be named.
     char kicker[96], meta[200] = "";
-    if (!saves.empty()) snprintf(kicker, sizeof kicker, "%s  \xC2\xB7  %s %d", ui_text("Continue"), ui_text("Card"), saves[0].slot + 1);
-    else snprintf(kicker, sizeof kicker, "%s", ui_text(m->in_session ? "Paused" : "Ready when you are"));
-    if (!saves.empty()) {
+    if (m->in_session) snprintf(kicker, sizeof kicker, "%s", ui_text("Paused"));
+    else if (matched && !mine.empty()) snprintf(kicker, sizeof kicker, "%s  \xC2\xB7  %s %d", ui_text("Continue"), ui_text("Card"), mine[0]->slot + 1);
+    else snprintf(kicker, sizeof kicker, "%s", ui_text("Ready when you are"));
+    if (matched && !mine.empty()) {
+        const int slot = mine[0]->slot;
+        int on_card = 0;
+        for (const ShellSave* sv : mine) on_card += sv->slot == slot;
         char day[32];
-        shell_format_day(g_shell_cards.saved_at[saves[0].slot], day, sizeof day);
-        snprintf(meta, sizeof meta, "%s %s  \xC2\xB7  %s", ui_text("Last saved"), day, saves[0].title.c_str());
+        shell_format_day(g_shell_cards.saved_at[slot], day, sizeof day);
+        if (on_card == 1) snprintf(meta, sizeof meta, "%s %s  \xC2\xB7  %s", ui_text("Saved"), day, mine[0]->title.c_str());
+        else snprintf(meta, sizeof meta, "%s %d %s %s", ui_text("Card"), slot + 1, ui_text("last saved"), day);
     }
     const char* head = s->headline[0] ? s->headline : (m->game_name ? m->game_name : "");
     const float play_h = px(84.0f);
@@ -793,8 +822,15 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     const float tall = column(0.0f, false);
     float y = o.y + std::max(0.0f, (room - tall) * 0.42f);
     y = column(y, true) - ImGui::GetFrameHeight();
+    // PLAY was pressed: the launch is queued, and nothing after it may call
+    // into the model, the mods or the card service this frame (draw_ui's rule
+    // for the footer PLAY, which used to draw after everything else).
+    if (launch_commit_pending()) {
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        return;
+    }
     ImGui::SetCursorScreenPos(ImVec2(o.x + px(6.0f), y));
-    if (!s_host_controls || !s_host_controls->hide_skip_launcher) {
+    if (!is_ps2_host(m) && (!s_host_controls || !s_host_controls->hide_skip_launcher)) {
         bool skip = m->s.skip_launcher != 0;
         if (ImGui::Checkbox(ui_text("Skip the launcher next time"), &skip))
             launcher_model_request_skip_toggle(m);
@@ -803,6 +839,10 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         ImGui::SameLine(0, px(18.0f));
         bool rec = m->s.record_replay != 0;
         if (ImGui::Checkbox(ui_text("Record replay"), &rec)) launcher_model_toggle_record_replay(m);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            const char* host = launcher_model_record_replay_tooltip(m);
+            ImGui::SetTooltip("%s", host ? host : ui_text(LAUNCHER_RECORD_REPLAY_TOOLTIP_DEFAULT));
+        }
     }
 
     // Right: the disc while it still needs choosing; else the cover in a
