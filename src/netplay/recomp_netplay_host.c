@@ -2566,21 +2566,22 @@ static int ice_links_ready(void)
 #ifdef RUI_HAVE_ICE_HUB
   RNetHostIceStatus st;
   RNetLobbyMember m;
-  int i, n;
+  int i, n, guests = 0;
   memset(&st, 0, sizeof(st));
   if (!rnet_lobby_host_ice_status(&st) || st.role != 1)
     return 1;
-  if (st.peer_count < rnet_lobby_member_count() - 1 || st.completed < st.peer_count)
-    return 0;
   n = rnet_lobby_member_count();
   for (i = 0; i < n; ++i) {
-    if (!rnet_lobby_member_get(i, &m) || m.is_spectator || rnet_lobby_member_is_host(&m))
+    if (!rnet_lobby_member_get(i, &m))
+      return 0;
+    if (m.is_spectator || rnet_lobby_member_is_host(&m))
       continue;
+    ++guests;
     /* A server that does not publish path reports leaves it empty. */
     if (m.path[0] && (strcmp(m.path, "direct") != 0 || !m.path_fresh))
       return 0;
   }
-  return 1;
+  return st.peer_count == guests && st.completed == guests;
 #else
   return 1;
 #endif
