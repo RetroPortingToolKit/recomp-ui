@@ -1455,6 +1455,8 @@ static int cb_connected(void *ctx)
   return rnet_lobby_connected();
 }
 
+static void start_wait_step(void);
+
 static void cb_pump(void *ctx)
 {
   (void)ctx;
@@ -1498,6 +1500,7 @@ static void cb_pump(void *ctx)
   }
 
   rnet_lobby_pump();
+  start_wait_step();
   dl_queue_step();
   host_caps_watch_step();
   mod_set_sync_step();
@@ -2552,6 +2555,68 @@ static void cb_local_launch_gate_set(void *ctx, int can_launch)
 #endif
 }
 
+/* Online rooms are carried over the waiting room's ICE links. A start sent
+ * before every link has completed on BOTH ends is refused at launch
+ * ("ice_not_connected"): the host takes only completed agents, and so does
+ * each guest. The host sees its own agents, and each guest's end through the
+ * path report the guest sends once its agent completes. 1 when the room needs
+ * no links or every one is up. */
+static int ice_links_ready(void)
+{
+#ifdef RUI_HAVE_ICE_HUB
+  RNetHostIceStatus st;
+  RNetLobbyMember m;
+  int i, n;
+  memset(&st, 0, sizeof(st));
+  if (!rnet_lobby_host_ice_status(&st) || st.role != 1)
+    return 1;
+  if (st.peer_count < rnet_lobby_member_count() - 1 || st.completed < st.peer_count)
+    return 0;
+  n = rnet_lobby_member_count();
+  for (i = 0; i < n; ++i) {
+    if (!rnet_lobby_member_get(i, &m) || m.is_spectator || rnet_lobby_member_is_host(&m))
+      continue;
+    /* A server that does not publish path reports leaves it empty. */
+    if (m.path[0] && (strcmp(m.path, "direct") != 0 || !m.path_fresh))
+      return 0;
+  }
+  return 1;
+#else
+  return 1;
+#endif
+}
+
+/* Play pressed while a link is still settling: the start waits here and is
+ * sent by the pump the moment every link is up, so pressing Play right after
+ * a seat connects is never a refused launch. */
+#define START_WAIT_MS 30000u
+static int g_start_waiting;
+static uint64_t g_start_wait_deadline;
+static RNetLobbyMatchCaps g_start_caps;
+
+static void start_wait_step(void)
+{
+  if (!g_start_waiting)
+    return;
+  if (!rnet_lobby_in_lobby() || rnet_lobby_member_count() < 2) {
+    g_start_waiting = 0;
+    return;
+  }
+  if (ice_links_ready()) {
+    g_start_waiting = 0;
+    fprintf(stderr, "netplay: every player's link is up; starting\n");
+    if (rnet_lobby_request_start(&g_start_caps) != 0)
+      snprintf(g_runtime_error, sizeof(g_runtime_error), "ice_not_connected");
+    return;
+  }
+  if (host_now_ms() >= g_start_wait_deadline) {
+    g_start_waiting = 0;
+    fprintf(stderr, "netplay: start abandoned; a player's link did not come up in %u s\n",
+            START_WAIT_MS / 1000u);
+    snprintf(g_runtime_error, sizeof(g_runtime_error), "ice_not_connected");
+  }
+}
+
 static int cb_request_start(void *ctx, const RecompLauncherCSettings *settings)
 {
   RNetLobbyMatchCaps caps = default_caps(settings);
@@ -2567,6 +2632,14 @@ static int cb_request_start(void *ctx, const RecompLauncherCSettings *settings)
     g_lan_room.input_delay = clamp_input_delay(g_lobby_input_delay);
     (void)publish_lan_room();
     arm_lan_launch(&g_lan_room);
+    return 0;
+  }
+  g_start_waiting = 0;
+  if (!ice_links_ready()) {
+    g_start_caps = caps;
+    g_start_wait_deadline = host_now_ms() + START_WAIT_MS;
+    g_start_waiting = 1;
+    fprintf(stderr, "netplay: Play pressed; waiting for every player's link before starting\n");
     return 0;
   }
   return rnet_lobby_request_start(&caps);
@@ -4062,24 +4135,6 @@ static void auto_log(const char *role, const char *stage)
           rnet_lobby_in_lobby(), err ? err : "");
 }
 
-/* Online rooms are carried over the waiting room's ICE links, and a start
- * sent before every seat's link has completed is refused by the client
- * ("ice_not_connected"). A person waits for each seat to say connected; the
- * headless host must too. 1 when the room needs no links or all are up. */
-static int auto_ice_ready(void)
-{
-#ifdef RUI_HAVE_ICE_HUB
-  RNetHostIceStatus st;
-  memset(&st, 0, sizeof(st));
-  if (!rnet_lobby_host_ice_status(&st) || st.role != 1)
-    return 1;
-  return st.peer_count >= rnet_lobby_member_count() - 1 &&
-         st.completed >= st.peer_count;
-#else
-  return 1;
-#endif
-}
-
 int recomp_netplay_host_auto_launch(const char *role, const char *player_name,
                                     const char *lobby_name, unsigned timeout_ms,
                                     RecompLauncherCNetplayLaunch *out)
@@ -4184,7 +4239,7 @@ int recomp_netplay_host_auto_launch(const char *role, const char *player_name,
       auto_log(role, "ready_sent");
     }
     if (is_host && host_ready_sent && cb->all_ready(NULL) && !start_sent &&
-        auto_ice_ready()) {
+        ice_links_ready()) {
       if (cb->request_start(NULL, &settings) != 0) {
         auto_log(role, "start_failed");
         return -9;
