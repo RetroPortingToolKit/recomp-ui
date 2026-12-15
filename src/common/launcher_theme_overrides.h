@@ -76,6 +76,29 @@ typedef struct {
 int launcher_sound_parse(const char* text, LauncherSound* out);
 const LauncherSound* launcher_theme_game_sound(void);
 
+// [shell]: an opt-in launcher layout drawn around the title's own art (see
+// launcher_shell.inc). Off unless `style` names one; paths are relative to the
+// executable's assets/ folder and may not leave it.
+//
+//   [shell]
+//   style        = expedition                ; the only layout so far
+//   scene        = img/scene.jpg             ; full-window background art
+//   logo         = img/logo.png              ; the Play page's logo
+//   icon         = img/icon.png              ; square mark beside the brand
+//   display_font = fonts/LilitaOne-Regular.ttf
+//   kicker_font  = fonts/Caveat-VariableFont_wght.ttf
+//   brand        = Smashing!                 ; name in the header (default: game name)
+//   kicker       = Animal Adventures · Recompiled   ; line under the brand
+//   headline     = The Wild Thornberrys | Animal Adventures   ; | breaks a line
+typedef struct {
+    char style[16];
+    char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
+    char brand[48], kicker[96], headline[128];
+} LauncherShell;
+
+int launcher_shell_parse(const char* text, LauncherShell* out);
+const LauncherShell* launcher_theme_game_shell(void);
+
 // Parses the [ambient] section (defaults first); returns the keys read.
 int launcher_ambient_parse(const char* text, LauncherAmbient* out);
 // The loaded game's ambient settings (defaults until loaded).

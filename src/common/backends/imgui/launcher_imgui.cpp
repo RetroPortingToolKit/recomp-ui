@@ -1646,6 +1646,7 @@ static ui_ambient::Style ambient_style(const LauncherTheme& th) {
 }
 
 static void apply_theme_style(const LauncherTheme& th);
+static void shell_add_fonts(float density);   // launcher_shell.inc
 void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
                  const char* jp_font_path, const char* symbols_font_path,
                  const char* emoji_font_path) {
@@ -1719,6 +1720,7 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
      * at LOGICAL resolution: a custom atlas rect draws at its texel size, so
      * rendering them denser would make them bigger, not sharper. Correct size,
      * a little soft on a HiDPI display — the one thing density cannot fix. */
+    shell_add_fonts(density);   // the title's [shell] faces, when it has a layout
     emoji_atlas_reserve(io.Fonts, base_font, body);
     io.Fonts->Build();
     emoji_atlas_blit(io.Fonts);
@@ -16469,6 +16471,99 @@ const LauncherPanel kPanelRegistry[] = {
     { nullptr,              LNG_VIEW_DASHBOARD,  0,             nullptr,      nullptr },   // sentinel
 };
 
+/* PLAY, with everything that rides on it: what it is called, whether it is
+ * enabled, why not (its tooltip), the setup wizard a refused click opens, and
+ * the launch itself. The footer draws it; so does the shell's Play page
+ * (launcher_shell.inc), there `shaped`. Drawn at the cursor. */
+bool shell_play_cta(const char* id, const char* label, ImVec2 size, bool enabled);   // launcher_shell.inc
+void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped) {
+    const bool can_play = launcher_model_can_launch(m);
+    const int blocked_tpak = launcher_model_tpak_blocking_port(m);
+    const int blocked_card = launcher_model_host_card_blocking_slot(m);
+    const bool bios_block = launcher_model_bios_blocks_play(m);
+    /* From the click until the window closes the button is greyed and reads
+     * "Launching...": the launch work runs two frames later, in the frame
+     * loop (launch_play_if_due), and can take seconds. A greyed button takes
+     * no second click. */
+    const bool launching = launcher_model_launch_announced(m);
+    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) && launcher_model_system_files_ready(m) &&
+        !launching && !launcher_model_custom_content_busy(m);
+    const char* play_label = launching ? "Launching..."
+                           : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
+    const bool pressed = shaped ? shell_play_cta("##play", ui_text(play_label), size, play_enabled)
+                                : neon_cta("##play", ui_text(play_label), size, play_enabled);
+    if (pressed) {
+        const ImVec2 at((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+                        (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+        const bool resume = m->in_session;
+        if (press_play(m)) {
+            ui_sound::emit(ui_sound::Cue::Play);
+            s_play_cue_frame = ImGui::GetFrameCount();
+            if (!resume && launcher_model_launch_announced(m)) {
+                s_launch_fx_start = ImGui::GetTime();
+                s_launch_fx_at = at;
+            }
+        }
+    } else if (launching) {
+        /* No tooltip and no setup wizard while the launch is under way. */
+    } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        const char* noun = m->rom_noun ? m->rom_noun : "ROM";
+        if(m->system_media_keys_required && !m->system_media_keys_ready) {
+            ImGui::SetTooltip("Select the common key in Settings first.");
+        } else if (!launcher_model_rom_sources_ready(m)) {
+            ImGui::SetTooltip("Select and verify every required game image on Home first.");
+        } else if (!launcher_model_system_files_ready(m)) {
+            ImGui::SetTooltip("Select and verify the required system files in Settings first.");
+        } else if (launcher_model_custom_content_busy(m)) {
+            ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
+                ? ui_text("Complete or cancel the content review first.")
+                : ui_text("Wait for the current import to finish."));
+        } else if (m->bios_name && launcher_model_bios_missing(m)) {
+            ImGui::SetTooltip("Select the %s first", m->bios_name);
+        } else if (m->has_bios && !m->setup_bios_ok &&
+                   launcher_model_bundled_bios_offered(m)) {
+            ImGui::SetTooltip(
+                "Select a valid BIOS first (or Use OpenBIOS when this build "
+                "allows it).");
+        } else if (m->has_bios && !m->setup_bios_ok) {
+            ImGui::SetTooltip("Select a valid BIOS first.");
+        } else if (!m->rom_present || strcmp(m->rom_size, "--") == 0) {
+            ImGui::SetTooltip("Select a valid %s first", noun);
+        } else if (m->profile && m->profile->verify.mode == 1 &&
+                   (m->verify.verdict == 0 || m->verify.verdict == 3)) {
+            ImGui::SetTooltip("Select a verified %s first", noun);
+        } else if (blocked_tpak >= 0) {
+            ImGui::SetTooltip("Select a cartridge and battery save for Player %d's Transfer Pak",
+                              blocked_tpak + 1);
+        } else if (blocked_card >= 0) {
+            const RecompLauncherCCardPathSlot& spec = m->card_paths->slots[blocked_card];
+            const RecompLauncherCCardInfo& info = m->host_card_info[blocked_card];
+            char fallback[32];
+            snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), blocked_card + 1);
+            ImGui::SetTooltip("%s: %s", spec.label ? spec.label : fallback,
+                              info.status[0] ? info.status
+                                             : ui_text("This memory card cannot be used."));
+        } else if (m->setup_preparing) {
+            ImGui::SetTooltip("Wait for the current setup job to finish");
+        } else if (m->rom_detail[0]) {
+            char headline[64];
+            launcher_model_rom_headline(m, headline, sizeof(headline));
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+            ImGui::TextUnformatted(headline);
+            ImGui::TextUnformatted(m->rom_detail);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        } else {
+            ImGui::SetTooltip("Select a valid %s first", noun);
+        }
+    }
+    if (!play_enabled && !launching && ImGui::IsItemClicked() &&
+        m->setup_wizard_supported)
+        m->setup_wizard_open = true;
+    ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
+}
+
 // Footer: a fixed-height band with the neon divider pinned to its TOP and the
 // CTA vertically centred inside it. Laid out from an explicit origin (not the
 // running cursor) so it is pixel-identical on every view and the CTA's glow
@@ -16772,90 +16867,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     if (m->view == LNG_VIEW_NETPLAY_MODE) return;
 
     ImGui::SetCursorScreenPos(ImVec2(play_x, cta_y));
-    const bool can_play = launcher_model_can_launch(m);
-    const int blocked_tpak = launcher_model_tpak_blocking_port(m);
-    const int blocked_card = launcher_model_host_card_blocking_slot(m);
-    const bool bios_block = launcher_model_bios_blocks_play(m);
-    /* From the click until the window closes the button is greyed and reads
-     * "Launching...": the launch work runs two frames later, in the frame
-     * loop (launch_play_if_due), and can take seconds. A greyed button takes
-     * no second click. */
-    const bool launching = launcher_model_launch_announced(m);
-    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) && launcher_model_system_files_ready(m) &&
-        !launching && !launcher_model_custom_content_busy(m);
-    const char* play_label = launching ? "Launching..."
-                           : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
-    if (neon_cta("##play", ui_text(play_label),
-                 ImVec2(play_w, play_h), play_enabled)) {
-        const ImVec2 at((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
-                        (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
-        const bool resume = m->in_session;
-        if (press_play(m)) {
-            ui_sound::emit(ui_sound::Cue::Play);
-            s_play_cue_frame = ImGui::GetFrameCount();
-            if (!resume && launcher_model_launch_announced(m)) {
-                s_launch_fx_start = ImGui::GetTime();
-                s_launch_fx_at = at;
-            }
-        }
-    } else if (launching) {
-        /* No tooltip and no setup wizard while the launch is under way. */
-    } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if(m->system_media_keys_required && !m->system_media_keys_ready) {
-            ImGui::SetTooltip("Select the common key in Settings first.");
-        } else if (!launcher_model_rom_sources_ready(m)) {
-            ImGui::SetTooltip("Select and verify every required game image on Home first.");
-        } else if (!launcher_model_system_files_ready(m)) {
-            ImGui::SetTooltip("Select and verify the required system files in Settings first.");
-        } else if (launcher_model_custom_content_busy(m)) {
-            ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
-                ? ui_text("Complete or cancel the content review first.")
-                : ui_text("Wait for the current import to finish."));
-        } else if (m->bios_name && launcher_model_bios_missing(m)) {
-            ImGui::SetTooltip("Select the %s first", m->bios_name);
-        } else if (m->has_bios && !m->setup_bios_ok &&
-                   launcher_model_bundled_bios_offered(m)) {
-            ImGui::SetTooltip(
-                "Select a valid BIOS first (or Use OpenBIOS when this build "
-                "allows it).");
-        } else if (m->has_bios && !m->setup_bios_ok) {
-            ImGui::SetTooltip("Select a valid BIOS first.");
-        } else if (!m->rom_present || strcmp(m->rom_size, "--") == 0) {
-            ImGui::SetTooltip("Select a valid %s first", noun);
-        } else if (m->profile && m->profile->verify.mode == 1 &&
-                   (m->verify.verdict == 0 || m->verify.verdict == 3)) {
-            ImGui::SetTooltip("Select a verified %s first", noun);
-        } else if (blocked_tpak >= 0) {
-            ImGui::SetTooltip("Select a cartridge and battery save for Player %d's Transfer Pak",
-                              blocked_tpak + 1);
-        } else if (blocked_card >= 0) {
-            const RecompLauncherCCardPathSlot& spec = m->card_paths->slots[blocked_card];
-            const RecompLauncherCCardInfo& info = m->host_card_info[blocked_card];
-            char fallback[32];
-            snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), blocked_card + 1);
-            ImGui::SetTooltip("%s: %s", spec.label ? spec.label : fallback,
-                              info.status[0] ? info.status
-                                             : ui_text("This memory card cannot be used."));
-        } else if (m->setup_preparing) {
-            ImGui::SetTooltip("Wait for the current setup job to finish");
-        } else if (m->rom_detail[0]) {
-            char headline[64];
-            launcher_model_rom_headline(m, headline, sizeof(headline));
-            ImGui::BeginTooltip();
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-            ImGui::TextUnformatted(headline);
-            ImGui::TextUnformatted(m->rom_detail);
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
-        } else {
-            ImGui::SetTooltip("Select a valid %s first", noun);
-        }
-    }
-    if (!play_enabled && !launching && ImGui::IsItemClicked() &&
-        m->setup_wizard_supported)
-        m->setup_wizard_open = true;
-    ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
+    rui_play_cta(m, ImVec2(play_w, play_h), false);
     (void)win;
 }
 
@@ -17955,6 +17967,8 @@ static void draw_provider_job_progress(const LauncherTheme& th, const char* titl
     ImGui::PopStyleColor();
 }
 
+#include "launcher_shell.inc"   // the opt-in [shell] layout
+
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
     launcher_model_custom_content_poll(m);
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -17962,6 +17976,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     ImGui::SetNextWindowSize(vp->Size);
     // CRT ground + scanlines behind everything.
     draw_crt_background(vp->Pos, vp->Size);
+    if (shell_on()) shell_draw_scene(th, vp->Pos, vp->Size);
     {   // Sound: the title's palette (theme_game.ini [sound]), opened once.
         static bool sound_ready = false;
         if (!sound_ready) {
@@ -18021,6 +18036,9 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         }
     }
 
+    if (shell_on()) {
+        shell_draw_header(m, th);
+    } else {   // the stock marquee header
     // ---- Marquee header: brand · GAME TITLE · subtitle .......... [nav] ----
     ImVec2 hp = ImGui::GetCursorScreenPos();
     // Vertically center the brand mark against the two-line title block (game
@@ -18211,19 +18229,25 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     }
     ImGui::Dummy(ImVec2(0, px(12.0f)));
     (void)hp;
+    }   // stock header
 
     // Body: fixed-height child that scrolls when content overflows, so nothing
     // is ever clipped out of reach. The footer below stays fixed (in the fold).
-    const float footer_h = px(92.0f);   // divider + clearance + CTA + its glow
+    // The shell's Play page carries its own PLAY, so it has no footer.
+    const bool shell_play = shell_play_page(m);
+    const float footer_h = shell_play ? 0.0f : px(92.0f);   // divider + clearance + CTA + its glow
     float body_h = ImGui::GetContentRegionAvail().y - footer_h;
     if (body_h < px(80.0f)) body_h = px(80.0f);
     begin_container("body", ImVec2(0, body_h));
     // A new view eases in, a short fade and rise, rather than cutting.
     const float view_in = ui_motion::ease_out(
-        ui_motion::intro(ImGui::GetID("##view-intro"), (ImGuiID)m->view));
+        ui_motion::intro(ImGui::GetID("##view-intro"),
+                         (ImGuiID)m->view + (shell_on() ? (ImGuiID)g_shell_dash_tab * 64u : 0u)));
     if (view_in < 1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (1.0f - view_in) * px(10.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (0.15f + 0.85f * view_in));
-    switch (m->view) {
+    if (shell_on() && (m->view == LNG_VIEW_DASHBOARD || m->view == LNG_VIEW_MODS))
+        shell_draw_body(m, th, logical_w);
+    else switch (m->view) {
         case LNG_VIEW_DASHBOARD:  draw_dashboard(m, th, logical_w); break;
         case LNG_VIEW_SETTINGS:   draw_settings(m, th);             break;
         case LNG_VIEW_CONTROLLER: draw_controller(m, th);           break;
@@ -18240,7 +18264,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     reveal_disc_note_in_body();
     end_container();
 
-    draw_footer(m, th, footer_h);
+    if (!shell_play) draw_footer(m, th, footer_h);
     launcher_sound_cues();
     draw_focus_ring(th);
     draw_launch_fx(m, th, vp->Pos, vp->Size);

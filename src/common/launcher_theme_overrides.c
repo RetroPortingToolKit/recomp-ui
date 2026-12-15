@@ -45,6 +45,7 @@ static LauncherThemeOverrides g_game_overrides;
 static int g_game_overrides_loaded;
 static LauncherAmbient g_game_ambient = {"motes", 1.0f, 0u, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, -1.0f, 0};
 static LauncherSound g_game_sound = {"soft", 0.5f};
+static LauncherShell g_game_shell;
 
 static void trim(const char** begin, const char** end) {
     while (*begin < *end && isspace((unsigned char)**begin)) ++*begin;
@@ -263,6 +264,64 @@ int launcher_sound_parse(const char* text, LauncherSound* out) {
 
 const LauncherSound* launcher_theme_game_sound(void) { return &g_game_sound; }
 
+// ---- [shell]
+/* A relative path inside assets/: no drive, no leading slash, no "..". */
+static int shell_path_ok(const char* v, size_t n) {
+    if (n == 0 || v[0] == '/' || v[0] == '\\' || memchr(v, ':', n)) return 0;
+    for (size_t i = 0; i + 1 < n; ++i)
+        if (v[i] == '.' && v[i + 1] == '.') return 0;
+    return 1;
+}
+
+static int shell_entry(const char* line, const char* end, LauncherShell* out) {
+    const char* eq = memchr(line, '=', (size_t)(end - line));
+    if (!eq) return 0;
+    const char *kb = line, *ke = eq, *vb = eq + 1, *ve = end;
+    trim(&kb, &ke);
+    trim(&vb, &ve);
+    strip_inline_comment(vb, &ve);
+    const size_t klen = (size_t)(ke - kb), vlen = (size_t)(ve - vb);
+    struct { const char* key; char* dst; size_t cap; int path; } keys[] = {
+        {"style", out->style, sizeof out->style, 0},
+        {"scene", out->scene, sizeof out->scene, 1},
+        {"logo", out->logo, sizeof out->logo, 1},
+        {"icon", out->icon, sizeof out->icon, 1},
+        {"display_font", out->display_font, sizeof out->display_font, 1},
+        {"kicker_font", out->kicker_font, sizeof out->kicker_font, 1},
+        {"brand", out->brand, sizeof out->brand, 0},
+        {"kicker", out->kicker, sizeof out->kicker, 0},
+        {"headline", out->headline, sizeof out->headline, 0},
+    };
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
+        if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
+        if (vlen == 0 || vlen >= keys[i].cap || (keys[i].path && !shell_path_ok(vb, vlen))) break;
+        memcpy(keys[i].dst, vb, vlen);
+        keys[i].dst[vlen] = '\0';
+        return 1;
+    }
+    fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
+    return 0;
+}
+
+int launcher_shell_parse(const char* text, LauncherShell* out) {
+    memset(out, 0, sizeof *out);
+    int count = 0, in_section = 0;
+    for (const char* p = text; p && *p;) {
+        const char* nl = strchr(p, '\n');
+        const char* end = nl ? nl : p + strlen(p);
+        const char *b = p, *e = end;
+        trim(&b, &e);
+        if (b < e && *b == '[')
+            in_section = (size_t)(e - b) == 7 && strncmp(b, "[shell]", 7) == 0;
+        else if (b < e && *b != ';' && in_section)
+            count += shell_entry(b, e, out);
+        p = nl ? nl + 1 : end;
+    }
+    return count;
+}
+
+const LauncherShell* launcher_theme_game_shell(void) { return &g_game_shell; }
+
 void launcher_theme_overrides_apply(const LauncherThemeOverrides* o, LauncherTheme* t) {
     for (int i = 0; i < LAUNCHER_THEME_OVERRIDE_TOKENS; ++i)
         if (o->set_mask & (1u << i))
@@ -284,6 +343,7 @@ int launcher_theme_load_game_overrides(const char* path) {
     const int count = launcher_theme_overrides_parse(text, &g_game_overrides);
     launcher_ambient_parse(text, &g_game_ambient);
     launcher_sound_parse(text, &g_game_sound);
+    launcher_shell_parse(text, &g_game_shell);
     free(text);
     g_game_overrides_loaded = 1;
     return count;
