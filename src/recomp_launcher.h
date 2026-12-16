@@ -907,6 +907,9 @@ typedef struct RecompLauncherCNetplayCallbacks {
     /* Optional (append-only): the caption of the session-variant selector;
      * NULL or "" = "Connection type". */
     const char* (*session_variant_title)(void* ctx);
+    /* Local correction uses a fixed prediction window owned by the runtime.
+     * Set 2..20 to supply its default delay. Zero keeps the usual RTT policy. */
+    int local_rollback_delay;
 } RecompLauncherCNetplayCallbacks;
 
 /* recomp_launcher_run_window honours RECOMP_NETPLAY_LAUNCH through

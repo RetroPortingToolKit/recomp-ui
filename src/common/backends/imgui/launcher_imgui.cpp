@@ -11839,7 +11839,8 @@ static bool np_lobby_start(LauncherModel* m,
      * inflated the invent runway with it. The measured peer RTT already
      * traverses the relay in use, so it needs no fudge. */
     if (!m->netplay_manual_input_delay && np->input_delay_set) {
-        int delay = use_rb
+        int delay = use_rb && np->local_rollback_delay >= 2 && np->local_rollback_delay <= 20
+            ? np->local_rollback_delay : use_rb
             ? np_rb_delay_frames_from_rtt_ms(max_rtt)
             : np_delay_frames_from_rtt_ms(max_rtt);
         m->netplay_lobby_input_delay = delay;
@@ -12044,6 +12045,9 @@ static void draw_lobby_match_settings(LauncherModel* m, const LauncherTheme& th,
         /* Rollback is the match mode and is no longer a lobby toggle: it is
          * whatever the backend reports (default on). Delay-sync stays
          * reachable through the backend's env override for debugging. */
+        const bool local_correction = np->local_rollback_delay >= 2 && np->local_rollback_delay <= 20;
+        if (local_correction && !m->netplay_manual_input_delay)
+            m->netplay_lobby_input_delay = np->local_rollback_delay;
         ImGui::TextUnformatted("Manual Input Delay");
         ImGui::SameLine();
         ImGui::TextColored(col(th.text_muted), "(frames)");
@@ -12054,7 +12058,9 @@ static void draw_lobby_match_settings(LauncherModel* m, const LauncherTheme& th,
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                 ImGui::BeginTooltip();
                 ImGui::PushTextWrapPos(px(360));
-                ImGui::TextUnformatted(
+                if (local_correction)
+                    ImGui::Text("Rollback starts with %d frames of input delay. Turn this on to choose a delay for everyone.", np->local_rollback_delay);
+                else ImGui::TextUnformatted(
                     "Off (default): at match start the host sets input delay "
                     "from the highest peer latency in the lobby.\n\n"
                     "On: use the frame value to the right for every player.");
@@ -12088,7 +12094,9 @@ static void draw_lobby_match_settings(LauncherModel* m, const LauncherTheme& th,
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                     ImGui::BeginTooltip();
                     ImGui::PushTextWrapPos(px(360));
-                    ImGui::TextUnformatted(
+                    if (local_correction)
+                        ImGui::TextUnformatted("Lower values respond sooner. Higher values give late inputs more time to arrive and reduce corrections.");
+                    else ImGui::TextUnformatted(
                         "Committed input delay D (send lead / buffer).\n\n"
                         "With rollback (Disable Rollback off), auto D from "
                         "max peer RTT (§59/§60 WAN-aware):\n"
@@ -12108,6 +12116,9 @@ static void draw_lobby_match_settings(LauncherModel* m, const LauncherTheme& th,
             ImGui::EndDisabled();
         }
         ImGui::Spacing();
+        if (local_correction) {
+            ImGui::TextDisabled("Rollback corrects late player inputs automatically.");
+        } else {
         ImGui::TextUnformatted("Manual Input Prediction");
         ImGui::SameLine();
         ImGui::TextColored(col(th.text_muted), "(frames)");
@@ -12171,6 +12182,7 @@ static void draw_lobby_match_settings(LauncherModel* m, const LauncherTheme& th,
             }
             ImGui::EndDisabled();
             ImGui::EndDisabled();
+        }
         }
         ImGui::Spacing();
         if (launcher_model_multitap_analog_available(m)) {
