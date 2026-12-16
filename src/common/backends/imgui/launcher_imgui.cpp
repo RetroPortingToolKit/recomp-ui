@@ -14976,9 +14976,16 @@ static void draw_mod_toggle_confirm(LauncherModel* m, const LauncherTheme& th) {
                         ImGui::IsKeyPressed(ImGuiKey_Escape);
     ImGui::SetItemDefaultFocus();
     ImGui::SameLine();
-    const char* action = save ? "Continue and Play" :
+    const char* action = save ? ui_text("Continue") :
                          (m->pending_mod_enable ? ui_text("Enable") : ui_text("Disable"));
+    if (save) {
+        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(255, 204, 52, 255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(255, 224, 104, 255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(229, 170, 24, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(34, 27, 11, 255));
+    }
     const bool accept = ImGui::Button(action, ImVec2(px(180), px(32)));
+    if (save) ImGui::PopStyleColor(4);
     if (cancel || accept) {
         m->pending_save_warning[0] = 0;
         m->mod_toggle_confirm_open = false;
