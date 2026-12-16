@@ -494,6 +494,7 @@ void launcher_model_init(LauncherModel* m,
         m->sram_path            = game->sram_path;
         m->native_save_path_cb  = game->native_save_path;
         m->native_save_path_ctx = game->native_save_path_ctx;
+        m->native_save_warning = game->native_save_warning;
         m->native_save_bytes    = game->native_save_bytes;
         m->has_solar_sensor     = game->has_solar_sensor != 0;
     m->in_session           = game->in_session != 0;

@@ -1073,7 +1073,11 @@ typedef struct RecompLauncherCModFeature {
      * declaration and anything it saw a feature do. Appended for ABI
      * stability; zero leaves the row alone. */
     int  forces_vsync_off;
+    /* Optional warning for the next toggle. The provider chooses the
+     * message based on the current state. Empty means apply immediately. */
+    char toggle_warning[512];
 } RecompLauncherCModFeature;
+#define RECOMP_LAUNCHER_HAS_MOD_TOGGLE_WARNING 1
 
 typedef struct RecompLauncherCModOption {
     char id[RECOMP_LAUNCHER_MOD_ID_MAX];
@@ -3227,7 +3231,12 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional replacement for the console's Type list. */
     const RecompLauncherCControllerType* controller_types;
     int controller_type_count;
+    /* Optional preflight for native-save compatibility changes. Return
+     * a warning to pause Play, or NULL to proceed. A confirmed call
+     * authorizes this launch only. Neither call should write the save. */
+    const char* (*native_save_warning)(const char* path, int confirmed);
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_TYPES 1
 #define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1

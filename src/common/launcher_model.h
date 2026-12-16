@@ -246,6 +246,8 @@ typedef struct {
     const char* sram_path;           // borrowed; NULL when the game has no SRAM
     const char* (*native_save_path_cb)(void* ctx, const char* rom_path);
     void* native_save_path_ctx;
+    const char* (*native_save_warning)(const char* path, int confirmed);
+    char pending_save_warning[512];
     size_t native_save_bytes;        // 0 = any nonempty raw save may be imported
     char sram_status[256];           // result of the last import, shown on the save row
 
@@ -519,6 +521,9 @@ typedef struct {
     bool setup_wizard_supported;
     const RecompLauncherCNetplayCallbacks* netplay;
     const RecompLauncherCModProvider* mods;
+    RecompLauncherCModFeature pending_mod_toggle;
+    bool mod_toggle_confirm_open;
+    bool pending_mod_enable;
     int (*verified_rom_changed_cb)(const char* path);
     const RecompLauncherCCustomContentProvider* custom_content;
     char      content_pending_type[RECOMP_LAUNCHER_CONTENT_ID_MAX];

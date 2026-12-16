@@ -5521,7 +5521,8 @@ static void request_peripheral_image(LauncherModel* m,int slot,
 // validation and show it on hover even when the display name is shortened.
 static std::string reader_file_label(const char* path, float width) {
     if (!*path) return "Choose ROM";
-    auto name = std::filesystem::u8path(path).stem().u8string();
+    const auto stem = std::filesystem::u8path(path).stem().u8string();
+    std::string name(stem.begin(), stem.end());
     const float available = width - 2 * ImGui::GetStyle().FramePadding.x;
     if (!name.empty() && ImGui::CalcTextSize(name.c_str()).x > available) {
         const float limit = available - ImGui::CalcTextSize("...").x;
@@ -5616,7 +5617,8 @@ static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int 
     if(p.reader_kind && kind==p.reader_kind) {
         reader_file(m, i, th, field_x, field_width);
     } else if(p.kinds[kind].needs_image) {
-        const auto path=std::filesystem::u8path(p.config.image_path).filename().u8string();
+        const auto filename=std::filesystem::u8path(p.config.image_path).filename().u8string();
+        const std::string path(filename.begin(), filename.end());
         ImGui::TextWrapped("%s",path.c_str());
         bool ro=p.config.read_only!=0;
         if(ImGui::Checkbox("Read only",&ro)) {
@@ -14404,6 +14406,13 @@ static int press_play(LauncherModel* m) {
     }
     if (!launcher_model_can_launch(m)) return 0;
     if (m->in_session) return launch_play_now(m);
+    if (m->native_save_warning) {
+        const char* warning = m->native_save_warning(launcher_model_native_save_path(m), 0);
+        if (warning && *warning) {
+            std::snprintf(m->pending_save_warning, sizeof(m->pending_save_warning), "%s", warning);
+            return 0;
+        }
+    }
     launcher_model_launch_request(m);
     return 1;
 }
@@ -14927,14 +14936,63 @@ struct ModFeatureListItem {
 };
 
 // One feature switch for the Mods page and the dashboard's Quick Mods card.
-static void change_mod_feature(LauncherModel* m, const RecompLauncherCModFeature& feature,
-                               bool enabled) {
+static void apply_mod_feature(LauncherModel* m, const RecompLauncherCModFeature& feature,
+                              bool enabled) {
     if (!launcher_mod_enable_feature(m, &feature, enabled ? 1 : 0))
         mod_note_error(m);
     else if (enabled)
         prompt_missing_mod_resources(m, feature.package_id, feature.id);
     if (m->has_bios && m->bios_verify_for_rom_cb)
         launcher_model_refresh_bios_status(m);
+}
+
+static void change_mod_feature(LauncherModel* m, const RecompLauncherCModFeature& feature,
+                               bool enabled) {
+    if (feature.toggle_warning[0] && enabled != (feature.enabled != 0)) {
+        m->pending_mod_toggle = feature;
+        m->pending_mod_enable = enabled;
+        m->mod_toggle_confirm_open = true;
+        return;
+    }
+    apply_mod_feature(m, feature, enabled);
+}
+
+static void draw_mod_toggle_confirm(LauncherModel* m, const LauncherTheme& th) {
+    const bool save = m->pending_save_warning[0] != 0;
+    if (!save && !m->mod_toggle_confirm_open) return;
+    const auto& feature = m->pending_mod_toggle;
+    const char* title = save ? "Confirm save change" : "Confirm mod change";
+    ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(460));
+    ImGui::TextColored(col(th.warn), "%s", save ? "Your save may change permanently" : feature.name);
+    ImGui::Spacing();
+    ImGui::TextUnformatted(save ? m->pending_save_warning : feature.toggle_warning);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, px(12)));
+    const bool cancel = ImGui::Button(ui_text("Cancel"), ImVec2(px(120), px(32))) ||
+                        ImGui::IsKeyPressed(ImGuiKey_Escape);
+    ImGui::SetItemDefaultFocus();
+    ImGui::SameLine();
+    const char* action = save ? "Continue and Play" :
+                         (m->pending_mod_enable ? ui_text("Enable") : ui_text("Disable"));
+    const bool accept = ImGui::Button(action, ImVec2(px(180), px(32)));
+    if (cancel || accept) {
+        m->pending_save_warning[0] = 0;
+        m->mod_toggle_confirm_open = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    if (accept && !cancel) {
+        if (save) {
+            m->native_save_warning(launcher_model_native_save_path(m), 1);
+            launcher_model_launch_request(m);
+        } else {
+            apply_mod_feature(m, feature, m->pending_mod_enable);
+        }
+    }
 }
 
 // Related diagnostic controls stay together without coupling their saved choices.
@@ -18005,6 +18063,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     draw_bios_play_modal(m, th);
     draw_pgo_confirm_modal(m, th);
     draw_fmv_timing_confirm_modal(m, th);
+    draw_mod_toggle_confirm(m, th);
     draw_standalone_builtin_rom_picker(m, th);
     draw_skip_modal(m);
     draw_netplay_player_modal(m, th);
