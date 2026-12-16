@@ -5326,6 +5326,13 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
 // click, by activate on the focused tab, or by L1 / R1. A tab carries the
 // card's own "connected" dot, so nobody has to open every tab to see who has a
 // device. Returns the physical port of the open controller card.
+static int controller_peripheral(const LauncherModel* m, int port) {
+    if (m->peripherals && m->peripheral_apply_cb)
+        for (int i=0;i<m->num_peripherals;++i)
+            if (m->peripherals[i].controller_port == port + 1) return i;
+    return -1;
+}
+
 static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
     const int n = launcher_model_player_tabs(m);
     if (!n) return launcher_model_controller_port(m, 0);
@@ -5334,6 +5341,12 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
     for (int t = 0; t < n; ++t) {
         const int port = launcher_model_controller_port(m, t);
         ports[t] = port;
+        const int slot = controller_peripheral(m, port);
+        if (slot >= 0) {
+            const auto& device = m->peripherals[slot];
+            assigned[t] = device.config.kind != 0 && device.ready;
+            continue;
+        }
         assigned[t] = launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
             (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
     }
@@ -5344,14 +5357,33 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
     return ports[open];
 }
 
-static void draw_fixed_controller(const RecompLauncherCFixedController& device,
+static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int i);
+
+static void draw_fixed_controller(LauncherModel* m, const RecompLauncherCFixedController& device,
                                   const LauncherTheme& th, float width) {
     if (begin_panel("fixed_controller", width, false)) {
+        const int slot = controller_peripheral(m, device.port);
+        if (slot >= 0 && m->peripherals[slot].reader_kind) {
+            char heading[40];
+            std::snprintf(heading, sizeof(heading), "%s %d", ui_text("PLAYER"), device.port + 1);
+            eyebrow(heading);
+            const float inner = ImGui::GetContentRegionAvail().x;
+            if (g_fixed_controller.id && inner >= px(kDashWideCard)) {
+                image_fit_centered(g_fixed_controller, 132, 86, px(132));
+                ImGui::SameLine(0, px(18));
+            }
+            ImGui::BeginGroup();
+            draw_peripheral_slot(m, th, slot);
+            ImGui::EndGroup();
+            end_panel();
+            return;
+        }
         eyebrow(ui_text(device.name));
         if (g_fixed_controller.id) {
             image_fit_centered(g_fixed_controller, 120, 78, ImGui::GetContentRegionAvail().x);
             ImGui::Dummy(ImVec2(0, px(6)));
         }
+        if (slot >= 0) draw_peripheral_slot(m, th, slot);
         if (device.choices && device.choice_count > 0 && device.selected_choice) {
             if (device.choice_label && device.choice_label[0])
                 ImGui::TextColored(col(th.text_muted), "%s", ui_text(device.choice_label));
@@ -5410,12 +5442,12 @@ void draw_controllers_row(LauncherModel* m, const LauncherTheme& th) {
     if (m->lock_device) return;   // fixed pad: hide the player controller cards entirely
     const int p = draw_player_strip(m, th);
     if (const auto* device = launcher_model_fixed_controller(m, p)) {
-        ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
+        if (!launcher_model_dashboard_tabbed(m)) ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
         const float availw = ImGui::GetContentRegionAvail().x;
         const float gap = px(th.spacing_md);
         const bool half = !launcher_model_dashboard_tabbed(m) &&
             p < launcher_model_pak_ports(m) && availw >= px(300.0f) * 2.0f + gap;
-        draw_fixed_controller(*device, th, half ? (availw - gap) * 0.5f : availw);
+        draw_fixed_controller(m, *device, th, half ? (availw - gap) * 0.5f : availw);
         return;
     }
     if (launcher_model_dashboard_tabbed(m)) {
@@ -5467,59 +5499,138 @@ static void request_peripheral_image(LauncherModel* m,int slot,
     ui_pick(m,std::move(req));
 }
 
+// Use the selected file itself as the picker. Keep the original path for
+// validation and show it on hover even when the display name is shortened.
+static std::string reader_file_label(const char* path, float width) {
+    if (!*path) return "Choose ROM";
+    auto name = std::filesystem::u8path(path).stem().u8string();
+    const float available = width - 2 * ImGui::GetStyle().FramePadding.x;
+    if (!name.empty() && ImGui::CalcTextSize(name.c_str()).x > available) {
+        const float limit = available - ImGui::CalcTextSize("...").x;
+        do {
+            auto pos = name.size() - 1;
+            while (pos && (static_cast<unsigned char>(name[pos]) & 0xc0) == 0x80) --pos;
+            name.resize(pos);
+        } while (!name.empty() && ImGui::CalcTextSize(name.c_str()).x > limit);
+        name += "...";
+    }
+    return name;
+}
+
+static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
+                        float field_x, float width) {
+    const auto& config=m->peripherals[slot].config;
+    const char* path=config.image_path;
+    const char* title="Choose e-Reader ROM";
+    ImGui::PushID("rom");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(col(th.text_muted), "%s", "ROM");
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(field_x);
+    const float clear_width = ImGui::GetFrameHeight();
+    const float picker_width = std::max(px(60), width - clear_width - ImGui::GetStyle().ItemSpacing.x);
+    const auto label = reader_file_label(path, picker_width) + "###choose";
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    const bool pick = ImGui::Button(label.c_str(), ImVec2(picker_width, 0));
+    ImGui::PopStyleVar();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", *path ? path : title);
+    if (pick) {
+        PickRequest req;
+        req.title=title;
+        req.patterns={"*.gba","*.zip"};
+        req.description="U.S. e-Reader cartridge (.gba or .zip)";
+        req.start_path=path;
+        req.on_pick=[m,slot](const char* selected) {
+            if(!selected || !*selected) return;
+            auto& device=m->peripherals[slot];
+            auto next=device.config;
+            auto& field=next.image_path;
+            if(std::strlen(selected)>=sizeof(field)) {
+                std::snprintf(device.error,sizeof(device.error),"The file path is too long.");
+                return;
+            }
+            std::snprintf(field,sizeof(field),"%s",selected);
+            launcher_model_set_peripheral(m,slot,&next);
+        };
+        ui_pick(m,std::move(req));
+    }
+    if(*path) {
+        ImGui::SameLine();
+        if(ImGui::Button("\xc3\x97##clear", ImVec2(clear_width, 0))) {
+            auto next=config;
+            (next.image_path)[0]=0;
+            launcher_model_set_peripheral(m,slot,&next);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Remove ROM");
+    }
+    ImGui::PopID();
+}
+
+static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int i) {
+    auto& p=m->peripherals[i];
+    if (!p.kinds || p.num_kinds<=0) return;
+    ImGui::PushID(i);
+    if (!p.controller_port) ImGui::Separator();
+    const bool reader = p.reader_kind != 0;
+    const bool compact = reader || m->system_media_title != nullptr;
+    const float label_x = ImGui::GetCursorPosX();
+    const float field_x = label_x + px(reader ? 54 : 64);
+    const float field_width = std::min(px(300), ImGui::GetContentRegionAvail().x - px(54));
+    if (compact) ImGui::AlignTextToFramePadding();
+    if (reader) ImGui::TextColored(col(th.text_muted), "%s", p.label ? p.label : "Type");
+    else ImGui::TextUnformatted(p.label ? p.label : "Device");
+    if (compact) { ImGui::SameLine(); ImGui::SetCursorPosX(field_x); }
+    const int kind=p.config.kind>=0 && p.config.kind<p.num_kinds ? p.config.kind : 0;
+    ImGui::SetNextItemWidth(reader ? field_width : -1);
+    if(ImGui::BeginCombo("##kind",p.kinds[kind].label)) {
+        for(int k=0;k<p.num_kinds;++k) if(ImGui::Selectable(p.kinds[k].label,k==kind)) {
+            auto config=p.config;config.kind=k;
+            if(p.kinds[k].needs_image && !config.image_path[0]) {
+                config.read_only=1;
+                request_peripheral_image(m,i,config);
+            } else {
+                if(!p.reader_kind && !p.kinds[k].needs_image) config.image_path[0]=0;
+                launcher_model_set_peripheral(m,i,&config);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if(p.reader_kind && kind==p.reader_kind) {
+        reader_file(m, i, th, field_x, field_width);
+    } else if(p.kinds[kind].needs_image) {
+        const auto path=std::filesystem::u8path(p.config.image_path).filename().u8string();
+        ImGui::TextWrapped("%s",path.c_str());
+        bool ro=p.config.read_only!=0;
+        if(ImGui::Checkbox("Read only",&ro)) {
+            auto config=p.config;config.read_only=ro;
+            launcher_model_set_peripheral(m,i,&config);
+        }
+        if(ImGui::Button("Change image...")) request_peripheral_image(m,i,p.config);
+        ImGui::SameLine();
+        if(ImGui::Button("Eject")) {
+            auto config=p.config;config.kind=0;config.image_path[0]=0;
+            launcher_model_set_peripheral(m,i,&config);
+        }
+    }
+    ImGui::PushTextWrapPos();
+    if(p.status[0] && (!compact || (kind!=0 && !std::strstr(p.status,"connects at launch"))))
+        ImGui::TextColored(col(th.text_muted),"%s",p.status);
+    if(p.error[0]) ImGui::TextColored(col(th.warn),"%s",p.error);
+    ImGui::PopTextWrapPos();
+    ImGui::PopID();
+}
+
 static void draw_peripherals(LauncherModel* m,const LauncherTheme& th) {
     if(!m->peripherals || !m->peripheral_apply_cb || m->num_peripherals<=0) return;
+    int first=0;
+    while(first<m->num_peripherals && m->peripherals[first].controller_port) ++first;
+    if(first==m->num_peripherals) return;
     ImGui::Dummy(ImVec2(0,px(th.spacing_md)));
     if(!begin_panel("peripherals",0,false)) { end_panel();return; }
     ImGui::TextColored(col(th.accent),"%s",
         m->peripherals_title ? m->peripherals_title : "Peripherals");
-    for(int i=0;i<m->num_peripherals;++i) {
-        auto& p=m->peripherals[i];
-        if(!p.kinds || p.num_kinds<=0) continue;
-        ImGui::PushID(i);
-        ImGui::Separator();
-        const bool compact=m->system_media_title!=nullptr;
-        const float label_x=ImGui::GetCursorPosX();
-        if(compact)ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(p.label ? p.label : "Device");
-        if(compact)ImGui::SameLine(label_x+px(64));
-        const int kind=p.config.kind>=0 && p.config.kind<p.num_kinds ? p.config.kind : 0;
-        ImGui::SetNextItemWidth(-1);
-        if(ImGui::BeginCombo("##kind",p.kinds[kind].label)) {
-            for(int k=0;k<p.num_kinds;++k) if(ImGui::Selectable(p.kinds[k].label,k==kind)) {
-                auto config=p.config;config.kind=k;
-                if(p.kinds[k].needs_image && !config.image_path[0]) {
-                    config.read_only=1;
-                    request_peripheral_image(m,i,config);
-                } else {
-                    if(!p.kinds[k].needs_image) config.image_path[0]=0;
-                    launcher_model_set_peripheral(m,i,&config);
-                }
-            }
-            ImGui::EndCombo();
-        }
-        if(p.kinds[kind].needs_image) {
-            const auto path=std::filesystem::u8path(p.config.image_path).filename().u8string();
-            ImGui::TextWrapped("%s",path.c_str());
-            bool ro=p.config.read_only!=0;
-            if(ImGui::Checkbox("Read only",&ro)) {
-                auto config=p.config;config.read_only=ro;
-                launcher_model_set_peripheral(m,i,&config);
-            }
-            if(ImGui::Button("Change image...")) request_peripheral_image(m,i,p.config);
-            ImGui::SameLine();
-            if(ImGui::Button("Eject")) {
-                auto config=p.config;config.kind=0;config.image_path[0]=0;
-                launcher_model_set_peripheral(m,i,&config);
-            }
-        }
-        ImGui::PushTextWrapPos();
-        if(p.status[0] && (!compact || (kind!=0 && !std::strstr(p.status,"connects at launch"))))
-            ImGui::TextColored(col(th.text_muted),"%s",p.status);
-        if(p.error[0]) ImGui::TextColored(col(th.warn),"%s",p.error);
-        ImGui::PopTextWrapPos();
-        ImGui::PopID();
-    }
+    for(int i=first;i<m->num_peripherals;++i)
+        if(!m->peripherals[i].controller_port) draw_peripheral_slot(m,th,i);
     end_panel();
 }
 

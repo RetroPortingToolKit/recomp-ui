@@ -2261,6 +2261,8 @@ typedef struct {
     int ready; /* host validated; unavailable saved images block Launch */
     char status[160];
     char error[256];
+    int controller_port; /* one-based fixed controller tab, zero for the peripherals panel */
+    int reader_kind; /* positive kind with a ROM selector; host supplies ready */
 } RecompLauncherCPeripheral;
 
 /* Additional host-owned firmware/system inputs. The host validates original

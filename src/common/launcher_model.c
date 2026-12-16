@@ -7094,7 +7094,7 @@ bool launcher_model_set_peripheral(LauncherModel* m, int slot,
         return false;
     }
     p->config = *config;
-    p->ready = 1;
+    if (!p->reader_kind) p->ready = 1;
     return true;
 }
 
