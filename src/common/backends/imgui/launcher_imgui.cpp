@@ -14368,6 +14368,7 @@ static void request_mod_commit_launch(LauncherModel* m) {
  * mod plan, ask the host to launch. It blocks until done; the mod commit of a
  * host can read a whole disc image. Returns true when the launch was asked. */
 static bool launch_play_now(LauncherModel* m) {
+    if (launcher_model_missing_controller(m)) return false;
     launcher_model_refresh_tpak_files(m);
     if (launcher_model_tpak_blocking_port(m) >= 0) return false;
     launcher_model_refresh_host_cards(m);
@@ -14397,6 +14398,7 @@ static void launch_play_if_due(LauncherModel* m) {
 /* Both the visible button and LNG_SCRIPT use this action. Preparation and
  * provider commit remain in the normal deferred launch path. */
 static int press_play(LauncherModel* m) {
+    if (launcher_model_missing_controller(m)) return 0;
     if (!m || launcher_model_launch_announced(m) || provider_job_pending() ||
         m->save_import_request || m->save_import_confirm_open) return 0;
     if (!launcher_model_rom_sources_ready(m) || !launcher_model_system_files_ready(m)) return 0;
@@ -16652,6 +16654,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
 
     ImGui::SetCursorScreenPos(ImVec2(play_x, cta_y));
     const bool can_play = launcher_model_can_launch(m);
+    const int missing_player = launcher_model_missing_controller(m);
     const int blocked_tpak = launcher_model_tpak_blocking_port(m);
     const int blocked_card = launcher_model_host_card_blocking_slot(m);
     const bool bios_block = launcher_model_bios_blocks_play(m);
@@ -16661,7 +16664,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
      * no second click. */
     const bool launching = launcher_model_launch_announced(m);
     const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) && launcher_model_system_files_ready(m) &&
-        !launching && !launcher_model_custom_content_busy(m);
+        !launching && !missing_player && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
                            : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
@@ -16671,7 +16674,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if(m->system_media_keys_required && !m->system_media_keys_ready) {
+        if (missing_player) {
+            ImGui::SetTooltip("Player %d requires a controller.", missing_player);
+        } else if(m->system_media_keys_required && !m->system_media_keys_ready) {
             ImGui::SetTooltip("Select the common key in Settings first.");
         } else if (!launcher_model_rom_sources_ready(m)) {
             ImGui::SetTooltip("Select and verify every required game image on Home first.");
@@ -16721,7 +16726,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
             ImGui::SetTooltip("Select a valid %s first", noun);
         }
     }
-    if (!play_enabled && !launching && ImGui::IsItemClicked() &&
+    if (!play_enabled && !launching && !missing_player && ImGui::IsItemClicked() &&
         m->setup_wizard_supported)
         m->setup_wizard_open = true;
     ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action

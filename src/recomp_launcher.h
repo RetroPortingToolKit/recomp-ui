@@ -3235,6 +3235,14 @@ typedef struct RecompLauncherCGameInfo {
      * a warning to pause Play, or NULL to proceed. A confirmed call
      * authorizes this launch only. Neither call should write the save. */
     const char* (*native_save_warning)(const char* path, int confirmed);
+    /* Optional live local player limit, sampled when drawing controller tabs.
+     * The host can enable extra ports via Mods without recreating the model.
+     * Does not change the online slot limit or discard hidden assignments. */
+    int (*local_player_limit)(void* context);
+    void* local_player_context;
+    /* Return the first player number needing a controller, or zero to play.
+     * Bit zero represents Player 1. Applies to local Play only. */
+    int (*missing_local_controller)(void* context, unsigned connected);
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_TYPES 1

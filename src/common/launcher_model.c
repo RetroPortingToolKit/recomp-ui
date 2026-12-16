@@ -517,6 +517,9 @@ void launcher_model_init(LauncherModel* m,
             m->controller_type_count = clampi(game->controller_type_count, 1, LNG_PORT_TYPE_MAX);
         }
         m->controller_port_mask = game->controller_port_mask & ((1u << LNG_MAX_PLAYERS) - 1u);
+        m->local_player_limit = game->local_player_limit;
+        m->local_player_context = game->local_player_context;
+        m->missing_local_controller = game->missing_local_controller;
         m->fixed_controller     = game->fixed_controller;
         m->memcard_slots        = game->memcard_slots;
         m->rom_cache_path       = game->rom_cache_path;
@@ -5278,6 +5281,8 @@ int launcher_model_netplay_room_max_players(const LauncherModel* m,
 int launcher_model_visible_player_count(const LauncherModel* m) {
     if (!m) return 1;
     int n = m->player_count > 0 ? m->player_count : 1;
+    if (m->local_player_limit)
+        n = clampi(m->local_player_limit(m->local_player_context), 1, n);
     for (int i = 0; i < m->controller_type_count; ++i) {
         const RecompLauncherCControllerType* type = &m->controller_types[i];
         if ((type->ports & 1u) && type->mode == m->s.pad_mode[0] &&
@@ -5292,6 +5297,23 @@ int launcher_model_visible_player_count(const LauncherModel* m) {
         if (n > 2) n = 2;
     }
     return n;
+}
+
+int launcher_model_missing_controller(const LauncherModel* m) {
+    if (!m || !m->missing_local_controller || m->in_session) return 0;
+    unsigned connected = 0;
+    bool keyboard = false;
+    const int count = launcher_model_visible_player_count(m);
+    for (int i = 0; i < count; ++i) {
+        if (m->s.player_src[i] == 1 && !keyboard) {
+            keyboard = true;
+            connected |= 1u << i;
+        } else if (m->s.player_src[i] == 2 && m->player_pad_id[i]) {
+            /* Live IDs are deduplicated by sync_physical_sources. */
+            connected |= 1u << i;
+        }
+    }
+    return m->missing_local_controller(m->local_player_context, connected);
 }
 
 int launcher_model_player_tabs(const LauncherModel* m) {

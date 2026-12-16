@@ -593,6 +593,9 @@ typedef struct {
     // (PSX multitap may hide seats 5+).
     int         player_count;
     unsigned    controller_port_mask;
+    int (*local_player_limit)(void* context);
+    void* local_player_context;
+    int (*missing_local_controller)(void* context, unsigned connected);
     const RecompLauncherCControllerType* controller_types;
     int controller_type_count;
     const RecompLauncherCFixedController* fixed_controller;
@@ -1415,6 +1418,7 @@ int  launcher_model_multitap_available(const LauncherModel* m);
 int  launcher_model_multitap_enabled(const LauncherModel* m);
 void launcher_model_toggle_multitap(LauncherModel* m);
 int  launcher_model_visible_player_count(const LauncherModel* m);
+int  launcher_model_missing_controller(const LauncherModel* m);
 /* Dashboard player tabs. How many tabs stand over the controller card: one
  * per visible player when the title shows two or more cards, on every
  * console. 0 means no strip and one card: a one-player title, or cards
