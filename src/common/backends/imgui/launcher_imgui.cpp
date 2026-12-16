@@ -5374,6 +5374,24 @@ static void draw_fixed_controller(LauncherModel* m, const RecompLauncherCFixedCo
             }
             ImGui::BeginGroup();
             draw_peripheral_slot(m, th, slot);
+            const auto& accessory = m->peripherals[slot];
+            if (device.binding_count > 0 && accessory.config.kind == accessory.reader_kind) {
+                const int p = device.port;
+                const float field = ImGui::GetCursorPosX() + px(54);
+                const float width = std::min(px(300), ImGui::GetContentRegionAvail().x - px(54));
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(col(th.text_muted), "%s", ui_text("Input"));
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(field);
+                ImGui::SetNextItemWidth(width);
+                if (ImGui::BeginCombo("##reader_input", ui_text(launcher_model_player_src_label(m, p)))) {
+                    draw_source_selectables(m, p);
+                    ImGui::EndCombo();
+                }
+                ImGui::SetCursorPosX(field);
+                if (ImGui::Button(ui_text("Configure"), ImVec2(std::min(width, px(150)), px(32))))
+                    launcher_model_open_config(m, p);
+            }
             ImGui::EndGroup();
             end_panel();
             return;

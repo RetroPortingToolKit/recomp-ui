@@ -2240,6 +2240,10 @@ typedef struct RecompLauncherCFixedController {
     void (*test_input)(void* context, int action, int selected_choice,
                        RecompLauncherCDeviceTest* state);
     int* input_gain_db;      // optional host-owned input boost, 0..30 dB
+    // Optional physical input on a fixed accessory. These rows use the
+    // normal player_key_bind / player_pad_bind arrays for this port.
+    const char* const* binding_labels;
+    int binding_count;
 } RecompLauncherCFixedController;
 /* Optional host-backed peripherals. The host owns persistence and device I/O;
  * the launcher commits a selection only after apply returns success. All

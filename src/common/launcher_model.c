@@ -6353,6 +6353,9 @@ int launcher_model_analog_hold_mode_available(const LauncherModel* m) {
 }
 
 int launcher_model_active_button_count(const LauncherModel* m, int player) {
+    const RecompLauncherCFixedController* fixed = launcher_model_fixed_controller(m, player);
+    if (fixed && fixed->binding_labels && fixed->binding_count > 0)
+        return clampi(fixed->binding_count, 0, LNG_MAX_BUTTONS);
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     int bc = prof ? prof->controller.button_count : LNG_BTN_COUNT;
     if (prof && prof->controller.modes && prof->controller.mode_count > 0) {
@@ -6372,6 +6375,9 @@ int launcher_model_active_button_count(const LauncherModel* m, int player) {
 const char* launcher_model_button_label(const LauncherModel* m, int button) {
     const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
     if (!prof || button < 0) return "?";
+    const RecompLauncherCFixedController* fixed = launcher_model_fixed_controller(m, m->cfg_player);
+    if (fixed && fixed->binding_labels && button < fixed->binding_count)
+        return fixed->binding_labels[button];
     const int base = prof->controller.button_count;
     if (button < base) {
         const char* label = prof->controller.buttons
