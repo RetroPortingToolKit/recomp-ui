@@ -43,6 +43,7 @@
 #include "consoles/3ds/3ds_profile.h"
 #include "consoles/dreamcast/dreamcast_profile.h"
 #include "consoles/xbox/xbox_profile.h"
+#include "consoles/xbox360/xbox360_profile.h"
 #include "consoles/vb/vb_profile.h"
 #include "consoles/cdi/cdi_profile.h"
 #include "consoles/3do/3do_profile.h"
@@ -117,6 +118,7 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_3do(name))  return &kSystemProfile3do;
     if (launcher_console_is_dreamcast(name)) return &kSystemProfileDreamcast;
     if (launcher_console_is_xbox(name)) return &kSystemProfileXbox;
+    if (launcher_console_is_xbox360(name)) return &kSystemProfileXbox360;
     if (lps_streq_ci(name, "smsgg") || lps_streq_ci(name, "sms") || lps_streq_ci(name, "gg"))
         return &kSystemProfile_smsgg;
     if (lps_streq_ci(name, "vb") || lps_streq_ci(name, "virtualboy")) return &kSystemProfile_vb;
@@ -169,6 +171,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
             lps_streq_ci(gi->platform, "GAME GEAR"))         return &kSystemProfile_smsgg;
         if (lps_streq_ci(gi->platform, "SEGA DREAMCAST"))    return &kSystemProfileDreamcast;
         if (launcher_console_is_xbox(gi->platform)) return &kSystemProfileXbox;
+        if (launcher_console_is_xbox360(gi->platform)) return &kSystemProfileXbox360;
         if (lps_streq_ci(gi->platform, "VIRTUAL BOY"))       return &kSystemProfile_vb;
     }
     if (gi && (gi->pad_mode_supported || gi->has_window_size || gi->has_renderer ||
