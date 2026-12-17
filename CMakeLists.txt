@@ -1063,6 +1063,10 @@ if(BUILD_TESTING)
     target_include_directories(recomp-ui-dreamcast-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-dreamcast-profile COMMAND $<TARGET_FILE:recomp-ui-dreamcast-profile-test>)
 
+    add_executable(recomp-ui-xbox360-profile-test tests/xbox360_profile_test.c)
+    target_include_directories(recomp-ui-xbox360-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-xbox360-profile COMMAND $<TARGET_FILE:recomp-ui-xbox360-profile-test>)
+
     add_executable(recomp-ui-pad-binds-clear-test
         tests/pad_binds_explicit_clear_test.c src/common/launcher_input.c
         src/common/pad_binds.c src/common/sha256.c)

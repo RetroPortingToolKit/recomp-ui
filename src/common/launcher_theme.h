@@ -418,7 +418,30 @@ static inline LauncherTheme launcher_theme_xbox(void) {
     return t;
 }
 
+// Xbox 360: graphite shell with the console's green and a lighter focus ring.
+static inline LauncherTheme launcher_theme_xbox360(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(0.043f, 0.047f, 0.051f, 1.0f); // #0B0C0D
+    t.background2     = lng_rgba(0.075f, 0.082f, 0.086f, 1.0f); // #131516
+    t.panel           = lng_rgba(0.094f, 0.102f, 0.110f, 1.0f); // #181A1C
+    t.panel_hovered   = lng_rgba(0.137f, 0.153f, 0.161f, 1.0f); // #232729
+    t.control         = lng_rgba(0.118f, 0.129f, 0.137f, 1.0f); // #1E2123
+    t.control_hovered = lng_rgba(0.169f, 0.188f, 0.196f, 1.0f); // #2B3032
+    t.border          = lng_rgba(0.255f, 0.282f, 0.294f, 1.0f); // #41484B
+    t.accent          = lng_rgba(0.063f, 0.486f, 0.063f, 1.0f); // #107C10
+    t.accent_dim      = lng_rgba(0.043f, 0.353f, 0.043f, 1.0f); // #0B5A0B
+    t.accent_text     = lng_rgba(0.965f, 0.973f, 0.965f, 1.0f);
+    t.accent2         = t.accent;
+    t.text            = lng_rgba(0.933f, 0.941f, 0.945f, 1.0f); // #EEF0F1
+    t.text_muted      = lng_rgba(0.604f, 0.635f, 0.651f, 1.0f); // #9AA2A6
+    t.focus_ring      = lng_rgba(0.388f, 0.780f, 0.263f, 1.0f); // #63C743
+    t.scanlines       = 0;
+    return t;
+}
+
 static inline LauncherTheme launcher_theme_by_name(const char* name) {
+    if (name && (!strcmp(name, "xbox360") || !strcmp(name, "XBOX 360") || !strcmp(name, "x360")))
+        return launcher_theme_xbox360();
     if (name && (!strcmp(name, "xbox") || !strcmp(name, "XBOX") || !strcmp(name, "ogxbox")))
         return launcher_theme_xbox();
     if(name && !strcmp(name,"gamecube")) return launcher_theme_gamecube();
