@@ -25,7 +25,11 @@
 //      naming the folder itself;
 //   2. RECOMP_UI_KEYBOARD_PROFILES_DIR, naming a root; the folder is
 //      <root>/<console id>;
-//   3. <settings folder>/recomp-ui/keyboard-profiles/<console id>, or the
+//   3. RECOMPLAUNCHER_DATA, set by RecompLauncher to the game's own data
+//      folder: <data>/keyboard-profiles/<console id>. Under the launcher a
+//      game writes only in its install folder and that one, which the
+//      launcher moves, backs up and removes with the game;
+//   4. <settings folder>/recomp-ui/keyboard-profiles/<console id>, or the
 //      adapter's `legacy_subdir` under the settings folder when it has one
 //      (PSX: psxrecomp/keyboard-profiles, where its first release saved).
 // The settings folder is %APPDATA% on Windows, ~/Library/Application Support
@@ -46,6 +50,7 @@ extern "C" {
 #define RUI_KBP_MAX_BUTTONS 32
 #define RUI_KBP_MAX_SLOTS   2
 #define RUI_KBP_ENV_ROOT    "RECOMP_UI_KEYBOARD_PROFILES_DIR"
+#define RUI_KBP_ENV_LAUNCHER_DATA "RECOMPLAUNCHER_DATA"
 
 typedef enum RuiKbpResult {
     RUI_KBP_OK = 0,
