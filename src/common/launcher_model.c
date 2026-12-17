@@ -520,6 +520,8 @@ void launcher_model_init(LauncherModel* m,
         m->local_player_limit = game->local_player_limit;
         m->local_player_context = game->local_player_context;
         m->missing_local_controller = game->missing_local_controller;
+        m->local_port_label = game->local_port_label;
+        m->local_port_help = game->local_port_help;
         m->fixed_controller     = game->fixed_controller;
         m->memcard_slots        = game->memcard_slots;
         m->rom_cache_path       = game->rom_cache_path;
@@ -5299,8 +5301,8 @@ int launcher_model_visible_player_count(const LauncherModel* m) {
     return n;
 }
 
-int launcher_model_missing_controller(const LauncherModel* m) {
-    if (!m || !m->missing_local_controller || m->in_session) return 0;
+unsigned launcher_model_connected_ports(const LauncherModel* m) {
+    if (!m || m->in_session) return 0;
     unsigned connected = 0;
     bool keyboard = false;
     const int count = launcher_model_visible_player_count(m);
@@ -5313,7 +5315,12 @@ int launcher_model_missing_controller(const LauncherModel* m) {
             connected |= 1u << i;
         }
     }
-    return m->missing_local_controller(m->local_player_context, connected);
+    return connected;
+}
+
+int launcher_model_missing_controller(const LauncherModel* m) {
+    if (!m || !m->missing_local_controller || m->in_session) return 0;
+    return m->missing_local_controller(m->local_player_context, launcher_model_connected_ports(m));
 }
 
 int launcher_model_player_tabs(const LauncherModel* m) {

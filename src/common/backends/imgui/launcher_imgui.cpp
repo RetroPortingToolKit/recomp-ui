@@ -5338,9 +5338,20 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
     if (!n) return launcher_model_controller_port(m, 0);
     bool assigned[LNG_MAX_PLAYERS];
     int ports[LNG_MAX_PLAYERS];
+    const unsigned connected = m->local_port_label ? launcher_model_connected_ports(m) : 0;
+    char text[LNG_MAX_PLAYERS][48]{};
+    const char* labels[LNG_MAX_PLAYERS]{};
     for (int t = 0; t < n; ++t) {
         const int port = launcher_model_controller_port(m, t);
         ports[t] = port;
+        if (m->local_port_label && !m->in_session) {
+            m->local_port_label(m->local_player_context, port, text[t], sizeof(text[t]));
+            if (*text[t]) {
+                labels[t] = text[t];
+                assigned[t] = (connected & (1u << port)) != 0;
+                continue;
+            }
+        }
         const int slot = controller_peripheral(m, port);
         if (slot >= 0) {
             const auto& device = m->peripherals[slot];
@@ -5351,9 +5362,18 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
     }
     const int was = launcher_model_player_tab(m);
-    const int open = rui_player_tabs(n, was, assigned, ImGui::GetContentRegionAvail().x,
+    const float width = ImGui::GetContentRegionAvail().x;
+    const int open = labels[0] && std::all_of(labels, labels+n, [](const char* s){return s != nullptr;})
+        ? rui_tab_rows("player_tabs", n, was, labels, assigned, width, dash_tabs_look(th),
+                       kRuiPlayerTabsRow, rui_player_tabs_shoulder_step())
+        : rui_player_tabs(n, was, assigned, width,
                                      dash_tabs_look(th), ui_text("Player"), ports);
     if (open != was) launcher_model_set_player_tab(m, open);
+    if (m->local_port_help && labels[0] && launcher_model_missing_controller(m)) {
+        char help[512]{};
+        m->local_port_help(m->local_player_context, connected, help, sizeof(help));
+        if (*help) ImGui::TextWrapped("%s", help);
+    }
     return ports[open];
 }
 
@@ -15131,7 +15151,8 @@ static void draw_mod_feature_option(LauncherModel* m,
             launcher_audio_buffer_option(feature.package_id, feature.id, option.id));
     }
 
-    const bool hovered = ImGui::IsItemHovered();
+    // A fixed setting can still explain how to use its current value.
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     if (inert) ImGui::EndDisabled();
 
     if (option.type == RECOMP_MOD_OPTION_BOOLEAN && option.description[0] &&
@@ -16684,7 +16705,16 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
         if (missing_player) {
-            ImGui::SetTooltip("Player %d requires a controller.", missing_player);
+            char help[512]{};
+            if (m->local_port_help)
+                m->local_port_help(m->local_player_context, launcher_model_connected_ports(m), help, sizeof(help));
+            if (*help) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(px(420));
+                ImGui::TextUnformatted(help);
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            } else ImGui::SetTooltip("Player %d requires a controller.", missing_player);
         } else if(m->system_media_keys_required && !m->system_media_keys_ready) {
             ImGui::SetTooltip("Select the common key in Settings first.");
         } else if (!launcher_model_rom_sources_ready(m)) {

@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define LNG_MAX_PADS 8
+#define LNG_MAX_PADS 16
 
 typedef struct LauncherPad {
     uint32_t id;        // SDL_JoystickID (stable while connected)

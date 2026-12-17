@@ -42,7 +42,7 @@ struct RuiPlayerTabsLook {
 // Players in one row of the player strip.
 enum { kRuiPlayerTabsRow = 4 };
 // Tabs a strip can hold: the eight players of two multitaps.
-enum { kRuiTabsMax = 8 };
+enum { kRuiTabsMax = 16 };
 
 // L1 / R1 as "previous / next player": -1, +1 or 0.
 //

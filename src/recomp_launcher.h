@@ -34,7 +34,7 @@ extern "C" {
 // leaves new slots in the same "none" state they had implicitly before.
 // Every consumer compiles this header from source (submodule pin), so the
 // layout change is absorbed by the consumer's normal rebuild on a pin bump.
-#define RECOMP_LAUNCHER_MAX_PLAYERS 8
+#define RECOMP_LAUNCHER_MAX_PLAYERS 16
 /* Host may #ifdef this when reading player_gamepad_guid[] from settings. */
 #define RECOMP_LAUNCHER_HAS_PLAYER_GAMEPAD_GUID 1
 /* player_src value 3: the port holds a mouse device driven by the host
@@ -3243,6 +3243,10 @@ typedef struct RecompLauncherCGameInfo {
     /* Return the first player number needing a controller, or zero to play.
      * Bit zero represents Player 1. Applies to local Play only. */
     int (*missing_local_controller)(void* context, unsigned connected);
+    /* Optional local multi-console labels and full missing-port advice.
+     * Player indices are zero-based. Write empty text for ordinary layouts. */
+    void (*local_port_label)(void* context, int player, char* text, size_t size);
+    void (*local_port_help)(void* context, unsigned connected, char* text, size_t size);
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_TYPES 1
