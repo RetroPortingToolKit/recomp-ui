@@ -197,6 +197,13 @@ static int lm_path_eq(const char* a, const char* b) {
 // Roster slot whose effective path is `path`, or -1 when it is off-roster.
 static int lm_disc_index_for_path(const LauncherModel* m, const char* path) {
     if (!m || m->num_discs <= 0 || !path || !path[0]) return -1;
+    /* An exact path wins first: different releases can share a file name in
+     * different folders (".../release A/Disk1.ipf", ".../release B/Disk1.ipf"),
+     * and the stem match alone would always pick the first of them. */
+    for (int i = 0; i < m->num_discs; ++i) {
+        const char* p = launcher_model_disc_path(m, i);
+        if (p && p[0] && strcmp(p, path) == 0) return i;
+    }
     for (int i = 0; i < m->num_discs; ++i)
         if (lm_path_eq(launcher_model_disc_path(m, i), path)) return i;
     return -1;
