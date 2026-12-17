@@ -15134,6 +15134,12 @@ static void draw_mod_feature_option(LauncherModel* m,
     const bool hovered = ImGui::IsItemHovered();
     if (inert) ImGui::EndDisabled();
 
+    if (option.type == RECOMP_MOD_OPTION_BOOLEAN && option.description[0] &&
+        !g_psx_compact_settings) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(?)");
+        if (ImGui::IsItemHovered()) mod_option_tooltip(option);
+    }
     if (hovered) mod_option_tooltip(option);
     /* A disabled control cannot report a change, but guard anyway so a future
      * widget that stays interactive can never write through an inert option. */
@@ -15191,7 +15197,10 @@ static void draw_mod_feature_diagnostics(
     LauncherModel* m, const LauncherTheme& th,
     const RecompLauncherCModFeature& feature) {
     const auto* mods = m->mods;
-    if (feature.status[0]) {
+    // The feature checkbox already shows the on/off state. Keep errors,
+    // requirements and any other status supplied by the game.
+    if (feature.status[0] && (feature.has_error ||
+        std::strcmp(feature.status, feature.enabled ? "Enabled" : "Disabled") != 0)) {
         ImGui::Spacing();
         ImGui::TextColored(feature.has_error ? col(th.warn) : col(th.text_muted),
                            "%s", feature.status);
