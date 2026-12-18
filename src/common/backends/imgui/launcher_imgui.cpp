@@ -5206,6 +5206,27 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
 // control is stretched across the card; a narrow card keeps the picture on
 // top. The model calls and the values they store are those of
 // draw_player_panel.
+static int controller_peripheral(const LauncherModel*, int);
+static void reader_file(LauncherModel*, int, const LauncherTheme&, float, float, bool);
+
+static LauncherTexture g_handheld;
+static LauncherTexture g_cartridge_cover[4];
+static std::string g_cartridge_path[4];
+
+static const LauncherTexture& cartridge_picture(const RecompLauncherCPeripheral& device, int port) {
+    if (port >= 0 && port < 4) {
+        auto& path = g_cartridge_path[port];
+        auto& cover = g_cartridge_cover[port];
+        if (path != device.cartridge_art) {
+            launcher_texture_free(&cover);
+            path = device.cartridge_art;
+            if (!path.empty()) cover = launcher_texture_load(asset(path.c_str()).c_str());
+        }
+        if (cover.id) return cover;
+    }
+    return g_handheld;
+}
+
 static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, float w) {
     char id[24];  snprintf(id, sizeof(id), "player%d", p);
     char eb[40];
@@ -5225,25 +5246,30 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     const float gap   = px(th.spacing_sm);
     const bool  wide  = inner >= px(kDashWideCard);
 
+    const int slot = controller_peripheral(m, p);
+    auto* device = slot >= 0 && m->peripherals[slot].gba_kind ? &m->peripherals[slot] : nullptr;
+    const bool gba = device && device->config.kind == device->gba_kind;
+    const bool off = device && device->off_when_zero && !device->config.kind;
+    const auto& art = gba || off ? cartridge_picture(*device, p) : player_pad_art(m, p);
     float cw = inner;        // width of the controls
     float art_bottom = 0.0f; // wide: where the picture ends
     if (wide) {
         const float art_w = px(132.0f), art_gap = px(18.0f);
         const ImVec2 at = ImGui::GetCursorPos();
-        image_fit_centered(player_pad_art(m, p), 132, 86, art_w);
-        art_bottom = at.y + px(86.0f);
+        image_fit_centered(art, 132, gba ? 132 : 86, art_w);
+        art_bottom = at.y + px(gba ? 132.0f : 86.0f);
         ImGui::SetCursorPos(ImVec2(at.x + art_w + art_gap, at.y));
         cw = inner - art_w - art_gap;
         ImGui::BeginGroup();
     } else {
-        image_fit_centered(player_pad_art(m, p), 120, 78, inner);
+        image_fit_centered(art, 120, 78, inner);
         ImGui::Dummy(ImVec2(0, px(6)));
     }
 
     // Two lists side by side under their names: Type (the emulated device)
     // and Input (the physical device). A console without pad types or
     // pointer devices has the Input list alone.
-    const bool  show_type = launcher_model_player_port_types(m, p, nullptr, 0) > 0;
+    const bool  show_type = device || launcher_model_player_port_types(m, p, nullptr, 0) > 0;
     // A wide card gives the Type list room for its longest entry ("Auto
     // (DualShock)", "DualShock (Analog)"), up to half the controls; short
     // lists (Genesis 3-Button / 6-Button) keep the old 150.
@@ -5259,6 +5285,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
                      ImGui::GetStyle().WindowPadding.x * 2.0f;
     }
     const float type_w = !show_type ? 0.0f
+        : device ? (cw - gap) * 0.5f
         : m->controller_types ? std::min((cw - gap) * 0.5f,
               std::max(px(128.0f), type_need - ImGui::GetStyle().WindowPadding.x * 2.0f))
         : wide ? std::max(px(150.0f), std::min(type_need, (cw - gap) * 0.5f))
@@ -5269,41 +5296,70 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         const float x0 = ImGui::GetCursorPosX();
         if (show_type) {
             ImGui::TextColored(col(th.text_muted), "%s", ui_text("Type"));
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(x0 + type_w + gap);
+            if (!off) {
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(x0 + type_w + gap);
+            }
         }
-        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Input"));
+        if (!off) ImGui::TextColored(col(th.text_muted), "%s",
+            ui_text(gba && device->off_when_zero ? "Input (optional)" : "Input"));
     }
     if (show_type) {
-        pad_mode_combo(m, p, type_w);
-        ImGui::SameLine(0, gap);
+        if (device) {
+            ImGui::SetNextItemWidth(type_w);
+            if (ImGui::BeginCombo("##type", device->kinds[device->config.kind].label)) {
+                for (int k = 0; k < device->num_kinds; ++k) {
+                    if (ImGui::Selectable(device->kinds[k].label, k == device->config.kind)) {
+                        auto next = device->config;
+                        next.kind = k;
+                        launcher_model_set_peripheral(m, slot, &next);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered() && gba)
+                ImGui::SetTooltip("Connects automatically when the game asks for this socket.");
+        } else pad_mode_combo(m, p, type_w);
+        if (!off) ImGui::SameLine(0, gap);
     }
-    ImGui::SetNextItemWidth(src_w);
-    if (ImGui::BeginCombo("##src", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
-        draw_source_selectables(m, p);
-        ImGui::EndCombo();
-    }
-    ImGui::Dummy(ImVec2(0, px(6)));
-    // Configure and the connection state on one row. (Analog-stick deadzone
-    // lives on the Configure page's per-player Deadzone stepper.)
-    {
-        const float btnh = px(32);
-        const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
-        if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
-            launcher_model_open_config(m, p);
-        ImGui::SameLine(0, wide ? px(16.0f) : gap);
-        const bool missing_pad = m->controller_types && m->s.player_src[p] == 2 && !m->player_pad_id[p];
-        const bool on = !missing_pad &&
-            (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
-        const char* st = ui_text(on ? "connected" : missing_pad ? "disconnected" : "not assigned");
-        if (!wide) {
-            // center the dot+label within the right half
-            const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (btnw - sw) * 0.5f);
+    if (!off) {
+        ImGui::SetNextItemWidth(src_w);
+        if (ImGui::BeginCombo("##src", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
+            draw_source_selectables(m, p);
+            ImGui::EndCombo();
         }
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (btnh - ImGui::GetTextLineHeight()) * 0.5f);
-        draw_dot(on, th.good, th.text_muted);
-        ImGui::TextColored(on ? col(th.good) : col(th.text_muted), "%s", st);
+        if (gba) {
+            const float field_x = ImGui::GetCursorPosX() + px(46);
+            reader_file(m, slot, th, field_x, cw - px(46), false);
+            reader_file(m, slot, th, field_x, cw - px(46), true);
+            if (device->error[0] || (!device->ready && device->status[0])) {
+                ImGui::PushTextWrapPos();
+                ImGui::TextColored(col(th.warn), "%s", device->error[0] ? device->error : device->status);
+                ImGui::PopTextWrapPos();
+            }
+        } else ImGui::Dummy(ImVec2(0, px(6)));
+        // Configure and the connection state on one row. (Analog-stick deadzone
+        // lives on the Configure page's per-player Deadzone stepper.)
+        {
+            const float btnh = px(32);
+            const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
+            if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
+                launcher_model_open_config(m, p);
+            ImGui::SameLine(0, wide ? px(16.0f) : gap);
+            const bool missing_pad = m->controller_types && m->s.player_src[p] == 2 && !m->player_pad_id[p];
+            const bool on = gba ? device->ready : !missing_pad &&
+                (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
+            const char* st = gba ? ui_text(on ? "Ready" : "Files needed")
+                : ui_text(on ? "connected" : missing_pad ? "disconnected" : "not assigned");
+            if (!wide) {
+                // center the dot+label within the right half
+                const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (btnw - sw) * 0.5f);
+            }
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (btnh - ImGui::GetTextLineHeight()) * 0.5f);
+            draw_dot(on, th.good, th.text_muted);
+            ImGui::TextColored(on ? col(th.good) : col(th.text_muted), "%s", st);
+        }
     }
     // Controller pak, under Configure, for a console whose pads take one.
     if (p < launcher_model_pak_ports(m)) {
@@ -5353,7 +5409,7 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             }
         }
         const int slot = controller_peripheral(m, port);
-        if (slot >= 0 && (!m->peripherals[slot].gba_kind || m->peripherals[slot].config.kind)) {
+        if (slot >= 0 && (!m->peripherals[slot].gba_kind || m->peripherals[slot].off_when_zero || m->peripherals[slot].config.kind)) {
             const auto& device = m->peripherals[slot];
             assigned[t] = device.config.kind != 0 && device.ready;
             continue;
@@ -5479,9 +5535,6 @@ static void draw_fixed_controller(LauncherModel* m, const RecompLauncherCFixedCo
 void draw_controllers_row(LauncherModel* m, const LauncherTheme& th) {
     if (m->lock_device) return;   // fixed pad: hide the player controller cards entirely
     const int p = draw_player_strip(m, th);
-    const int slot = controller_peripheral(m, p);
-    if (slot >= 0 && m->peripherals[slot].gba_kind)
-        draw_peripheral_slot(m, th, slot);
     if (const auto* device = launcher_model_fixed_controller(m, p)) {
         if (!launcher_model_dashboard_tabbed(m)) ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
         const float availw = ImGui::GetContentRegionAvail().x;
@@ -5572,7 +5625,9 @@ static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
     ImGui::SetCursorPosX(field_x);
     const float clear_width = ImGui::GetFrameHeight();
     const float picker_width = std::max(px(60), width - clear_width - ImGui::GetStyle().ItemSpacing.x);
-    const auto label = reader_file_label(path, picker_width, save) + "###choose";
+    const auto& device = m->peripherals[slot];
+    const bool named = gba && !save && *path && device.ready && device.status[0];
+    const auto label = (named ? std::string(device.status) : reader_file_label(path, picker_width, save)) + "###choose";
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
     const bool pick = ImGui::Button(label.c_str(), ImVec2(picker_width, 0));
     ImGui::PopStyleVar();
@@ -5594,6 +5649,10 @@ static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
                 std::snprintf(device.error,sizeof(device.error),"The file path is too long.");
                 return;
             }
+            // A different cartridge needs an explicit save choice, even for
+            // games that share a save format. The old backup stays on disk.
+            if (device.gba_kind && !save && *field && std::strcmp(field, selected))
+                next.save_path[0] = 0;
             std::snprintf(field,sizeof(field),"%s",selected);
             launcher_model_set_peripheral(m,slot,&next);
         };
@@ -18710,6 +18769,12 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         asset(m->boxart_path && m->boxart_path[0] ? m->boxart_path
                                                   : "assets/img/boxart.tga").c_str());
     g_source_boxart_path.clear();
+    for (int i = 0; i < m->num_peripherals; ++i) {
+        if (m->peripherals[i].gba_kind) {
+            g_handheld = launcher_texture_load(asset("assets/img/pad_gba.tga").c_str());
+            break;
+        }
+    }
     if (m->fixed_controller && m->fixed_controller->image_path && m->fixed_controller->image_path[0])
         g_fixed_controller = launcher_texture_load(asset(m->fixed_controller->image_path).c_str());
     for (int i = 0; i < m->controller_type_count; ++i) {
@@ -19159,6 +19224,9 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_texture_free(&g_boxart);
     launcher_texture_free(&g_source_boxart);
     g_source_boxart_path.clear();
+    launcher_texture_free(&g_handheld);
+    for (auto& tex : g_cartridge_cover) launcher_texture_free(&tex);
+    for (auto& path : g_cartridge_path) path.clear();
     for (auto& tex : g_type_art) launcher_texture_free(&tex);
     launcher_texture_free(&g_fixed_controller);
     launcher_texture_free(&g_pad);
