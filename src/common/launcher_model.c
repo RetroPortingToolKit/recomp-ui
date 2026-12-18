@@ -783,6 +783,8 @@ void launcher_model_init(LauncherModel* m,
         m->has_affine_filter    = game->has_affine_filter != 0;
         m->has_frame_blend      = game->has_frame_blend != 0;
         m->has_run_ahead        = game->has_run_ahead != 0;
+        m->replay_input_path = game->replay_input_path;
+        m->replay_input_capacity = game->replay_input_capacity;
         m->has_record_replay    = game->has_record_replay != 0;
         m->record_replay_tooltip = game->record_replay_tooltip;
         m->has_shader           = game->has_shader != 0;

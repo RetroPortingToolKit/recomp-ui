@@ -4804,7 +4804,36 @@ static void draw_pointer_sources(LauncherModel* m, int p, int pointer) {
         : "A PS1 Mouse is driven by the mouse only."));
 }
 
+static bool offers_replay_input(const LauncherModel* m, int p) {
+    return p == 0 && !m->in_session && m->replay_input_path && m->replay_input_capacity > 1;
+}
+
+static const char* player_source_label(LauncherModel* m, int p) {
+    if (offers_replay_input(m, p) && m->replay_input_path[0]) {
+        static std::string label;
+        label = m->replay_input_path;
+        label = "Replay: " + label.substr(label.find_last_of("/\\") + 1);
+        return label.c_str();
+    }
+    return (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p)));
+}
+
 void draw_source_selectables(LauncherModel* m, int p) {
+    if (offers_replay_input(m, p)) {
+        const bool selected = m->replay_input_path[0] != 0;
+        if (ImGui::Selectable(selected ? "Choose another replay..." : "Replay file...", selected)) {
+            ui_pick_file(m, "Select a replay for Player 1", {"*.psxrpl"}, "PlayStation replay",
+                [m](const char* path) {
+                    if (path && *path && strlen(path) < m->replay_input_capacity)
+                        memcpy(m->replay_input_path, path, strlen(path) + 1);
+                });
+        }
+        if (selected) {
+            if (ImGui::Selectable("Return to live input")) m->replay_input_path[0] = 0;
+            return;
+        }
+        ImGui::Separator();
+    }
     if(p==0 && host_input_available()) { draw_host_sources(m); return; }
     if (const int pointer = launcher_model_port_type_pointer(m, p)) {
         draw_pointer_sources(m, p, pointer);
@@ -5141,7 +5170,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     }
 
     ImGui::SetNextItemWidth(cw);
-    if (ImGui::BeginCombo("##src", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
+    if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
         draw_source_selectables(m, p);
         ImGui::EndCombo();
     }
@@ -5393,7 +5422,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     }
     if (!off) {
         ImGui::SetNextItemWidth(src_w);
-        if (ImGui::BeginCombo("##src", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
+        if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
             draw_source_selectables(m, p);
             ImGui::EndCombo();
         }
@@ -8469,7 +8498,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
         }
         row_label("Input source", th, cfg_col);
         ImGui::SetNextItemWidth(px(200));
-        if (ImGui::BeginCombo("##csrc", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
+        if (ImGui::BeginCombo("##csrc", player_source_label(m, p))) {
             draw_source_selectables(m, p);
             ImGui::EndCombo();
         }

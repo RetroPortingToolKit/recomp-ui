@@ -509,6 +509,8 @@ typedef struct {
     bool has_frame_blend;
     bool has_run_ahead;
     bool has_start_from;      /* SystemProfile.start_from: the dashboard's "Start from" block */
+    char* replay_input_path;
+    size_t replay_input_capacity;
     bool has_record_replay;   /* GameInfo.has_record_replay: footer checkbox */
     const char* record_replay_tooltip;   /* GameInfo.record_replay_tooltip, borrowed; NULL/empty = default */
     bool has_shader;

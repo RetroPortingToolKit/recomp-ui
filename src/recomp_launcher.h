@@ -3251,7 +3251,12 @@ typedef struct RecompLauncherCGameInfo {
      * Player indices are zero-based. Write empty text for ordinary layouts. */
     void (*local_port_label)(void* context, int player, char* text, size_t size);
     void (*local_port_help)(void* context, unsigned connected, char* text, size_t size);
+    /* Optional per-launch Player 1 source. The host owns this UTF-8 path
+     * buffer through launcher return. Never copied into saved settings. */
+    char* replay_input_path;
+    size_t replay_input_capacity;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_REPLAY_INPUT 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_TYPES 1
 #define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
