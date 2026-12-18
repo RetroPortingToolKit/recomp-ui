@@ -2274,7 +2274,7 @@ typedef struct {
     int reader_kind; /* positive kind with a ROM selector; host supplies ready */
     int gba_kind; /* positive kind for a GBA cartridge with separate save on a controller tab */
     int off_when_zero; /* kind 0 disables this socket instead of using a pad */
-    char cartridge_art[256]; /* optional launcher-relative cover for the verified game */
+    char cartridge_art[256]; /* optional launcher-relative image of the complete cartridge front */
 } RecompLauncherCPeripheral;
 
 /* Additional host-owned firmware/system inputs. The host validates original

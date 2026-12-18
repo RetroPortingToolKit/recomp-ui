@@ -5209,26 +5209,43 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
 static int controller_peripheral(const LauncherModel*, int);
 static void reader_file(LauncherModel*, int, const LauncherTheme&, float, float, bool);
 
+// The handheld and cartridge are small thumbnails of much larger scans.
+// Filter across the source pixels so label lettering survives minification.
+static LauncherTexture load_controller_thumbnail(const char* path) {
+    auto texture = launcher_texture_load(path);
+#if !defined(LNG_GLES2) && !defined(__ANDROID__)
+    // GLES2 may require power-of-two dimensions for mipmapped textures.
+    using GenerateMipmaps = void (APIENTRY *)(GLenum);
+    auto generate = reinterpret_cast<GenerateMipmaps>(SDL_GL_GetProcAddress("glGenerateMipmap"));
+    if (texture.id && generate) {
+        glBindTexture(GL_TEXTURE_2D, texture.id);
+        generate(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+#endif
+    return texture;
+}
+
 static LauncherTexture g_handheld;
-static LauncherTexture g_cartridge_cover[4];
+static LauncherTexture g_cartridge_front[4];
 static std::string g_cartridge_path[4];
 
-static const LauncherTexture* cartridge_cover(const RecompLauncherCPeripheral& device, int port) {
+static const LauncherTexture* cartridge_front(const RecompLauncherCPeripheral& device, int port) {
     if (port < 0 || port >= 4) return nullptr;
     auto& path = g_cartridge_path[port];
-    auto& cover = g_cartridge_cover[port];
+    auto& front = g_cartridge_front[port];
     if (path != device.cartridge_art) {
-        launcher_texture_free(&cover);
+        launcher_texture_free(&front);
         path = device.cartridge_art;
-        if (!path.empty()) cover = launcher_texture_load(asset(path.c_str()).c_str());
+        if (!path.empty()) front = load_controller_thumbnail(asset(path.c_str()).c_str());
     }
-    return cover.id && cover.w > 0 && cover.h > 0 ? &cover : nullptr;
+    return !path.empty() && front.id && front.w > 0 && front.h > 0 ? &front : nullptr;
 }
 
 // Keep the handheld visible as the controller. The smaller game pack below
 // reflects the ROM selection, independently of whether a save is ready.
 static void draw_handheld_stack(const RecompLauncherCPeripheral& device, int port, float width) {
-    const auto* cover = cartridge_cover(device, port);
     const bool inserted = device.config.kind == device.gba_kind && device.config.image_path[0];
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float cx = at.x + width * 0.5f;
@@ -5241,12 +5258,23 @@ static void draw_handheld_stack(const RecompLauncherCPeripheral& device, int por
                      ImVec2(cx + half, at.y + g_handheld.h * s));
     }
 
+    if (inserted) {
+        if (const auto* front = cartridge_front(device, port)) {
+            const float s = std::min(px(94) / front->w, px(54) / front->h);
+            const float half = front->w * s * 0.5f;
+            const float top = at.y + px(82);
+            dl->AddImage(tid(*front), ImVec2(cx - half, top),
+                         ImVec2(cx + half, top + front->h * s));
+        }
+        return;
+    }
+
     const auto pt = [&](float x, float y) { return ImVec2(cx + px(x), at.y + px(83 + y)); };
     const auto plate = [&](float x, float y, float w, float h, ImU32 color, float radius) {
         dl->AddRectFilled(pt(x, y), pt(x + w, y + h), color, px(radius));
     };
     const ImU32 shadow = IM_COL32(12, 14, 24, 190);
-    const ImU32 shell = inserted ? IM_COL32(77, 81, 96, 255) : IM_COL32(133, 137, 148, 255);
+    const ImU32 shell = IM_COL32(133, 137, 148, 255);
     const ImU32 edge = IM_COL32(255, 255, 255, 60);
     // Stepped shoulders, raised grip and recessed label well.
     plate(-40, 3, 80, 49, shadow, 3);
@@ -5260,22 +5288,6 @@ static void draw_handheld_stack(const RecompLauncherCPeripheral& device, int por
     plate(-32, 13, 64, 34, edge, 3);
     plate(-32, 12, 64, 34, IM_COL32(0, 0, 0, 80), 3);
     plate(-31, 13, 62, 32, shell, 2);
-    if (inserted && cover) {
-        // Fit the top of the retail cover to the label without stretching.
-        const float ratio = 32.f * cover->w / (62.f * cover->h);
-        const float inset = 0.5f * (1.f - std::min(1.f, 1.f / ratio));
-        dl->AddImageRounded(tid(*cover), pt(-31, 13), pt(31, 45),
-                            ImVec2(inset, 0), ImVec2(1.f - inset, std::min(1.f, ratio)),
-                            IM_COL32_WHITE, px(2));
-        if (ImGui::IsItemHovered()) {
-            ImGui::BeginTooltip();
-            image_fit(*cover, 200, 200);
-            ImGui::EndTooltip();
-        }
-    } else if (inserted) {
-        plate(-31, 13, 62, 32, IM_COL32(190, 198, 217, 255), 2);
-        plate(-31, 34, 62, 7, IM_COL32(74, 94, 152, 255), 0);
-    }
 }
 
 static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, float w) {
@@ -18825,7 +18837,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     g_source_boxart_path.clear();
     for (int i = 0; i < m->num_peripherals; ++i) {
         if (m->peripherals[i].gba_kind) {
-            g_handheld = launcher_texture_load(asset("assets/img/pad_gba.tga").c_str());
+            g_handheld = load_controller_thumbnail(asset("assets/img/pad_gba.tga").c_str());
             break;
         }
     }
@@ -19279,7 +19291,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_texture_free(&g_source_boxart);
     g_source_boxart_path.clear();
     launcher_texture_free(&g_handheld);
-    for (auto& tex : g_cartridge_cover) launcher_texture_free(&tex);
+    for (auto& tex : g_cartridge_front) launcher_texture_free(&tex);
     for (auto& path : g_cartridge_path) path.clear();
     for (auto& tex : g_type_art) launcher_texture_free(&tex);
     launcher_texture_free(&g_fixed_controller);
