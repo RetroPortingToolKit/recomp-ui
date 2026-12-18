@@ -4808,6 +4808,19 @@ static bool offers_replay_input(const LauncherModel* m, int p) {
     return p == 0 && !m->in_session && m->replay_input_path && m->replay_input_capacity > 1;
 }
 
+// A file source has no physical controls to configure. Use that row for
+// its optional display setting without growing the player card.
+static bool draw_replay_inputs(LauncherModel* m, int p) {
+    if (!offers_replay_input(m, p) || !m->replay_input_path[0] || !m->replay_show_inputs)
+        return false;
+    bool visible = *m->replay_show_inputs != 0;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(3), px(2)));
+    if (ImGui::Checkbox(ui_text("Show inputs"), &visible))
+        *m->replay_show_inputs = visible ? 1 : 0;
+    ImGui::PopStyleVar();
+    return true;
+}
+
 static const char* player_source_label(LauncherModel* m, int p) {
     if (offers_replay_input(m, p) && m->replay_input_path[0]) {
         static std::string label;
@@ -4829,7 +4842,10 @@ void draw_source_selectables(LauncherModel* m, int p) {
                 });
         }
         if (selected) {
-            if (ImGui::Selectable("Return to live input")) m->replay_input_path[0] = 0;
+            if (ImGui::Selectable("Return to live input")) {
+                m->replay_input_path[0] = 0;
+                if (m->replay_show_inputs) *m->replay_show_inputs = 0;
+            }
             return;
         }
         ImGui::Separator();
@@ -5189,7 +5205,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     // status right) so the card stays short — that keeps the memory cards below
     // it from being pushed off the bottom. (Analog-stick deadzone lives on the
     // Configure page's per-player Deadzone stepper, not on this card.)
-    {
+    if (!draw_replay_inputs(m, p)) {
         const float gap  = px(th.spacing_sm);
         const float half = (cw - gap) * 0.5f;
         const float btnh = px(32);
@@ -5438,7 +5454,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         } else ImGui::Dummy(ImVec2(0, px(6)));
         // Configure and the connection state on one row. (Analog-stick deadzone
         // lives on the Configure page's per-player Deadzone stepper.)
-        {
+        if (!draw_replay_inputs(m, p)) {
             const float btnh = px(32);
             const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
             if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
@@ -8502,6 +8518,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
             draw_source_selectables(m, p);
             ImGui::EndCombo();
         }
+        draw_replay_inputs(m, p);
         /* SNES: Save / Rename / Delete for the selected controller.
          *
          * Same three actions PSX offers, writing into this console's own

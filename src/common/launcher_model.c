@@ -785,6 +785,7 @@ void launcher_model_init(LauncherModel* m,
         m->has_run_ahead        = game->has_run_ahead != 0;
         m->replay_input_path = game->replay_input_path;
         m->replay_input_capacity = game->replay_input_capacity;
+        m->replay_show_inputs = game->replay_show_inputs;
         m->has_record_replay    = game->has_record_replay != 0;
         m->record_replay_tooltip = game->record_replay_tooltip;
         m->has_shader           = game->has_shader != 0;

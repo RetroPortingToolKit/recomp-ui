@@ -3255,6 +3255,7 @@ typedef struct RecompLauncherCGameInfo {
      * buffer through launcher return. Never copied into saved settings. */
     char* replay_input_path;
     size_t replay_input_capacity;
+    int* replay_show_inputs; /* Optional one-launch playback overlay. */
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_REPLAY_INPUT 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING 1
