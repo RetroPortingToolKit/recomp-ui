@@ -5213,18 +5213,69 @@ static LauncherTexture g_handheld;
 static LauncherTexture g_cartridge_cover[4];
 static std::string g_cartridge_path[4];
 
-static const LauncherTexture& cartridge_picture(const RecompLauncherCPeripheral& device, int port) {
-    if (port >= 0 && port < 4) {
-        auto& path = g_cartridge_path[port];
-        auto& cover = g_cartridge_cover[port];
-        if (path != device.cartridge_art) {
-            launcher_texture_free(&cover);
-            path = device.cartridge_art;
-            if (!path.empty()) cover = launcher_texture_load(asset(path.c_str()).c_str());
-        }
-        if (cover.id) return cover;
+static const LauncherTexture* cartridge_cover(const RecompLauncherCPeripheral& device, int port) {
+    if (port < 0 || port >= 4) return nullptr;
+    auto& path = g_cartridge_path[port];
+    auto& cover = g_cartridge_cover[port];
+    if (path != device.cartridge_art) {
+        launcher_texture_free(&cover);
+        path = device.cartridge_art;
+        if (!path.empty()) cover = launcher_texture_load(asset(path.c_str()).c_str());
     }
-    return g_handheld;
+    return cover.id && cover.w > 0 && cover.h > 0 ? &cover : nullptr;
+}
+
+// Keep the handheld visible as the controller. The smaller game pack below
+// reflects the ROM selection, independently of whether a save is ready.
+static void draw_handheld_stack(const RecompLauncherCPeripheral& device, int port, float width) {
+    const auto* cover = cartridge_cover(device, port);
+    const bool inserted = device.config.kind == device.gba_kind && device.config.image_path[0];
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float cx = at.x + width * 0.5f;
+    ImGui::Dummy(ImVec2(width, px(136)));
+    auto* dl = ImGui::GetWindowDrawList();
+    if (g_handheld.id && g_handheld.w > 0 && g_handheld.h > 0) {
+        const float s = std::min(px(108) / g_handheld.w, px(70) / g_handheld.h);
+        const float half = g_handheld.w * s * 0.5f;
+        dl->AddImage(tid(g_handheld), ImVec2(cx - half, at.y),
+                     ImVec2(cx + half, at.y + g_handheld.h * s));
+    }
+
+    const auto pt = [&](float x, float y) { return ImVec2(cx + px(x), at.y + px(83 + y)); };
+    const auto plate = [&](float x, float y, float w, float h, ImU32 color, float radius) {
+        dl->AddRectFilled(pt(x, y), pt(x + w, y + h), color, px(radius));
+    };
+    const ImU32 shadow = IM_COL32(12, 14, 24, 190);
+    const ImU32 shell = inserted ? IM_COL32(77, 81, 96, 255) : IM_COL32(133, 137, 148, 255);
+    const ImU32 edge = IM_COL32(255, 255, 255, 60);
+    // Stepped shoulders, raised grip and recessed label well.
+    plate(-40, 3, 80, 49, shadow, 3);
+    plate(-39, 2, 78, 48, shell, 2);
+    plate(-42, 0, 84, 11, shell, 2);
+    plate(-41, 0, 82, 1, edge, 1);
+    plate(-39, 10, 78, 2, IM_COL32(0, 0, 0, 55), 0);
+    plate(-21, 3, 42, 5, IM_COL32(0, 0, 0, 48), 3);
+    for (float x : {-37.f, 25.f})
+        for (int y = 3; y <= 7; y += 2) plate(x, float(y), 12, 1, edge, 1);
+    plate(-32, 13, 64, 34, edge, 3);
+    plate(-32, 12, 64, 34, IM_COL32(0, 0, 0, 80), 3);
+    plate(-31, 13, 62, 32, shell, 2);
+    if (inserted && cover) {
+        // Fit the top of the retail cover to the label without stretching.
+        const float ratio = 32.f * cover->w / (62.f * cover->h);
+        const float inset = 0.5f * (1.f - std::min(1.f, 1.f / ratio));
+        dl->AddImageRounded(tid(*cover), pt(-31, 13), pt(31, 45),
+                            ImVec2(inset, 0), ImVec2(1.f - inset, std::min(1.f, ratio)),
+                            IM_COL32_WHITE, px(2));
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            image_fit(*cover, 200, 200);
+            ImGui::EndTooltip();
+        }
+    } else if (inserted) {
+        plate(-31, 13, 62, 32, IM_COL32(190, 198, 217, 255), 2);
+        plate(-31, 34, 62, 7, IM_COL32(74, 94, 152, 255), 0);
+    }
 }
 
 static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, float w) {
@@ -5250,19 +5301,21 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     auto* device = slot >= 0 && m->peripherals[slot].gba_kind ? &m->peripherals[slot] : nullptr;
     const bool gba = device && device->config.kind == device->gba_kind;
     const bool off = device && device->off_when_zero && !device->config.kind;
-    const auto& art = gba || off ? cartridge_picture(*device, p) : player_pad_art(m, p);
+    const bool handheld = gba || off;
     float cw = inner;        // width of the controls
     float art_bottom = 0.0f; // wide: where the picture ends
     if (wide) {
         const float art_w = px(132.0f), art_gap = px(18.0f);
         const ImVec2 at = ImGui::GetCursorPos();
-        image_fit_centered(art, 132, gba ? 132 : 86, art_w);
-        art_bottom = at.y + px(gba ? 132.0f : 86.0f);
+        if (handheld) draw_handheld_stack(*device, p, art_w);
+        else image_fit_centered(player_pad_art(m, p), 132, 86, art_w);
+        art_bottom = at.y + px(handheld ? 136.0f : 86.0f);
         ImGui::SetCursorPos(ImVec2(at.x + art_w + art_gap, at.y));
         cw = inner - art_w - art_gap;
         ImGui::BeginGroup();
     } else {
-        image_fit_centered(art, 120, 78, inner);
+        if (handheld) draw_handheld_stack(*device, p, inner);
+        else image_fit_centered(player_pad_art(m, p), 120, 78, inner);
         ImGui::Dummy(ImVec2(0, px(6)));
     }
 
@@ -5332,7 +5385,8 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
             const float field_x = ImGui::GetCursorPosX() + px(46);
             reader_file(m, slot, th, field_x, cw - px(46), false);
             reader_file(m, slot, th, field_x, cw - px(46), true);
-            if (device->error[0] || (!device->ready && device->status[0])) {
+            if (device->error[0] || (!device->ready && device->status[0] &&
+                                     (device->config.image_path[0] || device->config.save_path[0]))) {
                 ImGui::PushTextWrapPos();
                 ImGui::TextColored(col(th.warn), "%s", device->error[0] ? device->error : device->status);
                 ImGui::PopTextWrapPos();
