@@ -2260,6 +2260,7 @@ typedef struct {
     int kind;
     int read_only;
     char image_path[1024];
+    char save_path[1024]; /* optional cartridge battery save */
 } RecompLauncherCPeripheralConfig;
 typedef struct {
     const char* label;
@@ -2271,6 +2272,7 @@ typedef struct {
     char error[256];
     int controller_port; /* one-based fixed controller tab, zero for the peripherals panel */
     int reader_kind; /* positive kind with a ROM selector; host supplies ready */
+    int gba_kind; /* positive kind for a GBA cartridge with separate save on a controller tab */
 } RecompLauncherCPeripheral;
 
 /* Additional host-owned firmware/system inputs. The host validates original

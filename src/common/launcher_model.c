@@ -7119,6 +7119,7 @@ bool launcher_model_set_peripheral(LauncherModel* m, int slot,
     RecompLauncherCPeripheral* p = &m->peripherals[slot];
     if (!p->kinds || config->kind < 0 || config->kind >= p->num_kinds ||
         !memchr(config->image_path, 0, sizeof(config->image_path)) ||
+        !memchr(config->save_path, 0, sizeof(config->save_path)) ||
         (p->kinds[config->kind].needs_image && !config->image_path[0])) {
         safe_copy(p->error, sizeof(p->error), "Select a valid device and image first.");
         return false;
@@ -7130,7 +7131,7 @@ bool launcher_model_set_peripheral(LauncherModel* m, int slot,
         return false;
     }
     p->config = *config;
-    if (!p->reader_kind) p->ready = 1;
+    if (!p->reader_kind && !p->gba_kind) p->ready = 1;
     return true;
 }
 

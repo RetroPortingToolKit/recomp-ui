@@ -5353,7 +5353,7 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             }
         }
         const int slot = controller_peripheral(m, port);
-        if (slot >= 0) {
+        if (slot >= 0 && (!m->peripherals[slot].gba_kind || m->peripherals[slot].config.kind)) {
             const auto& device = m->peripherals[slot];
             assigned[t] = device.config.kind != 0 && device.ready;
             continue;
@@ -5479,6 +5479,9 @@ static void draw_fixed_controller(LauncherModel* m, const RecompLauncherCFixedCo
 void draw_controllers_row(LauncherModel* m, const LauncherTheme& th) {
     if (m->lock_device) return;   // fixed pad: hide the player controller cards entirely
     const int p = draw_player_strip(m, th);
+    const int slot = controller_peripheral(m, p);
+    if (slot >= 0 && m->peripherals[slot].gba_kind)
+        draw_peripheral_slot(m, th, slot);
     if (const auto* device = launcher_model_fixed_controller(m, p)) {
         if (!launcher_model_dashboard_tabbed(m)) ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
         const float availw = ImGui::GetContentRegionAvail().x;
@@ -5539,8 +5542,8 @@ static void request_peripheral_image(LauncherModel* m,int slot,
 
 // Use the selected file itself as the picker. Keep the original path for
 // validation and show it on hover even when the display name is shortened.
-static std::string reader_file_label(const char* path, float width) {
-    if (!*path) return "Choose ROM";
+static std::string reader_file_label(const char* path, float width, bool save) {
+    if (!*path) return save ? "Choose save" : "Choose ROM";
     const auto stem = std::filesystem::u8path(path).stem().u8string();
     std::string name(stem.begin(), stem.end());
     const float available = width - 2 * ImGui::GetStyle().FramePadding.x;
@@ -5557,18 +5560,19 @@ static std::string reader_file_label(const char* path, float width) {
 }
 
 static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
-                        float field_x, float width) {
+                        float field_x, float width, bool save=false) {
     const auto& config=m->peripherals[slot].config;
-    const char* path=config.image_path;
-    const char* title="Choose e-Reader ROM";
-    ImGui::PushID("rom");
+    const bool gba=m->peripherals[slot].gba_kind!=0;
+    const char* path=save ? config.save_path : config.image_path;
+    const char* title=save ? "Choose GBA save" : gba ? "Choose GBA ROM" : "Choose e-Reader ROM";
+    ImGui::PushID(save ? "save" : "rom");
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(col(th.text_muted), "%s", "ROM");
+    ImGui::TextColored(col(th.text_muted), "%s", save ? "Save" : "ROM");
     ImGui::SameLine();
     ImGui::SetCursorPosX(field_x);
     const float clear_width = ImGui::GetFrameHeight();
     const float picker_width = std::max(px(60), width - clear_width - ImGui::GetStyle().ItemSpacing.x);
-    const auto label = reader_file_label(path, picker_width) + "###choose";
+    const auto label = reader_file_label(path, picker_width, save) + "###choose";
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
     const bool pick = ImGui::Button(label.c_str(), ImVec2(picker_width, 0));
     ImGui::PopStyleVar();
@@ -5576,14 +5580,16 @@ static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
     if (pick) {
         PickRequest req;
         req.title=title;
-        req.patterns={"*.gba","*.zip"};
-        req.description="U.S. e-Reader cartridge (.gba or .zip)";
+        if (save) req.patterns={"*.sav","*.srm"};
+        else req.patterns={"*.gba","*.zip"};
+        req.description=save ? "GBA save (.sav or .srm)" : gba ? "GBA cartridge (.gba or .zip)" :
+            "U.S. e-Reader cartridge (.gba or .zip)";
         req.start_path=path;
-        req.on_pick=[m,slot](const char* selected) {
+        req.on_pick=[m,slot,save](const char* selected) {
             if(!selected || !*selected) return;
             auto& device=m->peripherals[slot];
             auto next=device.config;
-            auto& field=next.image_path;
+            auto& field=save ? next.save_path : next.image_path;
             if(std::strlen(selected)>=sizeof(field)) {
                 std::snprintf(device.error,sizeof(device.error),"The file path is too long.");
                 return;
@@ -5597,10 +5603,10 @@ static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
         ImGui::SameLine();
         if(ImGui::Button("\xc3\x97##clear", ImVec2(clear_width, 0))) {
             auto next=config;
-            (next.image_path)[0]=0;
+            (save ? next.save_path : next.image_path)[0]=0;
             launcher_model_set_peripheral(m,slot,&next);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Remove ROM");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", save ? "Remove save" : "Remove ROM");
     }
     ImGui::PopID();
 }
@@ -5610,7 +5616,7 @@ static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int 
     if (!p.kinds || p.num_kinds<=0) return;
     ImGui::PushID(i);
     if (!p.controller_port) ImGui::Separator();
-    const bool reader = p.reader_kind != 0;
+    const bool reader = p.reader_kind != 0 || p.gba_kind != 0;
     const bool compact = reader || m->system_media_title != nullptr;
     const float label_x = ImGui::GetCursorPosX();
     const float field_x = label_x + px(reader ? 54 : 64);
@@ -5628,13 +5634,16 @@ static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int 
                 config.read_only=1;
                 request_peripheral_image(m,i,config);
             } else {
-                if(!p.reader_kind && !p.kinds[k].needs_image) config.image_path[0]=0;
+                if(!reader && !p.kinds[k].needs_image) config.image_path[0]=0;
                 launcher_model_set_peripheral(m,i,&config);
             }
         }
         ImGui::EndCombo();
     }
-    if(p.reader_kind && kind==p.reader_kind) {
+    if(p.gba_kind && kind==p.gba_kind) {
+        reader_file(m, i, th, field_x, field_width);
+        reader_file(m, i, th, field_x, field_width, true);
+    } else if(p.reader_kind && kind==p.reader_kind) {
         reader_file(m, i, th, field_x, field_width);
     } else if(p.kinds[kind].needs_image) {
         const auto filename=std::filesystem::u8path(p.config.image_path).filename().u8string();
