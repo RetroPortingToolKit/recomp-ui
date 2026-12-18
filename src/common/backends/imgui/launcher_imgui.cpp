@@ -5207,7 +5207,8 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
 // top. The model calls and the values they store are those of
 // draw_player_panel.
 static int controller_peripheral(const LauncherModel*, int);
-static void reader_file(LauncherModel*, int, const LauncherTheme&, float, float, bool);
+static void reader_file(LauncherModel*, int, const LauncherTheme&, float width, bool save,
+                        float labeled_field_x = -1.0f);
 
 // The handheld and cartridge are small thumbnails of much larger scans.
 // Filter across the source pixels so label lettering survives minification.
@@ -5243,13 +5244,16 @@ static const LauncherTexture* cartridge_front(const RecompLauncherCPeripheral& d
     return !path.empty() && front.id && front.w > 0 && front.h > 0 ? &front : nullptr;
 }
 
+static constexpr float kCartridgeTop = 70.0f + 28.0f; // handheld height + gap
+static constexpr float kHandheldStackHeight = kCartridgeTop + 54.0f;
+
 // Keep the handheld visible as the controller. The smaller game pack below
 // reflects the ROM selection, independently of whether a save is ready.
 static void draw_handheld_stack(const RecompLauncherCPeripheral& device, int port, float width) {
     const bool inserted = device.config.kind == device.gba_kind && device.config.image_path[0];
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float cx = at.x + width * 0.5f;
-    ImGui::Dummy(ImVec2(width, px(136)));
+    ImGui::Dummy(ImVec2(width, px(kHandheldStackHeight)));
     auto* dl = ImGui::GetWindowDrawList();
     if (g_handheld.id && g_handheld.w > 0 && g_handheld.h > 0) {
         const float s = std::min(px(108) / g_handheld.w, px(70) / g_handheld.h);
@@ -5262,14 +5266,14 @@ static void draw_handheld_stack(const RecompLauncherCPeripheral& device, int por
         if (const auto* front = cartridge_front(device, port)) {
             const float s = std::min(px(94) / front->w, px(54) / front->h);
             const float half = front->w * s * 0.5f;
-            const float top = at.y + px(82);
+            const float top = at.y + px(kCartridgeTop);
             dl->AddImage(tid(*front), ImVec2(cx - half, top),
                          ImVec2(cx + half, top + front->h * s));
         }
         return;
     }
 
-    const auto pt = [&](float x, float y) { return ImVec2(cx + px(x), at.y + px(83 + y)); };
+    const auto pt = [&](float x, float y) { return ImVec2(cx + px(x), at.y + px(kCartridgeTop + 1 + y)); };
     const auto plate = [&](float x, float y, float w, float h, ImU32 color, float radius) {
         dl->AddRectFilled(pt(x, y), pt(x + w, y + h), color, px(radius));
     };
@@ -5321,7 +5325,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         const ImVec2 at = ImGui::GetCursorPos();
         if (handheld) draw_handheld_stack(*device, p, art_w);
         else image_fit_centered(player_pad_art(m, p), 132, 86, art_w);
-        art_bottom = at.y + px(handheld ? 136.0f : 86.0f);
+        art_bottom = at.y + px(handheld ? kHandheldStackHeight : 86.0f);
         ImGui::SetCursorPos(ImVec2(at.x + art_w + art_gap, at.y));
         cw = inner - art_w - art_gap;
         ImGui::BeginGroup();
@@ -5394,9 +5398,8 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
             ImGui::EndCombo();
         }
         if (gba) {
-            const float field_x = ImGui::GetCursorPosX() + px(46);
-            reader_file(m, slot, th, field_x, cw - px(46), false);
-            reader_file(m, slot, th, field_x, cw - px(46), true);
+            reader_file(m, slot, th, cw, false);
+            reader_file(m, slot, th, cw, true);
             if (device->error[0] || (!device->ready && device->status[0] &&
                                      (device->config.image_path[0] || device->config.save_path[0]))) {
                 ImGui::PushTextWrapPos();
@@ -5679,23 +5682,29 @@ static std::string reader_file_label(const char* path, float width, bool save) {
 }
 
 static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
-                        float field_x, float width, bool save=false) {
+                        float width, bool save, float labeled_field_x) {
     const auto& config=m->peripherals[slot].config;
     const bool gba=m->peripherals[slot].gba_kind!=0;
     const char* path=save ? config.save_path : config.image_path;
     const char* title=save ? "Choose GBA save" : gba ? "Choose GBA ROM" : "Choose e-Reader ROM";
     ImGui::PushID(save ? "save" : "rom");
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(col(th.text_muted), "%s", save ? "Save" : "ROM");
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(field_x);
+    const bool placeholder = labeled_field_x < 0 && !*path;
+    if (labeled_field_x >= 0) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(col(th.text_muted), "%s", save ? "Save" : "ROM");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(labeled_field_x);
+    }
     const float clear_width = ImGui::GetFrameHeight();
-    const float picker_width = std::max(px(60), width - clear_width - ImGui::GetStyle().ItemSpacing.x);
+    const float picker_width = placeholder ? width :
+        std::max(px(60), width - clear_width - ImGui::GetStyle().ItemSpacing.x);
     const auto& device = m->peripherals[slot];
     const bool named = gba && !save && *path && device.ready && device.status[0];
     const auto label = (named ? std::string(device.status) : reader_file_label(path, picker_width, save)) + "###choose";
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    if (placeholder) ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
     const bool pick = ImGui::Button(label.c_str(), ImVec2(picker_width, 0));
+    if (placeholder) ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", *path ? path : title);
     if (pick) {
@@ -5766,10 +5775,10 @@ static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int 
         ImGui::EndCombo();
     }
     if(p.gba_kind && kind==p.gba_kind) {
-        reader_file(m, i, th, field_x, field_width);
-        reader_file(m, i, th, field_x, field_width, true);
+        reader_file(m, i, th, field_width, false, field_x);
+        reader_file(m, i, th, field_width, true, field_x);
     } else if(p.reader_kind && kind==p.reader_kind) {
-        reader_file(m, i, th, field_x, field_width);
+        reader_file(m, i, th, field_width, false, field_x);
     } else if(p.kinds[kind].needs_image) {
         const auto filename=std::filesystem::u8path(p.config.image_path).filename().u8string();
         const std::string path(filename.begin(), filename.end());
