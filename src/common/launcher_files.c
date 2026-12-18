@@ -1,6 +1,10 @@
 // launcher_files.c — native file/folder pickers.
 //
-// Windows / macOS: tinyfiledialogs (GetOpenFileName / osascript).
+// Windows: tinyfiledialogs (GetOpenFileName).
+// macOS: NSOpenPanel / NSSavePanel through the Objective-C runtime (below).
+//   tinyfd's osascript `choose file` is owned by the osascript process, not
+//   the game: it opens behind the game window / in another Space while the UI
+//   thread blocks in popen, so the player sees only a spinning beach ball.
 // Linux: posix_spawn of zenity or kdialog (no shell, no popen/vfork).
 //   tinyfd's Linux path uses popen/vfork from the UI thread while SDL has
 //   already spawned audio/GL threads — that SIGSEGVs in libc on modern
@@ -16,6 +20,126 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__APPLE__) && !defined(__ANDROID__)
+/* ---- macOS: AppKit panels from C ------------------------------------------
+ * The pickers run on the UI thread, which on macOS is the main thread SDL
+ * requires, so -runModal is legal here and pumps its own events (no beach
+ * ball). AppKit is already loaded by SDL; the runtime entry points are looked
+ * up with dlsym so this file needs no Objective-C compiler or extra link flags.
+ * Returns 1 picked, 0 cancelled, -1 unusable (the caller falls back to the
+ * in-app browser). */
+#include <dlfcn.h>
+#include <objc/objc.h>
+
+typedef id (*mac_getclass_fn)(const char*);
+typedef SEL (*mac_sel_fn)(const char*);
+static mac_getclass_fn mac_getclass;
+static mac_sel_fn mac_sel;
+static void* mac_send;   /* objc_msgSend, cast per call (arm64 ABI) */
+
+static int mac_runtime(void) {
+    if (mac_send) return 1;
+    mac_getclass = (mac_getclass_fn)dlsym(RTLD_DEFAULT, "objc_getClass");
+    mac_sel = (mac_sel_fn)dlsym(RTLD_DEFAULT, "sel_registerName");
+    void* send = dlsym(RTLD_DEFAULT, "objc_msgSend");
+    if (!mac_getclass || !mac_sel || !send || !mac_getclass("NSOpenPanel")) return 0;
+    mac_send = send;
+    return 1;
+}
+static id mac_cls(const char* n) { return mac_getclass(n); }
+static id mac_id(id o, const char* s) { return ((id (*)(id, SEL))mac_send)(o, mac_sel(s)); }
+static void mac_set_bool(id o, const char* s, BOOL v) { ((void (*)(id, SEL, BOOL))mac_send)(o, mac_sel(s), v); }
+static void mac_set_id(id o, const char* s, id v) { ((void (*)(id, SEL, id))mac_send)(o, mac_sel(s), v); }
+static BOOL mac_responds(id o, const char* s) { return ((BOOL (*)(id, SEL, SEL))mac_send)(o, mac_sel("respondsToSelector:"), mac_sel(s)); }
+static id mac_str(const char* s) {
+    return ((id (*)(id, SEL, const char*))mac_send)(mac_cls("NSString"), mac_sel("stringWithUTF8String:"), s ? s : "");
+}
+
+/* "*.glsl" -> "glsl"; NULL when the pattern is not a plain extension (then no
+ * type filter is set, and launcher_reject_if_pattern_mismatch still checks). */
+static const char* mac_ext(const char* pat) {
+    if (!pat || strncmp(pat, "*.", 2) != 0 || !pat[2]) return NULL;
+    if (strpbrk(pat + 2, "*?[]")) return NULL;
+    return pat + 2;
+}
+
+/* mode 0 open file, 1 save file, 2 folder */
+static int mac_panel(int mode, const char* title, const char* const* patterns,
+                     int num_patterns, const char* start_dir,
+                     char* out_path, size_t out_cap) {
+    if (!mac_runtime()) return -1;
+    id pool = mac_id(mac_id(mac_cls("NSAutoreleasePool"), "alloc"), "init");
+    id panel = mac_id(mac_cls(mode == 1 ? "NSSavePanel" : "NSOpenPanel"),
+                      mode == 1 ? "savePanel" : "openPanel");
+    int result = -1;
+    if (panel) {
+        if (mode != 1) {
+            mac_set_bool(panel, "setCanChooseFiles:", mode == 0);
+            mac_set_bool(panel, "setCanChooseDirectories:", mode == 2);
+            mac_set_bool(panel, "setAllowsMultipleSelection:", NO);
+            mac_set_bool(panel, "setResolvesAliases:", YES);
+        }
+        mac_set_bool(panel, "setCanCreateDirectories:", mode != 0);
+        if (title && title[0]) {
+            mac_set_id(panel, "setMessage:", mac_str(title));
+            mac_set_id(panel, "setTitle:", mac_str(title));
+        }
+        if (start_dir && start_dir[0]) {
+            id url = ((id (*)(id, SEL, id))mac_send)(mac_cls("NSURL"), mac_sel("fileURLWithPath:"), mac_str(start_dir));
+            if (url) mac_set_id(panel, "setDirectoryURL:", url);
+        }
+        /* Extension filter: allowedFileTypes takes plain extensions, so
+         * unregistered ones such as .glsl still filter. */
+        if (mode != 2 && patterns && num_patterns > 0 && mac_responds(panel, "setAllowedFileTypes:")) {
+            id exts[32];
+            unsigned long n = 0;
+            int all = 0;
+            for (int i = 0; i < num_patterns && n < 32; i++) {
+                const char* e = mac_ext(patterns[i]);
+                if (!e) { all = 1; break; }
+                exts[n++] = mac_str(e);
+            }
+            if (!all && n) {
+                id arr = ((id (*)(id, SEL, const id*, unsigned long))mac_send)(
+                    mac_cls("NSArray"), mac_sel("arrayWithObjects:count:"), exts, n);
+                mac_set_id(panel, "setAllowedFileTypes:", arr);
+            }
+        }
+        id app = mac_id(mac_cls("NSApplication"), "sharedApplication");
+        if (app) ((void (*)(id, SEL, BOOL))mac_send)(app, mac_sel("activateIgnoringOtherApps:"), YES);
+        long r = ((long (*)(id, SEL))mac_send)(panel, mac_sel("runModal"));
+        result = 0;
+        if (r == 1) {                                   /* NSModalResponseOK */
+            id url = mac_id(panel, "URL");
+            id path = url ? mac_id(url, "path") : NULL;
+            const char* s = path ? ((const char* (*)(id, SEL))mac_send)(path, mac_sel("UTF8String")) : NULL;
+            if (s && s[0] && strlen(s) < out_cap) {
+                snprintf(out_path, out_cap, "%s", s);
+                result = 1;
+            }
+        }
+    }
+    if (pool) mac_id(pool, "drain");
+    return result;
+}
+
+/* A warning the game owns (tinyfd_messageBox is osascript too). 0 if unusable. */
+static int mac_alert(const char* title, const char* message) {
+    if (!mac_runtime() || !mac_cls("NSAlert")) return 0;
+    id pool = mac_id(mac_id(mac_cls("NSAutoreleasePool"), "alloc"), "init");
+    id alert = mac_id(mac_id(mac_cls("NSAlert"), "alloc"), "init");
+    if (alert) {
+        mac_set_id(alert, "setMessageText:", mac_str(title));
+        mac_set_id(alert, "setInformativeText:", mac_str(message));
+        ((void (*)(id, SEL, unsigned long))mac_send)(alert, mac_sel("setAlertStyle:"), 0);  /* warning */
+        ((long (*)(id, SEL))mac_send)(alert, mac_sel("runModal"));
+        mac_id(alert, "release");
+    }
+    if (pool) mac_id(pool, "drain");
+    return alert != NULL;
+}
+#endif
 
 /* True if path's filename matches any "*.ext" / "*.*" pattern (case-insensitive).
  * Used after native pick so typed paths / residual All-Files bypasses cannot
@@ -68,6 +192,9 @@ static int launcher_reject_if_pattern_mismatch(const char* title,
     launcher_file_types_text(patterns, num_patterns, types, sizeof(types));
     snprintf(message, sizeof(message),
              "This file type is not supported here.\nChoose a file with one of these extensions: %s", types);
+#if defined(__APPLE__) && !defined(__ANDROID__)
+    if (!mac_alert(title && title[0] ? title : "Select file", message))
+#endif
     tinyfd_messageBox(
         title && title[0] ? title : "Select file",
         message,
@@ -703,6 +830,8 @@ bool launcher_pick_rom(char* out_path, size_t out_cap) {
                                       out_path, out_cap);
         return r == 1;
     }
+#elif defined(__APPLE__)
+    return mac_panel(0, "Select game file", NULL, 0, NULL, out_path, out_cap) == 1;
 #else
     // No filter: this fallback runs only when the active console's profile
     // supplied no rom_filter, and it cannot know what that console accepts.
@@ -736,6 +865,9 @@ int launcher_try_pick_folder_in(const char* title, const char* start_dir,
     return -1;
 #elif defined(__linux__)
     return linux_pick_folder(title, start_dir, out_path, out_cap);
+#elif defined(__APPLE__)
+    return mac_panel(2, title ? title : "Select folder", NULL, 0, start_dir,
+                     out_path, out_cap);
 #else
     {
         const char* sel =
@@ -774,6 +906,17 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
     {
         const int r = linux_pick_open(title, patterns, num_patterns, desc,
                                       out_path, out_cap);
+        if (r != 1) return r;
+        if (launcher_reject_if_pattern_mismatch(title, patterns, num_patterns,
+                                                out_path))
+            return 0;
+        return 1;
+    }
+#elif defined(__APPLE__)
+    {
+        (void)desc;
+        const int r = mac_panel(0, title ? title : "Select file", patterns,
+                                num_patterns, NULL, out_path, out_cap);
         if (r != 1) return r;
         if (launcher_reject_if_pattern_mismatch(title, patterns, num_patterns,
                                                 out_path))
@@ -837,6 +980,10 @@ int launcher_try_pick_save_file(const char* title, const char* const* patterns,
 #elif defined(__linux__)
     return linux_pick_save(title, patterns, num_patterns, desc, out_path,
                            out_cap);
+#elif defined(__APPLE__)
+    (void)desc;
+    return mac_panel(1, title ? title : "Save file", patterns, num_patterns,
+                     NULL, out_path, out_cap);
 #else
     {
         const char* sel = tinyfd_saveFileDialog(
