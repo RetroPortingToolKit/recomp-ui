@@ -210,7 +210,8 @@ static inline void launcher_profile_apply_psx(RecompLauncherCGameInfo* gi) {
     gi->has_frame_interp = 0; gi->has_spu_hq = 0; gi->has_skip_fmv = 0;
     gi->has_scanlines = 0;
     gi->has_turbo_loads = 1; gi->has_bios = 1;
-    gi->has_deadzone_pct = 1;
+    // PSX has per-player sliders. The legacy single slider rounds P1 and copies it to P2.
+    gi->has_deadzone_pct = 0;
     gi->has_rewind_depth = 0;
     gi->linear_filter_hidden = 1;
     gi->frame_generation_hidden = 1;
