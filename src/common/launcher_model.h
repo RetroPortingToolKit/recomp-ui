@@ -650,6 +650,11 @@ typedef struct {
     // ---- aspect ratio caps ----
     // bit0 = 4:3 (implied/always), bit1 = 16:9, bit2 = 21:9. 0 => legacy
     // widescreen_supported bool drives display settings instead.
+    const char* const* base_aspect_presets;
+    int (*valid_base_aspect)(const char*);
+    const char* base_aspect_hint;
+    char aspect_draft[32];
+    bool editing_base_aspect;
     int      aspect_mask;
 
     // ---- deeper PSX-style settings capability flags (0 => control hidden) ----

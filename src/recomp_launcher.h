@@ -1891,6 +1891,7 @@ struct RecompLauncherCSettings {
     /* Host-defined bundled MSU pack ID; empty means the custom path above.
      * Only used by hosts supplying GameInfo.msu1_packs. */
     char msu1_pack[64];
+    char base_aspect[16]; /* Original picture W:H, independent of view expansion. */
 };
 #define RECOMP_LAUNCHER_HAS_PLAYER_GAMEPAD_IDENTITY 1
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1
@@ -3256,7 +3257,13 @@ typedef struct RecompLauncherCGameInfo {
     char* replay_input_path;
     size_t replay_input_capacity;
     int* replay_show_inputs; /* Optional one-launch playback overlay. */
+    /* Optional display setting. Supply a null-terminated list of W:H
+     * presets (first is the default) and validate complete custom edits. */
+    const char* const* base_aspect_presets;
+    int (*valid_base_aspect)(const char*);
+    const char* base_aspect_hint;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_BASE_ASPECT 1
 #define RECOMP_LAUNCHER_HAS_REPLAY_INPUT 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_TYPES 1
