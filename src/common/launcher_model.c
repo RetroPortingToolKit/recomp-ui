@@ -5364,6 +5364,12 @@ void launcher_model_set_player_tab(LauncherModel* m, int player) {
     if (m) m->player_tab = clampi(player, 0, LNG_MAX_PLAYERS - 1);
 }
 
+int launcher_model_dashboard_deadzone(const LauncherModel* m, int player) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    return prof && prof->id && !strcmp(prof->id, "psx") &&
+           player >= 0 && player < LNG_MAX_PLAYERS && m->s.player_src[player] == 2;
+}
+
 int launcher_model_dashboard_tabbed(const LauncherModel* m) {
     const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
     return prof && prof->controller.player_tabs ? 1 : 0;
