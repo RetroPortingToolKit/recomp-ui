@@ -6061,7 +6061,52 @@ static bool has_display_aspect_row(const LauncherModel* m) {
                  m->aspect_mask != 0);
 }
 
+// Keep partial edits outside the settings returned to the host. A launcher
+// can save or start a game while the user is halfway through typing a ratio.
+static void draw_base_aspect(LauncherModel* m, const LauncherTheme& th) {
+    const char* const* presets = m->base_aspect_presets;
+    if (!presets || !*presets || !m->valid_base_aspect) return;
+    auto& saved = m->s.base_aspect;
+    if (!saved[0]) snprintf(saved, sizeof(saved), "%s", presets[0]);
+    bool custom = true;
+    for (int i = 0; presets[i]; ++i)
+        if (!strcmp(saved, presets[i])) custom = false;
+    custom |= m->editing_base_aspect;
+    const float width = px(150);
+    row_label_right("Base aspect ratio", th, width);
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo("##base_aspect", custom ? ui_text("Custom") : saved)) {
+        for (int i = 0; presets[i]; ++i) {
+            if (ImGui::Selectable(presets[i], !custom && !strcmp(saved, presets[i]))) {
+                snprintf(saved, sizeof(saved), "%s", presets[i]);
+                custom = m->editing_base_aspect = false;
+            }
+        }
+        if (ImGui::Selectable(ui_text("Custom"), custom))
+            custom = true;
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", ui_text("Sets the shape of the original picture. Widescreen in Mods reveals more at the sides."));
+    if (!custom) return;
+    auto& draft = m->aspect_draft;
+    if (!m->editing_base_aspect)
+        snprintf(draft, sizeof(draft), "%s", saved);
+    m->editing_base_aspect = true;
+    row_label_right("Custom ratio", th, width);
+    ImGui::SetNextItemWidth(width);
+    ImGui::InputTextWithHint("##base_ratio", "16:10", draft, sizeof(draft));
+    if (strlen(draft) < sizeof(saved) && m->valid_base_aspect(draft)) {
+        memcpy(saved, draft, strlen(draft) + 1);
+    } else {
+        ImGui::TextWrapped("%s", m->base_aspect_hint ? ui_text(m->base_aspect_hint)
+                                                      : ui_text("Enter a valid width and height."));
+        ImGui::TextDisabled("%s %s", ui_text("Keeping"), saved);
+    }
+}
+
 static void draw_aspect_row(LauncherModel* m, const LauncherTheme& th) {
+    draw_base_aspect(m, th);
     if (!has_display_aspect_row(m)) return;
     /* Both the label and the values come from the HOST, and a button does
      * not elide, so the button is as wide as the widest value it cycles
@@ -6122,7 +6167,7 @@ bool any_deep_display(const LauncherModel* m) {
 // the fixed height (byte-identical to before this console existed).
 bool video_card_grows(const LauncherModel* m) {
     if (any_deep_display(m)) return true;
-    if (has_display_aspect_row(m)) return true;
+    if (m->base_aspect_presets || has_display_aspect_row(m)) return true;
     if (m->has_shader) return true;
     if (m->has_sharp_filter || m->has_affine_filter) return true;
     if (m->has_frame_blend || m->has_vsync) return true;

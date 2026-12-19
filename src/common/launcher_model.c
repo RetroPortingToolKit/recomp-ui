@@ -547,6 +547,9 @@ void launcher_model_init(LauncherModel* m,
         m->pad_mode_selectable  = game->pad_mode_selectable != 0;
         m->locked_pad_mode      = clampi(game->locked_pad_mode, 0, 2);
         m->lock_device          = game->lock_device != 0;
+        m->base_aspect_presets = game->base_aspect_presets;
+        m->valid_base_aspect = game->valid_base_aspect;
+        m->base_aspect_hint = game->base_aspect_hint;
         m->aspect_mask          = game->aspect_mask;
 
         m->has_window_size      = game->has_window_size != 0;
@@ -2634,6 +2637,8 @@ void launcher_model_restore_defaults(LauncherModel* m) {
     if (!launcher_model_can_restore_defaults(m)) return;
     const int record_replay = m->s.record_replay;   /* a session choice, kept */
     m->s = m->default_settings;
+    m->editing_base_aspect = false;
+    m->aspect_draft[0] = 0;
     m->s.record_replay = record_replay;
     {
         int d = m->s.rewind_depth;
