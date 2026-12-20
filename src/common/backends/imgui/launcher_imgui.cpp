@@ -3350,7 +3350,6 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
             ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, px(84));
             ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("status", ImGuiTableColumnFlags_WidthFixed, px(1));
-            kv_row("Platform", m->platform ? m->platform : "PLAYSTATION 2", th, false, false);
             if (m->region && m->region[0]) kv_row("Region", m->region, th, false, false);
             if (m->rom_present) kv_row("Game ID", m->rom_file, th, false, false);
             ImGui::EndTable();
