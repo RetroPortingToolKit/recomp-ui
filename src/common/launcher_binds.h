@@ -79,6 +79,10 @@ void launcher_binds_set_pad_button_slot(LauncherModel* m, int player, int b,
 // (N64: resets the whole device TABLE the player's source selects.)
 void launcher_binds_reset_player(LauncherModel* m, int player);
 
+// Write the device's deadzone where the game reads it. Consoles that save it
+// with the whole gamepad profile ignore this.
+void launcher_binds_save_deadzone(LauncherModel* m, int player);
+
 // ---- N64 gamepad profiles (input.ini, per GUID) ----------------------------
 // Same three actions PSX and SNES offer, on the per-GUID store n64lle's host
 // reads. Every pad capture already writes the section; Save commits the
