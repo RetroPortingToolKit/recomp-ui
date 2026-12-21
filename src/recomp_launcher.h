@@ -3262,7 +3262,13 @@ typedef struct RecompLauncherCGameInfo {
     const char* const* base_aspect_presets;
     int (*valid_base_aspect)(const char*);
     const char* base_aspect_hint;
+    /* Optional live camera controls on this mod feature. The host owns
+     * scene eligibility and camera geometry. A nonzero pixel base selects
+     * integer pixel stops 1..8 instead of relative zoom. */
+    const char* camera_zoom_feature;
+    int camera_zoom_pixel_base;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1
 #define RECOMP_LAUNCHER_HAS_BASE_ASPECT 1
 #define RECOMP_LAUNCHER_HAS_REPLAY_INPUT 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING 1
