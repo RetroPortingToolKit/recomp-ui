@@ -2884,7 +2884,7 @@ static void request_system_media(LauncherModel* m, bool folder, bool backup = fa
     PickRequest req;
     req.mode = folder ? PickMode::Folder : PickMode::OpenFile;
     req.title = folder ? "Select extracted system folder" :
-        backup ? "Select original system NAND backup" : m->system_media_keys_required ? "Select original game WAD" : "Select system NAND backup";
+        backup ? "Select original system NAND backup" : m->system_media_keys_required ? (m->rom_noun && !strcmp(m->rom_noun,"Disc") ? "Select original game disc" : "Select original game WAD") : "Select system NAND backup";
     if(backup) {
         req.patterns={"*.bin"};req.description="Original BootMii NAND backup (nand.bin)";
     } else if (!folder) {
@@ -2963,6 +2963,7 @@ static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float width
 
 static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float width) {
     const bool compact=m->system_media_keys_required;
+    const bool disc=compact && m->rom_noun && !strcmp(m->rom_noun,"Disc");
     if(m->channel_grid_art || (compact && g_boxart.id)) {
         if(g_boxart.id)hero_boxart_centered(g_boxart,120.0f,width);
         else channel_grid_art(width,px(120));
@@ -2983,7 +2984,7 @@ static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float wid
             ImGui::TextWrapped("%s",rui_basename(source));
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",source);
         } else ImGui::TextColored(col(verified?th.good:th.text_muted),"%s",verified?"Ready":"Not selected");
-        if(m->system_media_pending[0])media_help("Select the common key in Settings to finish importing this WAD.");
+        if(!disc && m->system_media_pending[0])media_help("Select the common key in Settings to finish importing this WAD.");
     }
     ImGui::BeginDisabled(m->setup_preparing || m->in_session || !m->prepare_disc_cb);
     const char* label=compact && m->prepare_disc_label?m->prepare_disc_label:"Import NAND backup...";
@@ -3003,7 +3004,16 @@ static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float wid
         draw_system_media_keys(m,th);
     }
     ImGui::EndDisabled();
-    if(m->setup_error[0]) {
+    if(disc && !m->setup_preparing) {
+        const char* error=m->setup_error[0]?m->setup_error:
+            !m->system_media_keys_ready?"Choose your Wii common key in Settings.":
+            m->rom_verdict==LNG_ROM_UNREADABLE?m->rom_detail:nullptr;
+        if(error && *error) {
+            ImGui::PushStyleColor(ImGuiCol_Text,col(th.warn));
+            ImGui::TextWrapped("%s",error);
+            ImGui::PopStyleColor();
+        }
+    } else if(m->setup_error[0]) {
         ImGui::TextColored(col(th.warn),"Import failed");media_help(m->setup_error);
     }
     if(!compact && m->setup_status[0])ImGui::TextWrapped("%s",m->setup_status);
