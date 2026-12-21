@@ -1,3 +1,7 @@
+#include "recomp_camera.h"
+#include <fstream>
+#include <sstream>
+#include <array>
 #include "launcher_mod_integer.h"
 #include "launcher_mod_text.h"
 // launcher_imgui.cpp — Dear ImGui (MIT) backend for the next-gen launcher.
@@ -136,6 +140,8 @@ struct ShaderPresetEntry {
 };
 
 static std::vector<ShaderPresetEntry> g_shader_presets;
+
+#include "camera_zoom.inl"
 
 namespace { std::string asset(const char* rel); }
 static std::string s_assets_directory;
@@ -14777,7 +14783,7 @@ static void mod_option_tooltip(const RecompLauncherCModOption& option) {
 struct ModBindingCapture {
     ImGuiID owner = 0;
     int slot = 0, last_frame = 0;
-    bool wheel = false;
+    bool wheel = false, gamepad = false;
     std::string pending;
 };
 static ModBindingCapture s_mod_binding_capture;
@@ -14785,6 +14791,18 @@ static ModBindingCapture s_mod_binding_capture;
 static bool capture_mod_binding(const SDL_Event& event) {
     auto& capture = s_mod_binding_capture;
     if (!capture.owner) return false;
+    if (capture.gamepad) {
+        if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            capture.pending = "pad:" + std::to_string(1 + LNG_EVGBTN(event));
+            return true;
+        }
+        if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            if (std::abs(int(LNG_EVGAXISVAL(event))) > 20000)
+                capture.pending = "pad:" + std::to_string(RECOMP_LAUNCHER_PAD_AXIS(
+                    LNG_EVGAXIS(event), LNG_EVGAXISVAL(event) > 0));
+            return true;
+        }
+    }
     if (event.type == SDL_EVENT_KEY_DOWN && !LNG_EVKEYREPEAT(event)) {
         if (LNG_EVKEY(event) == SDLK_ESCAPE) { capture = {}; return true; }
 #if defined(LNG_SDL3)
@@ -14813,6 +14831,19 @@ static bool capture_mod_binding(const SDL_Event& event) {
 
 static std::string mod_binding_label(const std::string& token) {
     if (token == "none" || token.empty()) return "Add...";
+    if (token.compare(0, 4, "pad:") == 0) {
+        int value = std::atoi(token.c_str()+4);
+        if (value >= 100 && value < 112) {
+            const char* axis[]{"Left stick left","Left stick right","Left stick up","Left stick down",
+                               "Right stick left","Right stick right","Right stick up","Right stick down",
+                               "LT -","LT","RT -","RT"};
+            return axis[value-100];
+        }
+        if (value > 0 && value <= 32) {
+            auto name = SDL_GetGamepadStringForButton((LNG_GamepadButton)(value-1));
+            if (name) return name;
+        }
+    }
     if (token == "wheel:up") return "Wheel up";
     if (token == "wheel:down") return "Wheel down";
     if (token.compare(0, 6, "mouse:") == 0) {
@@ -14828,7 +14859,7 @@ static std::string mod_binding_label(const std::string& token) {
 }
 
 static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
-                                    char* next, size_t next_size) {
+                                    char* next, size_t next_size, bool gamepad=false) {
     auto& capture = s_mod_binding_capture;
     const int frame = ImGui::GetFrameCount();
     if (capture.owner && (frame - capture.last_frame > 1 || !SDL_GetKeyboardFocus())) capture = {};
@@ -14852,15 +14883,17 @@ static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
         }
     }
     ImGui::TextUnformatted(option.label);
-    ImGui::SameLine(px(260));
+    if (!gamepad) ImGui::SameLine(px(260));
+    const float cell=gamepad ? std::max(px(65),std::min(px(155),
+        (ImGui::GetContentRegionAvail().x-px(80))/3)) : px(120);
     for (int i = 0; i < 3; ++i) {
         ImGui::PushID(i);
         if (i) ImGui::SameLine();
         const bool waiting = capture.owner == id && capture.slot == i;
         const std::string label = waiting ? "Press..." : mod_binding_label(tokens[i]);
-        if (ImGui::Button(label.c_str(), ImVec2(px(120), 0))) {
+        if (ImGui::Button(label.c_str(), ImVec2(cell, 0))) {
             capture = {}; capture.owner = id; capture.slot = i;
-            capture.wheel = option.allow_wheel != 0; capture.last_frame = frame;
+            capture.gamepad = gamepad; capture.wheel = option.allow_wheel != 0; capture.last_frame = frame;
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s\nClick to rebind; right-click to clear. Escape cancels.%s",
@@ -14885,6 +14918,48 @@ static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
         std::snprintf(next, next_size, "%s", saved.c_str());
     }
     return changed;
+}
+
+static void draw_camera_zoom(LauncherModel* m, bool enabled) {
+    using namespace camera_zoom;
+    ImGui::PushID("camera-zoom");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Camera");
+    ImGui::BeginDisabled(!enabled);
+    ImGui::TextUnformatted("Zoom level");
+    ImGui::SameLine(px(150));
+    if (ImGui::Button("-##zoom")) change(-1, false);
+    ImGui::SameLine(); ImGui::Text("%d%%", percent()); ImGui::SameLine();
+    if (ImGui::Button("+##zoom")) change(1, false);
+    ImGui::SameLine();
+    if (ImGui::Button("Reset zoom")) change(0, false);
+    bool edited = ImGui::Checkbox("Remember zoom", &cam.remember);
+    edited |= ImGui::Checkbox("Invert zoom controls", &cam.invert);
+    edited |= ImGui::Checkbox("Show zoom indicator", &cam.indicator);
+    ImGui::TextWrapped("Scroll up to zoom in. Invert to use scroll up for a wider view.");
+    if (ImGui::CollapsingHeader("Edit bindings")) {
+        const char* labels[] = {"Zoom in", "Zoom out", "Reset zoom"};
+        for (int i=0;i<3;++i) {
+            ImGui::PushID(i);
+            RecompLauncherCModOption o{};
+            std::snprintf(o.label,sizeof o.label,"%s",labels[i]);
+            std::snprintf(o.value,sizeof o.value,"%s",cam.bind[i].c_str());
+            std::snprintf(o.default_value,sizeof o.default_value,"%s",defaults[i]);
+            o.allow_wheel=1;
+            char value[160]{};
+            if (draw_mod_binding_option(o,value,sizeof value,true)) {
+                cam.bind[i]=value;
+                edited=true;
+            }
+            ImGui::PopID();
+        }
+    }
+    resolve(m->s);
+    if (cam.conflict) ImGui::TextWrapped("A binding is already in use. It is inactive here until reassigned.");
+    if (edited) save();
+    if (cam.failed) ImGui::TextWrapped("Camera settings could not be saved.");
+    ImGui::EndDisabled();
+    ImGui::PopID();
 }
 
 static bool draw_mod_integer_option(const RecompLauncherCModOption& option,
@@ -15836,6 +15911,10 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
             }
 
             draw_input_display(m,feature);
+            if (camera_zoom::matches(feature.id)) {
+                camera_pixel_scale(mods);
+                draw_camera_zoom(m, feature.enabled);
+            }
 
             // The list-row checkbox is the single enable/disable control.
             // The detail pane owns configuration values only.
@@ -18888,6 +18967,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     s_mod_binding_capture = {};
+    camera_zoom::resolve(m->s);
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     /* Gamepad nav is enabled only once a real pad event has arrived -- see the

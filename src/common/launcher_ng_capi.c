@@ -233,6 +233,8 @@ static int run_launcher(SDL_Window* borrowed_window,
         launcher_settings_load(io, game);
     LauncherModel model;
     launcher_model_init(&model, io, game, initial_rom);
+    extern void recomp_camera_begin(const RecompLauncherCGameInfo*);
+    recomp_camera_begin(game);
     model.settings_saved_on_exit = launcher_settings_supported(game) != 0;
     launcher_binds_load(&model, game ? game->config_path : NULL,
                                 game ? game->keybinds_path : NULL);
@@ -244,6 +246,8 @@ static int run_launcher(SDL_Window* borrowed_window,
 
     launcher_backend_set_assets_directory(assets_dir);   /* contract: launcher_assets_dir.h */
     LngAction act = launcher_backend_run(&plat, &model, &theme);
+    extern void recomp_camera_resolve(const RecompLauncherCSettings*);
+    recomp_camera_resolve(&model.s);
     launcher_backend_set_assets_directory(NULL);
 
     /* A close/scripted quit may arrive during import. Keep the borrowed host
