@@ -25,6 +25,7 @@ typedef struct LauncherPad {
     int      has_gyro;  // bool: angular-rate sensor opened and enabled
     float    gyro_z;    // radians/second around the controller face normal
     char     identity[65]; // model + OS path/serial hash; empty if unavailable
+    int      is_wheel;  // racing wheel: consoles may offer their own defaults
 } LauncherPad;
 
 /* Exact live choices win. A saved physical identity must have one match;
@@ -63,6 +64,10 @@ void launcher_input_identity(char out[65],const char* guid,const char* path,cons
 // count. `enable_gyro` is a game/build capability: when 0, sensors are neither
 // enabled nor read and the gyro fields remain zero.
 int launcher_input_poll(LauncherPad* out, int max, int enable_gyro);
+
+// What the player must do before a connected racing wheel can be used, or NULL.
+// Updated by launcher_input_poll().
+const char* launcher_input_wheel_advice(void);
 
 // 1 if every button is up and every axis is near rest on the open pad with
 // this SDL instance id. Used by bind capture to wait for a full release before

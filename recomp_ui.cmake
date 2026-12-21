@@ -316,6 +316,14 @@ function(recomp_target_launcher_ui TGT)
     find_package(Threads REQUIRED)
     target_link_libraries(${TGT} PRIVATE Threads::Threads)
 
+    # Engines that pin recomp-input-core share its racing wheel mapping with
+    # the launcher. Resolved at generate time: the engine may add the core after
+    # this call, and hosts without it keep the gamepad-only list.
+    target_link_libraries(${TGT} PRIVATE
+        $<$<TARGET_EXISTS:recomp_input_core>:recomp_input_core>)
+    target_compile_definitions(${TGT} PRIVATE
+        $<$<TARGET_EXISTS:recomp_input_core>:RUI_HAVE_INPUT_CORE=1>)
+
     # OpenGL: the ImGui GL3 backend + launcher_gl.c need the system GL library.
     # Link it here so a host gets it from this ONE call (self-contained) rather
     # than having to remember to link OpenGL itself — mirrors the standalone

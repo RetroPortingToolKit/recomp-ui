@@ -389,6 +389,9 @@ static void reload_player_display(LauncherModel* m, int player) {
             rui_pad_binds_label(&kRuiGbaPadSpec,gba_input_ini_path(),m->s.player_gamepad_guid[0],b+RUI_GBA_PAD_ACTIONS,
                                m->pad_binds_alt[0][b],sizeof(m->pad_binds_alt[0][b]));
         }
+        /* The game reads this device's deadzone from input.ini, so show that. */
+        if(m->s.player_src[0]==2 && m->s.player_gamepad_guid[0][0])
+            m->s.deadzone[0]=rui_pad_binds_deadzone(&kRuiGbaPadSpec,gba_input_ini_path(),m->s.player_gamepad_guid[0]);
     }
     if (is_snes_profile(m)) {
         char controls[LNG_SNES_PAD_BUTTON_COUNT][48];
@@ -1819,6 +1822,13 @@ int launcher_binds_psx_known_at(int index, char* guid, int guid_cap,
 int launcher_binds_psx_name_is_custom(const char* guid) {
     if (!guid || !guid[0]) return 0;
     return rui_psx_pad_binds_name_is_custom(psx_input_ini_path(), guid);
+}
+
+void launcher_binds_save_deadzone(LauncherModel* m, int player) {
+    if(!m || !is_gba_profile(m) || player!=1 || m->s.player_src[0]!=2 ||
+       !m->s.player_gamepad_guid[0][0])return;
+    rui_pad_binds_remember(&kRuiGbaPadSpec,gba_input_ini_path(),m->s.player_gamepad_guid[0],
+                           m->player_pad_name[0],m->s.deadzone[0]);
 }
 
 void launcher_binds_reset_player(LauncherModel* m, int player) {
