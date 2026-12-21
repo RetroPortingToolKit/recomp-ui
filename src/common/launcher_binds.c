@@ -929,7 +929,8 @@ void launcher_binds_load(LauncherModel* m, const char* config_path_in, const cha
     } else if (is_gb_profile(m)) {
         rui_gb_binds_init(gb_binds_file_path());   // load/generate keybinds.ini [controls] (gb-recompiled format)
     } else {
-        recompui_keybinds_init(NULL);              // load/generate keybinds.ini (exe-anchored)
+        // keybinds.ini next to g_launcher_keybinds_path when the host sets it (portable builds: config/), else cwd
+        recompui_keybinds_init(g_launcher_keybinds_path);
     }
 loaded:
     launcher_binds_refresh(m);
