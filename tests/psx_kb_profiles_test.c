@@ -384,11 +384,11 @@ static void test_folder(void) {
     set_env(RUI_KBP_ENV_LAUNCHER_DATA, g_dir);
     snprintf(want, sizeof(want), "%s" SEP "psx", g_dir);
     expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
-           "the root variable wins over RecompLauncher's data folder");
+           "the root variable wins over a data folder");
     set_env(RUI_KBP_ENV_ROOT, "");
     snprintf(want, sizeof(want), "%s" SEP "keyboard-profiles" SEP "psx", g_dir);
     expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
-           "under RecompLauncher <data>/keyboard-profiles/<id>, not the settings folder");
+           "with a data folder <data>/keyboard-profiles/<id>, not the settings folder");
     snprintf(want, sizeof(want), "%s" SEP "keyboard-profiles" SEP "ps2", g_dir);
     expect(rui_kbp_dir(rui_psx_kb_adapter("ps2"), dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
            "one folder per console there too");
@@ -430,6 +430,123 @@ static void test_folder(void) {
            "a system that names no settings folder has no profile folder");
     expect_int(rui_kbp_save_as(PSXA, "", "Nowhere", g_keys, 0, 0), RUI_KBP_IO,
                "and save as says it could not write");
+}
+
+/* ---- a run's data folder: opt-in, checked, and the old profiles stay ----- */
+
+/* The whole small file as a string; its length. */
+static int read_text(const char* path, char* out, int cap) {
+    FILE* f = fopen(path, "rb");
+    out[0] = '\0';
+    if (!f) return 0;
+    const int n = (int)fread(out, 1, (size_t)cap - 1, f);
+    fclose(f);
+    out[n] = '\0';
+    return n;
+}
+
+static void test_data_folder(const char* scratch) {
+#ifdef _WIN32
+    const char* settings_var = "APPDATA";
+    const char* under = SEP "psxrecomp" SEP "keyboard-profiles";
+#elif defined(__APPLE__)
+    const char* settings_var = "HOME";
+    const char* under = "/Library/Application Support/psxrecomp/keyboard-profiles";
+#else
+    const char* settings_var = "XDG_CONFIG_HOME";
+    const char* under = "/psxrecomp/keyboard-profiles";
+#endif
+    char usual[1200], data[1200], dir[1024], got[1024], want[1400], path[1500], before[4096], after[4096];
+    Names names;
+    snprintf(usual, sizeof(usual), "%s%s", g_dir, under);
+    /* An existing folder: the profile folder itself, made by the first save. */
+    snprintf(data, sizeof(data), "%s", g_dir);
+    snprintf(want, sizeof(want), "%s" SEP "keyboard-profiles" SEP "psx", data);
+    set_env("PSXRECOMP_KEYBOARD_PROFILES_DIR", "");
+    set_env(RUI_KBP_ENV_ROOT, "");
+    set_env(RUI_KBP_ENV_DATA, "");
+    set_env(RUI_KBP_ENV_LAUNCHER_DATA, "");
+    set_env(settings_var, g_dir);
+
+    /* Nothing named: the usual folder and nothing beside it. */
+    expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, usual),
+           "no variable: the settings folder");
+    expect(rui_kbp_usual_dir(PSXA, got, (int)sizeof(got)) == 0 && !got[0],
+           "and there is no second folder");
+
+    /* Unusable values change nothing. */
+    {
+        char file[1200], missing[1200];
+        snprintf(missing, sizeof(missing), "%s" SEP "not-there", g_dir);
+        snprintf(file, sizeof(file), "%s" SEP "a-file", g_dir);
+        write_text(file, "x");
+        const char* bad[] = { "relative", "." SEP "relative", missing, file };
+        for (int i = 0; i < 4; ++i) {
+            set_env(RUI_KBP_ENV_DATA, bad[i]);
+            set_env(RUI_KBP_ENV_LAUNCHER_DATA, bad[i]);
+            expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, usual), bad[i]);
+        }
+        expect(!exists(missing), "a missing folder is not made");
+        remove(file);
+        /* An unusable first variable leaves the word to the second. */
+        set_env(RUI_KBP_ENV_LAUNCHER_DATA, data);
+        expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
+               "RECOMPLAUNCHER_DATA is read when RECOMP_DATA_DIR is no usable folder");
+    }
+    /* RECOMP_DATA_DIR first: the scratch folder above g_dir as the other one. */
+    set_env(RUI_KBP_ENV_LAUNCHER_DATA, scratch);
+    set_env(RUI_KBP_ENV_DATA, data);
+    expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, want),
+           "RECOMP_DATA_DIR wins over RECOMPLAUNCHER_DATA");
+    expect(rui_kbp_usual_dir(PSXA, got, (int)sizeof(got)) == 1 && !strcmp(got, usual),
+           "and the settings folder is the one read as well");
+
+    /* Profiles made before, in the usual folder. */
+    expect_int(load("Default", 0), RUI_KBP_OK, "Player 1 on Default");
+    rui_psx_binds_set(g_keys, 0, B_UP, KEY_W);
+    expect_int(rui_kbp_save_as(PSXA, usual, "Old", g_keys, 0, 0), RUI_KBP_OK, "a profile from before");
+    expect_int(rui_kbp_save_as(PSXA, usual, "Both", g_keys, 0, 0), RUI_KBP_OK, "and another");
+    snprintf(path, sizeof(path), "%s" SEP "Old.ini", usual);
+    const int length = read_text(path, before, (int)sizeof(before));
+    expect(length > 0, "the old file reads");
+    expect_int(rui_kbp_list(dir, names, NAMES), 1, "without rui_kbp_also_read only Default");
+    rui_kbp_also_read(dir, usual);
+    expect_int(rui_kbp_list(dir, names, NAMES), 3, "with it the old ones are listed");
+    expect(!strcmp(names[1], "Both") && !strcmp(names[2], "Old"), "in alphabetical order");
+    expect_int(load("Default", 0), RUI_KBP_OK, "Default again");
+    expect_int(rui_kbp_load(PSXA, dir, "old", g_keys, 0), RUI_KBP_OK, "an old profile loads");
+    expect_int(key(0, B_UP), KEY_W, "with its keys");
+    expect(rui_kbp_in_use(PSXA, dir, g_keys, 0, got, (int)sizeof(got)) == 1 && !strcmp(got, "Both"),
+           "and is named as the keys in use (the first that holds them)");
+
+    /* They are read, never changed. */
+    expect_int(rui_kbp_delete(dir, "Old"), RUI_KBP_SHARED, "delete leaves it alone");
+    expect_int(rui_kbp_rename(dir, "Old", "New"), RUI_KBP_SHARED, "rename too");
+    rui_psx_binds_set(g_keys, 0, B_UP, KEY_A);
+    expect_int(rui_kbp_save_as(PSXA, dir, "old", g_keys, 0, 0), RUI_KBP_EXISTS, "its name is taken");
+    expect_int(rui_kbp_save_as(PSXA, dir, "Old", g_keys, 0, 1), RUI_KBP_OK, "replacing it saves");
+    snprintf(want, sizeof(want), "%s" SEP "Old.ini", dir);
+    expect(exists(want), "in the data folder");
+    expect(read_text(path, after, (int)sizeof(after)) == length && !strcmp(before, after),
+           "and the old file is byte for byte what it was");
+    expect_int(rui_kbp_list(dir, names, NAMES), 3, "one name, listed once");
+    expect_int(load("Default", 0), RUI_KBP_OK, "Default again");
+    expect_int(rui_kbp_load(PSXA, dir, "Old", g_keys, 0), RUI_KBP_OK, "the data folder's own is loaded");
+    expect_int(key(0, B_UP), KEY_A, "with the new keys");
+    expect_int(rui_kbp_delete(dir, "Old"), RUI_KBP_OK, "its own can be deleted");
+    expect_int(rui_kbp_load(PSXA, dir, "Old", g_keys, 0), RUI_KBP_OK, "then the old one is back");
+    expect_int(key(0, B_UP), KEY_W, "with the old keys");
+
+    /* Not opted in again: the usual folder as it was. */
+    set_env(RUI_KBP_ENV_DATA, "");
+    set_env(RUI_KBP_ENV_LAUNCHER_DATA, "");
+    rui_kbp_also_read(NULL, NULL);
+    expect(rui_kbp_dir(PSXA, dir, (int)sizeof(dir)) == 1 && !strcmp(dir, usual), "back in the usual folder");
+    expect_int(rui_kbp_list(dir, names, NAMES), 3, "with both profiles");
+    expect_int(rui_kbp_delete(dir, "Old"), RUI_KBP_OK, "which are its own to delete");
+    expect_int(rui_kbp_delete(dir, "Both"), RUI_KBP_OK, "both");
+    expect_int(load("Default", 0), RUI_KBP_OK, "Default at the end");
+    set_env(settings_var, "");
 }
 
 /* ---- Default is what Reset puts there, host-supplied or built in --------- */
@@ -692,6 +809,7 @@ int main(int argc, char** argv) {
     test_names();
     test_a_file_put_into_the_folder();
     test_folder();
+    test_data_folder(argv[1]);
     set_env("PSXRECOMP_KEYBOARD_PROFILES_DIR", g_dir);
     test_host_defaults();
     test_atomic_write();

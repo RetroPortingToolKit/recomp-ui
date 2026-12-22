@@ -1659,7 +1659,12 @@ const char* launcher_binds_kb_profiles_dir(const LauncherModel* m) {
     const char* path = NULL;
     const RuiKbAdapter* a = kb_adapter(m, &path);
     dir[0] = '\0';
-    if (a) rui_kbp_dir(a, dir, (int)sizeof(dir));
+    if (a) {
+        char usual[1024];
+        rui_kbp_dir(a, dir, (int)sizeof(dir));
+        rui_kbp_usual_dir(a, usual, (int)sizeof(usual));
+        rui_kbp_also_read(dir, usual);   /* profiles made before stay in the list */
+    }
     return dir;
 }
 

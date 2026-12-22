@@ -8296,6 +8296,9 @@ static void kb_profile_note(int result, const char* done, const char* name) {
         std::snprintf(row.note, sizeof(row.note), "A profile of that name exists."); break;
     case RUI_KBP_NOT_FOUND:
         std::snprintf(row.note, sizeof(row.note), "That profile is no longer in the folder."); break;
+    case RUI_KBP_SHARED:
+        std::snprintf(row.note, sizeof(row.note),
+                      "Shared with your other games. It is not changed from here."); break;
     case RUI_KBP_NOT_A_PROFILE:
         std::snprintf(row.note, sizeof(row.note), "That file holds no keys; keys unchanged."); break;
     default:

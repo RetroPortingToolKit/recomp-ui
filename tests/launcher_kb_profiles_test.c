@@ -216,6 +216,51 @@ int main(int argc, char** argv) {
     remove(keys);
     set_env("PSXRECOMP_KEYBOARD_PROFILES_DIR", "");
 
+    /* A run with its own data folder: the page lists the profile made before
+     * and saves the next one in the data folder. */
+    {
+#ifdef _WIN32
+        const char* settings_var = "APPDATA";
+        const char* under = SEP "psxrecomp" SEP "keyboard-profiles";
+#elif defined(__APPLE__)
+        const char* settings_var = "HOME";
+        const char* under = "/Library/Application Support/psxrecomp/keyboard-profiles";
+#else
+        const char* settings_var = "XDG_CONFIG_HOME";
+        const char* under = "/psxrecomp/keyboard-profiles";
+#endif
+        char usual[1000], own[1000];
+        snprintf(usual, sizeof(usual), "%s%s", g_scratch, under);
+        snprintf(own, sizeof(own), "%s" SEP "keyboard-profiles" SEP "psx", g_scratch);
+        remove(file_in(usual, "Mine"));
+        remove(file_in(own, "Yours"));
+        set_env(RUI_KBP_ENV_ROOT, "");
+        set_env(settings_var, g_scratch);
+        start("psx", keys, 0);
+        launcher_binds_set_button_slot(&m, 1, B_UP, 0, KEY_W);
+        expect(launcher_binds_kb_profile_save_as(&m, 1, "Mine", 0) == RUI_KBP_OK &&
+               exists(file_in(usual, "Mine")), "no data folder: saved in the settings folder");
+        set_env(RUI_KBP_ENV_DATA, g_scratch);
+        expect(!strcmp(launcher_binds_kb_profiles_dir(&m), own), "RECOMP_DATA_DIR names the folder");
+        expect(launcher_binds_kb_profile_list(&m, names, 8) == 2 && !strcmp(names[1], "Mine"),
+               "the profile made before is still listed");
+        expect(launcher_binds_kb_profile_load(&m, 1, "Mine") == RUI_KBP_OK, "and loads");
+        expect(launcher_binds_kb_profile_delete(&m, "Mine") == RUI_KBP_SHARED &&
+               exists(file_in(usual, "Mine")), "and is not deleted from there");
+        expect(launcher_binds_kb_profile_save_as(&m, 1, "Yours", 0) == RUI_KBP_OK &&
+               exists(file_in(own, "Yours")) && !exists(file_in(usual, "Yours")),
+               "a new one goes in the data folder only");
+        expect(launcher_binds_kb_profile_delete(&m, "Yours") == RUI_KBP_OK, "delete it");
+        set_env(RUI_KBP_ENV_DATA, "");
+        expect(launcher_binds_kb_profile_list(&m, names, 8) == 2 && !strcmp(names[1], "Mine"),
+               "without the variable the settings folder is as it was");
+        expect(launcher_binds_kb_profile_delete(&m, "Mine") == RUI_KBP_OK, "and Mine can go");
+        launcher_binds_reset_player(&m, 1);
+        remove(keys);
+        set_env(settings_var, "");
+        set_env(RUI_KBP_ENV_ROOT, g_root);
+    }
+
     /* A host that keeps the bindings in its own settings has no profiles: the
      * keys are not in a store the launcher reads. */
     snprintf(keys, sizeof(keys), "%s" SEP "owned-keys.ini", argv[1]);

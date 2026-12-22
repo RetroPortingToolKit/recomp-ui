@@ -25,13 +25,16 @@
 //      naming the folder itself;
 //   2. RECOMP_UI_KEYBOARD_PROFILES_DIR, naming a root; the folder is
 //      <root>/<console id>;
-//   3. RECOMPLAUNCHER_DATA, set by RecompLauncher to the game's own data
-//      folder: <data>/keyboard-profiles/<console id>. Under the launcher a
-//      game writes only in its install folder and that one, which the
-//      launcher moves, backs up and removes with the game;
+//   3. RECOMP_DATA_DIR, or RECOMPLAUNCHER_DATA which one external launcher
+//      sets: the folder a run was told to keep its files in, for
+//      <data>/keyboard-profiles/<console id>. Used only when it is absolute,
+//      already exists and can be written; otherwise 4 holds, as it does when
+//      neither is set;
 //   4. <settings folder>/recomp-ui/keyboard-profiles/<console id>, or the
 //      adapter's `legacy_subdir` under the settings folder when it has one
 //      (PSX: psxrecomp/keyboard-profiles, where its first release saved).
+// With 3 the profiles of 4 stay in the list and still load (rui_kbp_usual_dir,
+// rui_kbp_also_read). They are not moved, changed or deleted.
 // The settings folder is %APPDATA% on Windows, ~/Library/Application Support
 // on macOS, $XDG_CONFIG_HOME or ~/.config elsewhere.
 //
@@ -50,7 +53,8 @@ extern "C" {
 #define RUI_KBP_MAX_BUTTONS 32
 #define RUI_KBP_MAX_SLOTS   2
 #define RUI_KBP_ENV_ROOT    "RECOMP_UI_KEYBOARD_PROFILES_DIR"
-#define RUI_KBP_ENV_LAUNCHER_DATA "RECOMPLAUNCHER_DATA"
+#define RUI_KBP_ENV_DATA    "RECOMP_DATA_DIR"
+#define RUI_KBP_ENV_LAUNCHER_DATA "RECOMPLAUNCHER_DATA"   /* read after it */
 
 typedef enum RuiKbpResult {
     RUI_KBP_OK = 0,
@@ -59,7 +63,8 @@ typedef enum RuiKbpResult {
     RUI_KBP_EXISTS,         // a profile of that name is there already
     RUI_KBP_NOT_FOUND,      // no profile of that name
     RUI_KBP_NOT_A_PROFILE,  // the file holds no keyboard map; keys unchanged
-    RUI_KBP_IO              // the folder or the file could not be written
+    RUI_KBP_IO,             // the folder or the file could not be written
+    RUI_KBP_SHARED          // a profile of the usual folder: read, not changed
 } RuiKbpResult;
 
 // What a console's keyboard store has to offer. Keys are SDL scancodes as int,
@@ -96,6 +101,16 @@ struct RuiKbAdapter {
 // first profile saved. Returns 0, and an empty string, when the system names
 // no such folder.
 int rui_kbp_dir(const RuiKbAdapter* a, char* out, int cap);
+
+// The folder the profiles were in before a data folder was named (4 above).
+// Returns 0, and an empty string, unless rui_kbp_dir answers with 3.
+int rui_kbp_usual_dir(const RuiKbAdapter* a, char* out, int cap);
+
+// From now on `dir` also lists and loads the profiles of `usual`; one of its
+// own wins over one of the same name there. Saving writes in `dir`; renaming
+// or deleting a profile that only `usual` has answers SHARED and leaves the
+// file alone. NULL or "" for `usual` ends it. One pair at a time.
+void rui_kbp_also_read(const char* dir, const char* usual);
 
 // OK, BAD_NAME, or PROTECTED for "Default".
 int rui_kbp_check_name(const char* name);
