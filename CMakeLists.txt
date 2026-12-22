@@ -645,6 +645,27 @@ if(BUILD_TESTING)
         NAME recomp-ui-launcher-cycle-labels
         COMMAND $<TARGET_FILE:recomp-ui-launcher-cycle-labels-test>)
 
+    add_executable(recomp-ui-launcher-peripherals-test
+        tests/launcher_peripherals_test.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-peripherals-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-peripherals-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(NAME recomp-ui-launcher-peripherals
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-peripherals-test>)
+
+    add_executable(recomp-ui-launcher-dlc-import-test
+        tests/launcher_dlc_import_test.cpp src/common/launcher_model.c
+        src/common/crc32.c src/common/sha1.c src/common/sha256.c
+        src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-dlc-import-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-dlc-import-test PRIVATE Threads::Threads)
+    add_test(NAME recomp-ui-launcher-dlc-import
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-dlc-import-test>
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_dlc_import_test.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/common/launcher_model.c")
+
     add_executable(recomp-ui-launcher-presets-test
         tests/launcher_presets_test.c
         src/common/crc32.c
@@ -1047,6 +1068,11 @@ if(BUILD_TESTING)
         NAME recomp-ui-nds-profile
         COMMAND $<TARGET_FILE:recomp-ui-nds-profile-test>)
 
+    add_executable(recomp-ui-wii-profile-test tests/wii_profile_test.c)
+    target_include_directories(recomp-ui-wii-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-wii-profile
+        COMMAND $<TARGET_FILE:recomp-ui-wii-profile-test>)
+
     add_executable(recomp-ui-gb-profile-test tests/gb_profile_test.c)
     target_include_directories(recomp-ui-gb-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-gb-profile COMMAND $<TARGET_FILE:recomp-ui-gb-profile-test>)
@@ -1078,6 +1104,15 @@ if(BUILD_TESTING)
                      "${CMAKE_CURRENT_BINARY_DIR}/pad-binds-clear-input.ini")
     set_tests_properties(recomp-ui-pad-binds-clear PROPERTIES ENVIRONMENT
         "SDL_JOYSTICK_HIDAPI=0;SDL_JOYSTICK_RAWINPUT=0;SDL_JOYSTICK_WGI=0;SDL_XINPUT_ENABLED=0;SDL_DIRECTINPUT_ENABLED=0")
+
+    add_executable(recomp-ui-pad-binds-wheel-test
+        tests/pad_binds_wheel_test.c src/common/pad_binds.c)
+    target_include_directories(recomp-ui-pad-binds-wheel-test PRIVATE src src/common)
+    target_compile_definitions(recomp-ui-pad-binds-wheel-test PRIVATE ${RUI_SDL_DEFS})
+    target_link_libraries(recomp-ui-pad-binds-wheel-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(NAME recomp-ui-pad-binds-wheel
+             COMMAND $<TARGET_FILE:recomp-ui-pad-binds-wheel-test>
+                     "${CMAKE_CURRENT_BINARY_DIR}/pad-binds-wheel-input.ini")
 
     add_executable(recomp-ui-assist-pad-capture-test
         tests/launcher_assist_pad_capture_test.c

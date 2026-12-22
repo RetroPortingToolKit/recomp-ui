@@ -31,6 +31,7 @@
 #include "launcher_quick_mods.h"
 #include "launcher_debug.h"
 #include "launcher_binds.h"
+#include "pad_binds.h"
 #include "mouse_bindings.h"
 #include "launcher_udp_port.h"
 #include "launcher_panels.h"
@@ -4846,6 +4847,17 @@ static const char* player_source_label(LauncherModel* m, int p) {
     return (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p)));
 }
 
+/* A connected wheel that cannot steer yet is not in the list; say what to do. */
+static void draw_wheel_advice() {
+    const char* advice = launcher_input_wheel_advice();
+    if (!advice) return;
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(300));
+    ImGui::TextUnformatted(ui_text("Racing wheel found, but not ready:"));
+    ImGui::TextUnformatted(ui_text(advice));
+    ImGui::PopTextWrapPos();
+}
+
 void draw_source_selectables(LauncherModel* m, int p) {
     if (offers_replay_input(m, p)) {
         const bool selected = m->replay_input_path[0] != 0;
@@ -4931,6 +4943,7 @@ void draw_source_selectables(LauncherModel* m, int p) {
             ImGui::Selectable(ui_text("(no gamepad connected)"));
             ImGui::EndDisabled();
         }
+        draw_wheel_advice();
         return;
     }
 
@@ -5089,6 +5102,7 @@ void draw_source_selectables(LauncherModel* m, int p) {
         ImGui::Selectable(ui_text("(no gamepad connected)"));
         ImGui::EndDisabled();
     }
+    draw_wheel_advice();
 }
 
 /* Local lobby seat for the pad card label. Membership is read-only;
@@ -5266,6 +5280,8 @@ static void player_deadzone_slider(LauncherModel* m, int p, float width) {
     if (ImGui::SliderInt("##dz", &dz, 0, dz > 50 ? 100 : 50, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp))
         launcher_model_set_deadzone(m, p, dz);
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        launcher_binds_save_deadzone(m, p + 1);
 }
 
 // The controller card of a tabbed dashboard (ControllerSpec.player_tabs). It
@@ -19296,6 +19312,12 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         if (!provider_job_pending()) {
             g_pad_count = launcher_input_poll(
                 g_pads, LNG_MAX_PADS, m->has_gyro_controls ? 1 : 0);
+            // A wheel seen for the first time changes which defaults apply.
+            bool new_wheel = false;
+            for (int i = 0; i < g_pad_count; ++i)
+                if (g_pads[i].is_wheel && rui_pad_binds_note_wheel(g_pads[i].guid))
+                    new_wheel = true;
+            if (new_wheel) launcher_binds_refresh(m);
             const SystemProfile* physical_profile=(const SystemProfile*)m->profile;
             if(physical_profile && physical_profile->id &&
                (!strcmp(physical_profile->id,"wii") || !strcmp(physical_profile->id,"gamecube")))

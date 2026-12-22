@@ -62,7 +62,17 @@ typedef struct RuiPadSpec {
     // order, where the d-pad starts at index 4 — an offset, not a reordering:
     // that identity order is what n64_binds.c and the host both address by.
     int cardinal_first;
+    // Defaults for a racing wheel (same order and count as `defaults`), used
+    // for GUIDs reported through rui_pad_binds_note_wheel(). NULL: the console
+    // has no wheel layout and a wheel starts on the gamepad defaults.
+    const char* const* wheel_defaults;
+    int wheel_deadzone_pct;
 } RuiPadSpec;
+
+#define RUI_PAD_BINDS_HAS_WHEEL 1
+// Tell every store that `guid` is a racing wheel. Only affects defaults: saved
+// binds are never changed and nothing is written. Returns 1 the first time.
+int rui_pad_binds_note_wheel(const char* guid);
 
 // Load `path` (or seed defaults). Forces a re-read even if already loaded.
 void rui_pad_binds_init(const RuiPadSpec* spec, const char* path);

@@ -67,6 +67,35 @@ static void copy_str(char* d, size_t cap, const char* s) {
     d[n] = 0;
 }
 
+static char s_wheels[RUI_PAD_MAX_KNOWN][RUI_PAD_GUID_CAP];
+
+static int is_wheel(const char* guid) {
+    if (!guid || !guid[0]) return 0;
+    for (int i = 0; i < RUI_PAD_MAX_KNOWN; ++i)
+        if (!strcmp(s_wheels[i], guid)) return 1;
+    return 0;
+}
+
+int rui_pad_binds_note_wheel(const char* guid) {
+    if (!guid || !guid[0] || strlen(guid) >= RUI_PAD_GUID_CAP || is_wheel(guid))
+        return 0;
+    for (int i = 0; i < RUI_PAD_MAX_KNOWN; ++i) {
+        if (s_wheels[i][0]) continue;
+        copy_str(s_wheels[i], sizeof(s_wheels[i]), guid);
+        return 1;
+    }
+    return 0;
+}
+
+static int uses_wheel_defaults(const RuiPadSpec* spec, const char* guid) {
+    return spec->wheel_defaults && is_wheel(guid);
+}
+
+static int default_deadzone(const RuiPadSpec* spec, const char* guid) {
+    return uses_wheel_defaults(spec, guid) ? spec->wheel_deadzone_pct
+                                           : spec->default_deadzone_pct;
+}
+
 static void seed_defaults_into(const RuiPadSpec* spec,
                                char dest[][RUI_PAD_SRC_CAP]) {
     for (int b = 0; b < spec_count(spec); ++b)
@@ -99,12 +128,14 @@ static PadGuidMap* alloc_map(PadStore* st, const char* guid) {
         if (st->maps[i].used) continue;
         memset(&st->maps[i], 0, sizeof(st->maps[i]));
         st->maps[i].used = 1;
-        st->maps[i].deadzone_pct = st->spec->default_deadzone_pct;
+        st->maps[i].deadzone_pct = default_deadzone(st->spec, guid);
         copy_str(st->maps[i].guid, sizeof(st->maps[i].guid), guid);
         /* Global sources were seeded at load time. Empty entries are
          * explicit clears, so inherit them just like a nonempty mapping. */
         for (int b = 0; b < spec_count(st->spec); ++b)
-            copy_str(st->maps[i].src[b], RUI_PAD_SRC_CAP, st->global[b]);
+            copy_str(st->maps[i].src[b], RUI_PAD_SRC_CAP,
+                     uses_wheel_defaults(st->spec, guid)
+                         ? st->spec->wheel_defaults[b] : st->global[b]);
         return &st->maps[i];
     }
     return NULL;
@@ -445,7 +476,7 @@ void rui_pad_binds_save_profile(const RuiPadSpec* spec, const char* path,
         copy_str(m->name, sizeof(m->name), name);
     m->name_custom = name_custom ? 1 : 0;
     m->deadzone_pct = clamp_dz(deadzone_pct >= 0 ? deadzone_pct
-                                                 : spec->default_deadzone_pct);
+                                                 : default_deadzone(spec, guid));
     write_ini(st, st->path);
 }
 
@@ -485,6 +516,7 @@ void rui_pad_binds_label(const RuiPadSpec* spec, const char* path,
     if (guid && guid[0]) {
         PadGuidMap* m = find_map(st, guid);
         if (m) src = m->src[b];
+        else if (uses_wheel_defaults(spec, guid)) src = spec->wheel_defaults[b];
     }
     if (!src || !src[0]) copy_str(out, (size_t)cap, "(unbound)");
     else copy_str(out, (size_t)cap, src);
@@ -508,7 +540,12 @@ void rui_pad_binds_reset(const RuiPadSpec* spec, const char* path,
     if (!st || !guid || !guid[0]) return;
     PadGuidMap* m = alloc_map(st, guid);
     if (!m) return;
-    seed_defaults_into(spec, m->src);
+    if (uses_wheel_defaults(spec, guid)) {
+        for (int b = 0; b < spec_count(spec); ++b)
+            copy_str(m->src[b], RUI_PAD_SRC_CAP, spec->wheel_defaults[b]);
+    } else {
+        seed_defaults_into(spec, m->src);
+    }
     write_ini(st, st->path);
 }
 
@@ -572,7 +609,7 @@ int rui_pad_binds_deadzone(const RuiPadSpec* spec, const char* path,
                            const char* guid) {
     PadStore* st = ensure_init(spec, path);
     PadGuidMap* m = find_map(st, guid);
-    if (!m) return spec->default_deadzone_pct;
+    if (!m) return default_deadzone(spec, guid);
     return clamp_dz(m->deadzone_pct);
 }
 
