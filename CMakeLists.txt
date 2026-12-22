@@ -1105,6 +1105,15 @@ if(BUILD_TESTING)
     set_tests_properties(recomp-ui-pad-binds-clear PROPERTIES ENVIRONMENT
         "SDL_JOYSTICK_HIDAPI=0;SDL_JOYSTICK_RAWINPUT=0;SDL_JOYSTICK_WGI=0;SDL_XINPUT_ENABLED=0;SDL_DIRECTINPUT_ENABLED=0")
 
+    add_executable(recomp-ui-pad-binds-wheel-test
+        tests/pad_binds_wheel_test.c src/common/pad_binds.c)
+    target_include_directories(recomp-ui-pad-binds-wheel-test PRIVATE src src/common)
+    target_compile_definitions(recomp-ui-pad-binds-wheel-test PRIVATE ${RUI_SDL_DEFS})
+    target_link_libraries(recomp-ui-pad-binds-wheel-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(NAME recomp-ui-pad-binds-wheel
+             COMMAND $<TARGET_FILE:recomp-ui-pad-binds-wheel-test>
+                     "${CMAKE_CURRENT_BINARY_DIR}/pad-binds-wheel-input.ini")
+
     add_executable(recomp-ui-assist-pad-capture-test
         tests/launcher_assist_pad_capture_test.c
         src/common/launcher_model.c
