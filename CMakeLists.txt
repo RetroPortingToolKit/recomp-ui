@@ -645,6 +645,27 @@ if(BUILD_TESTING)
         NAME recomp-ui-launcher-cycle-labels
         COMMAND $<TARGET_FILE:recomp-ui-launcher-cycle-labels-test>)
 
+    add_executable(recomp-ui-launcher-peripherals-test
+        tests/launcher_peripherals_test.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-peripherals-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-peripherals-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(NAME recomp-ui-launcher-peripherals
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-peripherals-test>)
+
+    add_executable(recomp-ui-launcher-dlc-import-test
+        tests/launcher_dlc_import_test.cpp src/common/launcher_model.c
+        src/common/crc32.c src/common/sha1.c src/common/sha256.c
+        src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-dlc-import-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-dlc-import-test PRIVATE Threads::Threads)
+    add_test(NAME recomp-ui-launcher-dlc-import
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-dlc-import-test>
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_dlc_import_test.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/common/launcher_model.c")
+
     add_executable(recomp-ui-launcher-presets-test
         tests/launcher_presets_test.c
         src/common/crc32.c
@@ -1046,6 +1067,11 @@ if(BUILD_TESTING)
     add_test(
         NAME recomp-ui-nds-profile
         COMMAND $<TARGET_FILE:recomp-ui-nds-profile-test>)
+
+    add_executable(recomp-ui-wii-profile-test tests/wii_profile_test.c)
+    target_include_directories(recomp-ui-wii-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-wii-profile
+        COMMAND $<TARGET_FILE:recomp-ui-wii-profile-test>)
 
     add_executable(recomp-ui-gb-profile-test tests/gb_profile_test.c)
     target_include_directories(recomp-ui-gb-profile-test PRIVATE src src/common)
