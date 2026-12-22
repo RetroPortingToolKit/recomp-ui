@@ -1002,6 +1002,10 @@ void launcher_model_import_dlc(LauncherModel* m, const char* path);
 void launcher_model_import_dlcs(LauncherModel* m,const char* const* paths,size_t count);
 bool launcher_model_set_system_media_key_path(LauncherModel* m,const char* path);
 
+/* Online play needs an account, but a player already in a room is never moved
+ * out of it to sign in. */
+bool launcher_model_netplay_needs_signin(const LauncherModel* m);
+
 // ---- multi-image disc roster (GameInfo.discs) ----------------------------
 // Number of discs this build was made from. 0 or 1 => single-image title:
 // the Disc Selection dropdown does not compose and the browse button carries

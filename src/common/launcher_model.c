@@ -1261,14 +1261,20 @@ void launcher_model_init(LauncherModel* m,
     if (game && game->resume_netplay_room && m->netplay_supported && m->netplay) {
         const bool seated = m->netplay->in_lobby &&
                             m->netplay->in_lobby(m->netplay->ctx);
+        const bool lan = game->resume_netplay_endpoint &&
+                         game->resume_netplay_endpoint[0];
         launcher_model_set_view(m, LNG_VIEW_NETPLAY);
         m->netplay_list_fresh = true;
+        /* A recreated model has no chooser history. The host's retained
+         * endpoint identifies LAN / Direct IP, with or without a seat. A
+         * backend that cannot go online has only LAN. */
+        m->netplay_mode = (lan || !m->netplay->connect) ? 1 : 2;
         if (!seated) {
             /* No room, so none of the room-shaped state below applies. */
             m->netplay_local_room = false;
             m->netplay_host_endpoint[0] = '\0';
         } else {
-            if (game->resume_netplay_endpoint && game->resume_netplay_endpoint[0]) {
+            if (lan) {
                 m->netplay_local_room = true;
                 safe_copy(m->netplay_host_endpoint,
                           sizeof(m->netplay_host_endpoint),
@@ -7098,6 +7104,15 @@ const char* launcher_hotkey_name(LngHotkey h) {
 const char* launcher_view_name(LngView v) {
     if (v < 0 || v >= LNG_VIEW__COUNT) return "?";
     return kViewNames[v];
+}
+
+bool launcher_model_netplay_needs_signin(const LauncherModel* m) {
+    const RecompLauncherCNetplayCallbacks* np = m->netplay;
+    if (!np || m->netplay_mode != 2) return false;
+    if (np->in_lobby ? np->in_lobby(np->ctx) != 0 : m->netplay_local_room)
+        return false;
+    return !np->account_state ||
+           np->account_state(np->ctx) != RECOMP_LAUNCHER_ACCOUNT_SIGNED_IN;
 }
 
 const char* launcher_model_relay_error_text(const char* err, bool ice_mode) {
