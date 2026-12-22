@@ -69,6 +69,8 @@ void rui_nes_camera_bind_set(const char* path, int action, int scancode) { (void
 void rui_nes_zapper_get(const char* path, int* mouse_enabled, int* crosshair) { (void)path; (void)mouse_enabled; (void)crosshair; }
 void rui_nes_zapper_set(const char* path, int mouse_enabled, int crosshair) { (void)path; (void)mouse_enabled; (void)crosshair; }
 int rui_kbp_dir(const RuiKbAdapter* a, char* out, int cap) { (void)a; (void)out; (void)cap; return 0; }
+int rui_kbp_usual_dir(const RuiKbAdapter* a, char* out, int cap) { (void)a; (void)out; (void)cap; return 0; }
+void rui_kbp_also_read(const char* dir, const char* usual) { (void)dir; (void)usual; }
 int rui_kbp_list(const char* dir, char names[][RUI_KBP_NAME_MAX + 1], int max) { (void)dir; (void)names; (void)max; return 0; }
 int rui_kbp_in_use(const RuiKbAdapter* a, const char* dir, const char* keys_path, int player, char* out, int cap) { (void)a; (void)dir; (void)keys_path; (void)player; (void)out; (void)cap; return 0; }
 int rui_kbp_save_as(const RuiKbAdapter* a, const char* dir, const char* name, const char* keys_path, int player, int replace) { (void)a; (void)dir; (void)name; (void)keys_path; (void)player; (void)replace; return 0; }

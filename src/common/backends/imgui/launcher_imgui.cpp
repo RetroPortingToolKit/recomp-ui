@@ -5259,6 +5259,15 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     end_panel();
 }
 
+static void player_deadzone_slider(LauncherModel* m, int p, float width) {
+    int dz = m->s.deadzone[p];
+    // Preserve profiles with a larger custom range.
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::SliderInt("##dz", &dz, 0, dz > 50 ? 100 : 50, "%d%%",
+                         ImGuiSliderFlags_AlwaysClamp))
+        launcher_model_set_deadzone(m, p, dz);
+}
+
 // The controller card of a tabbed dashboard (ControllerSpec.player_tabs). It
 // has the controls of draw_player_panel with two differences. The pad type is
 // a list (Type) beside the device list (Input), not a row of buttons. And on a
@@ -5467,8 +5476,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
                 ImGui::PopTextWrapPos();
             }
         } else ImGui::Dummy(ImVec2(0, px(6)));
-        // Configure and the connection state on one row. (Analog-stick deadzone
-        // lives on the Configure page's per-player Deadzone stepper.)
+        // Configure and the connection state on one row.
         if (!draw_replay_inputs(m, p)) {
             const float btnh = px(32);
             const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
@@ -5488,6 +5496,21 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (btnh - ImGui::GetTextLineHeight()) * 0.5f);
             draw_dot(on, th.good, th.text_muted);
             ImGui::TextColored(on ? col(th.good) : col(th.text_muted), "%s", st);
+            if (launcher_model_dashboard_deadzone(m, p) && !host_input_available()) {
+                const char* label = ui_text("Deadzone");
+                const float label_w = ImGui::CalcTextSize(label).x;
+                const float offset = wide && type_w > label_w ? type_w : label_w;
+                const float x0 = ImGui::GetCursorPosX();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(col(th.text_muted), "%s", label);
+                float width = cw;
+                if (cw >= offset + gap + px(120.0f)) {
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(x0 + offset + gap);
+                    width = cw - offset - gap;
+                }
+                player_deadzone_slider(m, p, width < px(300.0f) ? width : px(300.0f));
+            }
         }
     }
     // Controller pak, under Configure, for a console whose pads take one.
@@ -8273,6 +8296,9 @@ static void kb_profile_note(int result, const char* done, const char* name) {
         std::snprintf(row.note, sizeof(row.note), "A profile of that name exists."); break;
     case RUI_KBP_NOT_FOUND:
         std::snprintf(row.note, sizeof(row.note), "That profile is no longer in the folder."); break;
+    case RUI_KBP_SHARED:
+        std::snprintf(row.note, sizeof(row.note),
+                      "Shared with your other games. It is not changed from here."); break;
     case RUI_KBP_NOT_A_PROFILE:
         std::snprintf(row.note, sizeof(row.note), "That file holds no keys; keys unchanged."); break;
     default:
@@ -8777,24 +8803,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                 ImGui::EndPopup();
             }
         }
-        // Deadzone: a drag slider, not a stepper. The stepper moves in 5%
-        // steps, which is the wrong granularity for a stick whose resting
-        // noise a player is trying to just clear -- 8% and 12% are different
-        // controllers. Whole percent, because the runner consumes a raw stick
-        // radius derived from this and a fraction would not survive the trip.
         row_label("Deadzone", th);
-        {
-            int dz = m->s.deadzone[p];
-            // 0-50% is the whole useful range -- half a stick's travel is
-            // already absurd -- but a settings file carrying more than that
-            // gets the full scale rather than a handle pinned at the end
-            // showing a number the slider would silently rewrite.
-            const int hi = dz > 50 ? 100 : 50;
-            ImGui::SetNextItemWidth(px(240));
-            if (ImGui::SliderInt("##dz", &dz, 0, hi, "%d%%",
-                                 ImGuiSliderFlags_AlwaysClamp))
-                launcher_model_set_deadzone(m, p, dz);
-        }
+        player_deadzone_slider(m, p, px(240));
     } end_panel();
 
     draw_controller_device_options(m, p);

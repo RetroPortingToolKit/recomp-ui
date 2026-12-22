@@ -12,6 +12,7 @@
  * Includes the model translation unit, as launcher_pad_mode_test.c does.
  */
 #include "launcher_model.c"
+#include "consoles/ps2/ps2_profile.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -185,6 +186,37 @@ static void test_locked_titles(void) {
     free(m);
 }
 
+static void test_dashboard_deadzone(void) {
+    Fixture f = { 1, 1, 8, 0, 0, { SRC_GAMEPAD, SRC_KEYBOARD }, { MODE_DIGITAL, MODE_ANALOG } };
+    LauncherModel* m = session(&f);
+    if (!m) return;
+    expect(launcher_model_dashboard_deadzone(m, 0), "a digital PSX pad can use a host stick");
+    expect(!launcher_model_dashboard_deadzone(m, 1), "keyboard has no stick slider");
+    launcher_model_set_source(m, 1, SRC_MOUSE, 0, NULL, NULL);
+    expect(!launcher_model_dashboard_deadzone(m, 1), "mouse has no stick slider");
+
+    if (!launcher_model_multitap_enabled(m)) launcher_model_toggle_multitap(m);
+    launcher_model_set_player_tab(m, 7);
+    const int p = launcher_model_controller_port(m, launcher_model_player_tab(m));
+    expect(p == 7, "last multitap tab edits player eight");
+    launcher_model_set_source(m, p, SRC_NONE, 0, NULL, NULL);
+    expect(!launcher_model_dashboard_deadzone(m, p), "empty seat has no slider");
+    launcher_model_set_source(m, p, SRC_GAMEPAD, 8, "Pad", "guid-eight");
+    expect(launcher_model_dashboard_deadzone(m, p), "assigning a pad exposes its slider");
+    launcher_model_set_deadzone(m, 0, 65);
+    launcher_model_set_deadzone(m, p, 17);
+    launcher_model_set_player_tab(m, 0);
+    expect(m->s.deadzone[7] == 17 && m->s.deadzone[0] == 65,
+           "changing player eight leaves a custom player one value intact");
+    free(m);
+
+    f.psx = 0;
+    m = session(&f);
+    if (!m) return;
+    expect(!launcher_model_dashboard_deadzone(m, 0), "Genesis dashboard is unchanged");
+    free(m);
+}
+
 static void test_moves_between_types(void) {
     Fixture f = { 1, 1, 2, 0, 0, { SRC_KEYBOARD, SRC_NONE }, { MODE_ANALOG, MODE_ANALOG } };
     LauncherModel* m = session(&f);
@@ -322,11 +354,43 @@ static void test_genesis_unchanged(void) {
     free(m);
 }
 
+static void test_psx_player_deadzones(void) {
+    static RecompLauncherCGameInfo game;
+    static RecompLauncherCSettings io;
+    LauncherModel* m = (LauncherModel*)calloc(1, sizeof(LauncherModel));
+    if (!m) { expect(0, "allocate launcher model"); return; }
+    launcher_profile_apply_psx(&game);
+    game.name = "PSX deadzone fixture";
+    game.num_players = 8;
+    io.player_src[0] = io.player_src[1] = io.player_src[4] = SRC_GAMEPAD;
+    io.deadzone[0] = 13;
+    io.deadzone[1] = 15;
+    io.deadzone[4] = 21;
+    launcher_model_init(m, &io, &game, NULL);
+    expect(m->s.deadzone[0] == 13, "PSX preserves P1's whole-percent setting");
+    expect(m->s.deadzone[1] == 15, "PSX preserves P2's own deadzone");
+
+    launcher_model_set_deadzone(m, 1, 17);
+    launcher_model_commit(m, &io);
+    launcher_model_init(m, &io, &game, NULL);
+    expect(m->s.deadzone[0] == 13 && m->s.deadzone[1] == 17 && m->s.deadzone[4] == 21,
+           "editing P2 survives reopening without changing P1 or P5");
+
+    memset(&game, 0, sizeof(game));
+    launcher_profile_apply_ps2(&game);
+    launcher_model_init(m, &io, &game, NULL);
+    expect(m->s.deadzone[0] == 10 && m->s.deadzone[1] == 10,
+           "PS2 still uses its shared five-percent steps");
+    free(m);
+}
+
 int main(void) {
+    test_psx_player_deadzones();
     test_psx_lists();
     test_saved_settings_map();
     test_locked_titles();
     test_moves_between_types();
+    test_dashboard_deadzone();
     test_one_mouse_for_all_seats();
     test_mouse_pair_card();
     test_pointer_on_player_1_has_no_side_effect();
