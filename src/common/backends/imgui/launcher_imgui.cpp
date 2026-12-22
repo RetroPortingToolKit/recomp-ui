@@ -14301,7 +14301,7 @@ void draw_netplay_signin_page(LauncherModel* m, const LauncherTheme& th) {
 void draw_netplay(LauncherModel* m, const LauncherTheme& th) {
     const auto* np = np_cb(m);
     if (!np) return;
-    if (m->netplay_mode == 2 && !np_account_signed_in(m)) {
+    if (launcher_model_netplay_needs_signin(m)) {
         launcher_model_set_view(m, LNG_VIEW_NETPLAY_SIGNIN);
         return;
     }

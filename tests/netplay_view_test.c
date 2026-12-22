@@ -9,6 +9,9 @@ static int seated, rollback, input_delay, policy_active;
 static int actual_seated(void* ctx) { (void)ctx; return seated; }
 static int actual_rollback(void* ctx) { (void)ctx; return rollback; }
 static int actual_delay(void* ctx) { (void)ctx; return input_delay; }
+static int account, connects;
+static int actual_account(void* ctx) { (void)ctx; return account; }
+static int actual_connect(void* ctx) { (void)ctx; return ++connects; }
 static void policy_changed(int active) { policy_active=active; }
 
 static void resumed_room_modes(void) {
@@ -19,6 +22,7 @@ static void resumed_room_modes(void) {
     callbacks.in_lobby=actual_seated;
     callbacks.rollback_get=actual_rollback;
     callbacks.input_delay_get=actual_delay;
+    callbacks.account_state=actual_account;callbacks.connect=actual_connect;
     game.name="Resume test";game.netplay_supported=1;game.netplay=&callbacks;
     game.netplay_mode_changed=policy_changed;
     game.resume_netplay_room=1;game.resume_netplay_endpoint="127.0.0.1:7777";
@@ -56,8 +60,28 @@ static void resumed_room_modes(void) {
     /* A requested soft return whose seat disappeared also has no LAN room. */
     game.resume_netplay_room=1;
     launcher_model_init(&model,&settings,&game,"");
-    CHECK(model.view==LNG_VIEW_NETPLAY && model.netplay_mode==0);
+    CHECK(model.view==LNG_VIEW_NETPLAY && model.netplay_mode==1);
     CHECK(!model.netplay_local_room && !model.netplay_host_endpoint[0]);
+    CHECK(!launcher_model_netplay_needs_signin(&model));
+
+    /* No LAN address: back to the online list, which needs an account. */
+    game.resume_netplay_endpoint=NULL;account=RECOMP_LAUNCHER_ACCOUNT_GUEST;
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.view==LNG_VIEW_NETPLAY && model.netplay_mode==2);
+    CHECK(launcher_model_netplay_needs_signin(&model));
+    account=RECOMP_LAUNCHER_ACCOUNT_SIGNED_IN;
+    CHECK(!launcher_model_netplay_needs_signin(&model));
+    /* Seated online before the sign-in has answered: stay in the room. */
+    seated=1;account=RECOMP_LAUNCHER_ACCOUNT_WAITING;
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.netplay_mode==2 && !launcher_model_netplay_needs_signin(&model));
+    seated=0;
+    CHECK(launcher_model_netplay_needs_signin(&model));
+    /* A backend without an online half has only LAN. */
+    callbacks.connect=NULL;
+    launcher_model_init(&model,&settings,&game,"");
+    CHECK(model.netplay_mode==1 && !launcher_model_netplay_needs_signin(&model));
+    CHECK(!connects);
 }
 int main(void) {
     static const char* const views[]={"Native","16:9","21:9","32:9","Adaptive"};
