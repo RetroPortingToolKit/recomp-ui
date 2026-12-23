@@ -54,6 +54,8 @@ extern "C" {
 #define RECOMP_LAUNCHER_SRC_GUNCON 4
 #define RECOMP_LAUNCHER_HAS_NATIVE_PERIPHERAL_CAPS 1
 #define RECOMP_LAUNCHER_SRC_MOUSE 3
+/* Distinct from the pointer sources, used by hosts supporting both devices. */
+#define RECOMP_LAUNCHER_SRC_BOTH 5
 /* Host may #ifdef this when reading multitap_enabled from settings. */
 #define RECOMP_LAUNCHER_HAS_MULTITAP_ENABLED 1
 /* Host may #ifdef this when reading multitap_analog (DualShock-on-tap hack). */
@@ -1525,8 +1527,8 @@ struct RecompLauncherCSettings {
     int  widescreen_hud;    // bool
     int  enable_audio;      // bool
     int  audio_freq;        // Hz (the Sample rate row; SystemProfile.hide_audio_freq hides it)
-    int  volume;            // 0..100
-    int  player_src[RECOMP_LAUNCHER_MAX_PLAYERS];  // 0 none, 1 keyboard, 2 gamepad
+    int  volume;            // percentage, host-declared maximum
+    int  player_src[RECOMP_LAUNCHER_MAX_PLAYERS];  // 0 none, 1 keyboard, 2 gamepad, 5 both (where supported)
     int  deadzone[RECOMP_LAUNCHER_MAX_PLAYERS];    // 0..100
     int  skip_launcher;     // bool: boot straight to the game next time
     int  msu1_enabled;      // bool
@@ -3267,7 +3269,11 @@ typedef struct RecompLauncherCGameInfo {
      * integer pixel stops 1..8 instead of relative zoom. */
     const char* camera_zoom_feature;
     int camera_zoom_pixel_base;
+    int combined_input_supported; /* keyboard and gamepad on the same seat */
+    int volume_max_percent; /* zero = 100 */
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
+#define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
 #define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1
 #define RECOMP_LAUNCHER_HAS_BASE_ASPECT 1
 #define RECOMP_LAUNCHER_HAS_REPLAY_INPUT 1

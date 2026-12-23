@@ -90,7 +90,7 @@ static const char* kViewNames[LNG_VIEW__COUNT] = {
  * the physical Input names: both pointer devices are driven by the host
  * mouse. The emulated device (PS1 Mouse, GunCon) is the seat's Type
  * (launcher_model_port_type_label). */
-static const char* kSrcNames[5]  = { "None", "Keyboard", "Gamepad", "Mouse", "Mouse" };
+static const char* kSrcNames[6]  = { "None", "Keyboard", "Gamepad", "Mouse", "Mouse", "Keyboard + Gamepad" };
 
 static void safe_copy(char* dst, size_t cap, const char* src) {
     if (!dst || cap == 0) return;
@@ -778,6 +778,8 @@ void launcher_model_init(LauncherModel* m,
         m->hide_rebind          = game->hide_rebind != 0;
         m->has_mouse_controls   = game->has_mouse_controls != 0;
         m->has_native_mouse = game->has_native_mouse != 0;
+        m->combined_input_supported = game->combined_input_supported != 0;
+        m->volume_max_percent = game->volume_max_percent;
         m->has_native_guncon = game->has_native_guncon != 0;
         m->has_native_negcon = game->has_native_negcon != 0;
         m->has_analog_hold_mode = game->has_analog_hold_mode != 0;
@@ -2964,7 +2966,7 @@ void launcher_model_cycle_freq(LauncherModel* m) {
 }
 
 void launcher_model_volume_delta(LauncherModel* m, int delta) {
-    m->s.volume = clampi(m->s.volume + delta, 0, 100);
+    m->s.volume = clampi(m->s.volume + delta, 0, m->volume_max_percent>100?m->volume_max_percent:100);
 }
 
 // ---- deeper PSX-style settings ---------------------------------------------
@@ -5321,10 +5323,10 @@ unsigned launcher_model_connected_ports(const LauncherModel* m) {
     bool keyboard = false;
     const int count = launcher_model_visible_player_count(m);
     for (int i = 0; i < count; ++i) {
-        if (m->s.player_src[i] == 1 && !keyboard) {
+        if ((m->s.player_src[i] == 1 || m->s.player_src[i] == RECOMP_LAUNCHER_SRC_BOTH) && !keyboard) {
             keyboard = true;
             connected |= 1u << i;
-        } else if (m->s.player_src[i] == 2 && m->player_pad_id[i]) {
+        } else if ((m->s.player_src[i] == 2 || m->s.player_src[i] == RECOMP_LAUNCHER_SRC_BOTH) && m->player_pad_id[i]) {
             /* Live IDs are deduplicated by sync_physical_sources. */
             connected |= 1u << i;
         }
@@ -6722,7 +6724,8 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
         kind = 0;
     if (kind == RECOMP_LAUNCHER_SRC_GUNCON && !launcher_model_guncon_source_available(m))
         kind = 0;
-    kind = clampi(kind, 0, RECOMP_LAUNCHER_SRC_GUNCON);
+    if (kind == RECOMP_LAUNCHER_SRC_BOTH && !m->combined_input_supported) kind=0;
+    kind = clampi(kind, 0, RECOMP_LAUNCHER_SRC_BOTH);
     const int was = m->s.player_src[player];
     m->s.player_src[player] = kind;
     /* The Mouse as Input carries its pointer Type; a keyboard or a gamepad
@@ -6732,8 +6735,8 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
     else if (launcher_model_source_is_pointer(was)) m->port_pointer_type[player] = was;
     m->s.player_gamepad_identity[player][0]=0;
     safe_copy(m->s.player_gamepad_name[player],sizeof m->s.player_gamepad_name[player],
-              kind==2 && pad_name?pad_name:"");
-    if (kind == 2) {
+              (kind==2 || kind==RECOMP_LAUNCHER_SRC_BOTH) && pad_name?pad_name:"");
+    if (kind == 2 || kind == RECOMP_LAUNCHER_SRC_BOTH) {
         /* A deliberate SNES picker move transfers this physical controller.
          * Same-model pads have separate instances and remain independent. */
         if (m->profile && m->profile->id && !strcmp(m->profile->id,"snes"))
@@ -6742,7 +6745,7 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
                     m->s.player_gamepad_instance[other]==pad_id+1)
                     launcher_model_set_source(m,other,0,0,NULL,NULL);
         m->player_pad_id[player] = pad_id;
-        m->s.player_gamepad_instance[player] = pad_id + 1;
+        m->s.player_gamepad_instance[player] = kind==RECOMP_LAUNCHER_SRC_BOTH && !pad_name && !pad_guid?0:pad_id+1;
         safe_copy(m->player_pad_name[player], sizeof(m->player_pad_name[player]),
                   pad_name ? pad_name : "Gamepad");
         safe_copy(m->s.player_gamepad_guid[player],
@@ -7067,7 +7070,8 @@ const char* launcher_model_freq_label(const LauncherModel* m) {
 
 const char* launcher_model_player_src_label(const LauncherModel* m, int player) {
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
-    int src = clampi(m->s.player_src[player], 0, RECOMP_LAUNCHER_SRC_GUNCON);
+    int src = clampi(m->s.player_src[player], 0, RECOMP_LAUNCHER_SRC_BOTH);
+    if (src == RECOMP_LAUNCHER_SRC_BOTH && !m->combined_input_supported)src=0;
     if (src == RECOMP_LAUNCHER_SRC_MOUSE && !launcher_model_mouse_source_available(m))
         src = 0;
     if (src == RECOMP_LAUNCHER_SRC_GUNCON && !launcher_model_guncon_source_available(m))

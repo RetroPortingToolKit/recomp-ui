@@ -158,7 +158,8 @@ RecompRuntimeUi *recomp_runtime_ui_create_standard(
     if (has(f, RECOMP_RUNTIME_UI_STANDARD_VOLUME))
         add_item(items, &count, RECOMP_RUNTIME_UI_KEY_VOLUME, "Audio", "Volume",
                  "Set the in-game mixer volume.", RECOMP_RUNTIME_UI_INT,
-                 0, 100, 5, NULL, 0, NULL);
+                 0, standard->volume_max_percent>100?standard->volume_max_percent:100,
+                 5, NULL, 0, NULL);
     if (has(f, RECOMP_RUNTIME_UI_STANDARD_RESUME))
         add_item(items, &count, RECOMP_RUNTIME_UI_KEY_RESUME, "System", "Resume game",
                  "Close settings and return to the game.", RECOMP_RUNTIME_UI_ACTION,

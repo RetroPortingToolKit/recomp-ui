@@ -500,6 +500,8 @@ typedef struct {
     // the mouse surface composes and behavior is unchanged for every game.
     bool has_mouse_controls;
     bool has_native_mouse;
+    bool combined_input_supported;
+    int volume_max_percent;
     bool has_native_guncon;
     bool has_native_negcon;
     bool has_analog_hold_mode;
@@ -1231,7 +1233,7 @@ bool launcher_model_aspect_offered(const LauncherModel* m, int index);  // 0=4:3
 
 // ---- audio settings ----
 void launcher_model_cycle_freq(LauncherModel* m);    // 32000/44100/48000
-void launcher_model_volume_delta(LauncherModel* m, int delta);  // clamp 0..100
+void launcher_model_volume_delta(LauncherModel* m, int delta);  // clamp to host maximum
 
 // ---- deeper PSX-style settings (capability-gated; no-op / harmless when the
 // corresponding has_* flag is false — callers should still gate the UI on the
