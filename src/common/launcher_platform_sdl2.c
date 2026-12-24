@@ -511,6 +511,11 @@ void launcher_platform_close(LauncherPlatform* p) {
         SDL_zerop(p);
         return;
     }
+    /* Read what queued up while the last action ran. On Windows each unread raw
+     * input report of a controller holds one of the process's 10,000 window
+     * objects, and SDL_Quit() does not give them back: after a long blocking
+     * launch the game could not create its window. */
+    SDL_PumpEvents();
     if (p->gl)     { SDL_GL_DeleteContext(p->gl); p->gl = NULL; }
     if (p->window) { SDL_DestroyWindow(p->window); p->window = NULL; }
     SDL_GL_ResetAttributes();   // leave a clean slate for the game's SDL usage
