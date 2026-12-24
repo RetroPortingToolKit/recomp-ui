@@ -5282,10 +5282,11 @@ static void player_deadzone_slider(LauncherModel* m, int p, float width) {
     // Preserve profiles with a larger custom range.
     ImGui::SetNextItemWidth(width);
     if (ImGui::SliderInt("##dz", &dz, 0, dz > 50 ? 100 : 50, "%d%%",
-                         ImGuiSliderFlags_AlwaysClamp))
+                         ImGuiSliderFlags_AlwaysClamp)) {
         launcher_model_set_deadzone(m, p, dz);
-    if (ImGui::IsItemDeactivatedAfterEdit())
+        // Not on release: the Controller page reads the store back every frame.
         launcher_binds_save_deadzone(m, p + 1);
+    }
 }
 
 // The controller card of a tabbed dashboard (ControllerSpec.player_tabs). It
@@ -19334,6 +19335,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             // SNES: same purpose, from this console's own profile store. Run every
             // frame so a pad plugged in after start-up picks up its label too.
             launcher_binds_hydrate_snes_pad_names(m, g_pads, g_pad_count);
+            launcher_binds_hydrate_gba_pad_name(m, g_pads, g_pad_count);
 
             if (m->profile && launcher_console_is_saturn(m->profile->id)) {
                 for (int seat = 0; seat < m->player_count; ++seat) {

@@ -110,6 +110,9 @@ void launcher_binds_apply_snes_pad_profile(LauncherModel* m, int player /*1-base
 void launcher_binds_hydrate_snes_pad_names(LauncherModel* m,
                                            const LauncherPad* pads,
                                            int pad_count);
+// The same label for the GBA, whose names live in input.ini.
+void launcher_binds_hydrate_gba_pad_name(LauncherModel* m, const LauncherPad* pads,
+                                         int pad_count);
 
 // ---- PSX gamepad registry (input.ini [gamepads] + [mapping.<guid>]) --------
 // Save Profile: persist this player's selected gamepad name, custom-name flag,
