@@ -1963,26 +1963,155 @@ bool launcher_model_system_file_get(const LauncherModel* m, int index,
     return out->id[0] != 0;
 }
 
-bool launcher_model_system_files_ready(const LauncherModel* m) {
+const char* launcher_model_system_files_error(const LauncherModel* m) {
+    static const char unavailable[] = "System file information is unavailable.";
     const int count = launcher_model_system_file_count(m);
-    if (count < 0) return false;
+    if (count < 0) return unavailable;
     for (int i = 0; i < count; ++i) {
         RecompLauncherCSystemFile file;
-        if (!launcher_model_system_file_get(m, i, &file)) return false;
-        if (file.required && (!file.path[0] || !file.verified)) return false;
+        if (!launcher_model_system_file_get(m, i, &file)) return unavailable;
         for (int j = 0; j < i; ++j) {
             RecompLauncherCSystemFile previous;
             if (!launcher_model_system_file_get(m, j, &previous) ||
-                !strcmp(file.id, previous.id)) return false;
+                !strcmp(file.id, previous.id)) return unavailable;
         }
     }
+    return NULL;
+}
+
+bool launcher_model_system_files_ready(const LauncherModel* m) {
+    if (launcher_model_system_files_error(m)) return false;
+    const int count = launcher_model_system_file_count(m);
+    for (int i = 0; i < count; ++i) {
+        LngFileRow row;
+        if (!launcher_model_system_file_row(m, i, &row)) return false;
+        if (row.required && row.state != LNG_FILE_READY) return false;
+    }
+    return true;
+}
+
+bool launcher_model_system_files_locked(const LauncherModel* m) {
+    return !m || m->in_session || m->setup_preparing || launcher_model_launch_announced(m);
+}
+
+static void lm_file_name(char* out, size_t cap, const char* path) {
+    const char* base = path;
+    for (const char* q = path; *q; ++q)
+        if (*q == '/' || *q == '\\') base = q + 1;
+    safe_copy(out, cap, path[0] ? base : "(none)");
+}
+
+bool launcher_model_system_file_row(const LauncherModel* m, int index, LngFileRow* out) {
+    RecompLauncherCSystemFile file;
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!launcher_model_system_file_get(m, index, &file)) return false;
+    out->required = file.required != 0;
+    out->state = !file.path[0] ? LNG_FILE_MISSING : file.verified ? LNG_FILE_READY : LNG_FILE_REFUSED;
+    safe_copy(out->id, sizeof(out->id), file.id);
+    safe_copy(out->label, sizeof(out->label), file.label[0] ? file.label : "System file");
+    safe_copy(out->path, sizeof(out->path), file.path);
+    lm_file_name(out->name, sizeof(out->name), file.path);
+    safe_copy(out->patterns, sizeof(out->patterns), file.file_patterns);
+    safe_copy(out->status, sizeof(out->status), file.status[0] ? file.status :
+              out->state == LNG_FILE_READY ? "Ready" : file.required ? "Required" : "Optional");
+    if (out->state != LNG_FILE_REFUSED && strstr(out->status, out->label)) {
+        safe_copy(out->headline, sizeof(out->headline), out->status);
+    } else {
+        safe_copy(out->headline, sizeof(out->headline), out->label);
+        safe_copy(out->detail, sizeof(out->detail), out->status);
+    }
+    safe_copy(out->noun, sizeof(out->noun), file.noun[0] ? file.noun : "File");
+    return true;
+}
+
+bool launcher_model_home_offers_files(const LauncherModel* m) {
+    return m && m->profile && m->profile->home_system_files && m->system_files;
+}
+
+/* The provider's index of Home row `row` (1..), or -1. */
+static int lm_home_system_index(const LauncherModel* m, int row) {
+    if (!launcher_model_home_offers_files(m)) return -1;
+    const int count = launcher_model_system_file_count(m);
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCSystemFile file;
+        if (launcher_model_system_file_get(m, i, &file) && file.required && --row == 0) return i;
+    }
+    return -1;
+}
+
+int launcher_model_home_file_count(const LauncherModel* m) {
+    int rows = 1;
+    while (lm_home_system_index(m, rows) >= 0) ++rows;
+    return rows;
+}
+
+bool launcher_model_home_file_get(const LauncherModel* m, int index, LngFileRow* out) {
+    if (!m || !out) return false;
+    if (index != 0) {
+        if (!launcher_model_system_file_row(m, lm_home_system_index(m, index), out)) return false;
+        /* Home names the file in the line below: an accepted one needs no more. */
+        if (out->state == LNG_FILE_READY) {
+            snprintf(out->headline, sizeof(out->headline), "%s verified.", out->noun);
+            out->detail[0] = 0;
+        }
+        return true;
+    }
+    memset(out, 0, sizeof(*out));
+    const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+    out->required = true;
+    out->state = !m->rom_present ? LNG_FILE_MISSING :
+                 launcher_model_rom_ready(m) ? LNG_FILE_READY : LNG_FILE_REFUSED;
+    safe_copy(out->id, sizeof(out->id), "rom");
+    safe_copy(out->label, sizeof(out->label), noun);
+    safe_copy(out->path, sizeof(out->path), m->rom_full);
+    safe_copy(out->name, sizeof(out->name), m->rom_file);
+    launcher_model_rom_headline(m, out->headline, sizeof(out->headline));
+    safe_copy(out->detail, sizeof(out->detail), m->rom_detail);
+    safe_copy(out->status, sizeof(out->status), out->detail[0] ? out->detail : out->headline);
+    safe_copy(out->noun, sizeof(out->noun), noun);
+    return true;
+}
+
+bool launcher_model_pick_home_file(LauncherModel* m, const char* id, const char* path) {
+    LngFileRow row;
+    if (!m || !id || !path) return false;
+    const int count = launcher_model_home_file_count(m);
+    for (int i = 0; i < count; ++i) {
+        if (!launcher_model_home_file_get(m, i, &row) || strcmp(row.id, id)) continue;
+        if (i) return launcher_model_set_system_file(m, id, path);
+        launcher_model_set_rom(m, path);
+        /* A console that prepares the image first says so later. */
+        return m->prepare_selection_pending || launcher_model_rom_ready(m);
+    }
+    return false;
+}
+
+bool launcher_model_home_files_blocker(const LauncherModel* m, char* out, size_t cap) {
+    if (!out || !cap) return false;
+    out[0] = 0;
+    if (!launcher_model_home_offers_files(m)) return false;
+    const char* error = launcher_model_system_files_error(m);
+    if (error) { safe_copy(out, cap, error); return true; }
+    const int count = launcher_model_home_file_count(m);
+    if (count < 2) return false;
+    LngFileRow row;
+    int waiting = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!launcher_model_home_file_get(m, i, &row) || row.state == LNG_FILE_READY) continue;
+        lm_appendf(out, cap, "%s%s%s", waiting++ ? " and " : "Select ", i ? "the " : "a valid ", row.label);
+    }
+    if (!waiting) return false;
+    lm_appendf(out, cap, " first");
+    for (int i = 0; i < count; ++i)
+        if (launcher_model_home_file_get(m, i, &row) && row.state == LNG_FILE_REFUSED)
+            lm_appendf(out, cap, "\n%s", row.status);
     return true;
 }
 
 bool launcher_model_set_system_file(LauncherModel* m, const char* id,
                                    const char* original_path) {
-    if (!m || !id || !original_path || m->in_session || m->setup_preparing ||
-        launcher_model_launch_announced(m)) return false;
+    if (!id || !original_path || launcher_model_system_files_locked(m)) return false;
     const int count = launcher_model_system_file_count(m);
     int selected = -1;
     for (int i = 0; i < count; ++i) {
@@ -1999,8 +2128,10 @@ bool launcher_model_set_system_file(LauncherModel* m, const char* id,
     if (!accepted) {
         RecompLauncherCSystemFile file;
         const bool have_status = launcher_model_system_file_get(m, selected, &file) && file.status[0];
-        safe_copy(m->system_file_error, sizeof(m->system_file_error),
-                  have_status ? file.status : "This system file was not accepted.");
+        /* The row shows the host's verdict; this only covers a host without one. */
+        if (!have_status)
+            safe_copy(m->system_file_error, sizeof(m->system_file_error),
+                      "This system file was not accepted.");
     }
     run_verify(m);
     if (m->has_bios) launcher_model_refresh_bios_status(m);
@@ -3660,6 +3791,11 @@ void launcher_model_refresh_bios_status(LauncherModel* m) {
     safe_copy(m->setup_bios_detail, sizeof(m->setup_bios_detail), bv.detail);
 }
 
+bool launcher_model_system_page_offered(const LauncherModel* m, int host_control_fields) {
+    return m && (m->system_files || m->system_media_keys_required || host_control_fields > 0 ||
+                 launcher_model_bios_applies(m));
+}
+
 bool launcher_model_bios_applies(const LauncherModel* m) {
     return m && m->has_bios && !m->bios_not_needed;
 }
@@ -4257,6 +4393,14 @@ bool launcher_model_can_open_mods(const LauncherModel* m) {
     return true; /* Preserve non-disc hosts. */
 }
 
+bool launcher_model_rom_ready(const LauncherModel* m) {
+    if (!m || !m->rom_present || strcmp(m->rom_size, "--") == 0) return false;
+    /* Disc systems: reject none/bad; warn (2) and ok (1) are playable. */
+    if (m->profile && m->profile->verify.mode == 1)
+        return m->verify.verdict != 0 && m->verify.verdict != 3;
+    return !launcher_model_rom_has_fingerprint(m) || launcher_model_rom_verified(m);
+}
+
 bool launcher_model_can_launch(const LauncherModel* m) {
     if (!m) return false;
     if (m->prepare_selection_pending) return false;
@@ -4264,16 +4408,9 @@ bool launcher_model_can_launch(const LauncherModel* m) {
     if (!launcher_model_rom_sources_ready(m)) return false;
     if (!launcher_model_system_files_ready(m)) return false;
     if (launcher_model_custom_content_busy(m)) return false;
-    if (!m->rom_present || strcmp(m->rom_size, "--") == 0) return false;
+    if (!launcher_model_rom_ready(m)) return false;
     if (m->rom_patch_supported && m->s.rom_patch_enabled &&
         !m->s.rom_patch_path[0]) return false;
-    if (m->profile && m->profile->verify.mode == 1) {
-        /* Disc systems: reject none/bad; warn (2) and ok (1) are playable. */
-        if (m->verify.verdict == 0 || m->verify.verdict == 3) return false;
-    } else {
-        if (launcher_model_rom_has_fingerprint(m) &&
-            !launcher_model_rom_verified(m)) return false;
-    }
     if (m->has_bios && !m->setup_bios_ok) return false;
     if (m->setup_preparing) return false;
     if (m->cartridge_library && m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx)) {
@@ -5886,6 +6023,10 @@ bool launcher_model_preset_get(const LauncherModel* m, int index,
     LM_TERMINATE(out->name);
     LM_TERMINATE(out->description);
     return true;
+}
+void launcher_model_note_mod_installed(LauncherModel* m, const char* installed) {
+    const char* notice = m->mods && m->mods->install_notice ? m->mods->install_notice(m->mods->ctx) : NULL;
+    safe_copy(m->mod_status, sizeof(m->mod_status), notice && *notice ? notice : installed);
 }
 int launcher_model_apply_preset(LauncherModel* m, const char* id) {
     if (!id) return 0;

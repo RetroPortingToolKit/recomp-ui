@@ -1356,7 +1356,13 @@ typedef struct RecompLauncherCModProvider {
     int (*preset_store)(void* ctx, const char* id, const char* name,
                         const RecompLauncherCSettings* settings);
     int (*preset_delete)(void* ctx, const char* id);
+    /* Optional. After install_archive succeeded: one sentence for the player
+     * when the package is not all there (parts this game does not offer), or
+     * NULL/"" when it is. Borrowed until the next provider call. Appended for
+     * ABI stability. */
+    const char* (*install_notice)(void* ctx);
 } RecompLauncherCModProvider;
+#define RECOMP_LAUNCHER_HAS_MOD_INSTALL_NOTICE 1
 #define RECOMP_LAUNCHER_HAS_QUICK_MODS 1
 /* RecompLauncherCModFeature carries forces_vsync_off. */
 #define RECOMP_LAUNCHER_HAS_MOD_VSYNC_OFF 1
@@ -2291,7 +2297,11 @@ typedef struct RecompLauncherCSystemFile {
     char file_patterns[256]; /* comma-separated picker globs */
     int required;
     int verified;
+    /* Optional: what the Browse button calls this file, as rom_noun does for
+     * the ROM ("Patch" gives "Browse For Patch"). "" => "File". Appended. */
+    char noun[32];
 } RecompLauncherCSystemFile;
+#define RECOMP_LAUNCHER_HAS_SYSTEM_FILE_NOUN 1
 typedef struct RecompLauncherCSystemFiles {
     void* ctx;
     int (*count)(void* ctx);
@@ -3228,7 +3238,9 @@ typedef struct RecompLauncherCGameInfo {
      * file uses the same selection/preparation/verification flow. */
     const char* rom_directory_entry;
     /* NULL preserves the existing launcher. Required entries gate normal Play.
-     * Selection uses normal Settings; this never enables setup/build flows. */
+     * Selection uses normal Settings and, on a console whose profile opts in
+     * (SystemProfile.home_system_files), Home right below the ROM; this never
+     * enables setup/build flows. */
     const RecompLauncherCSystemFiles* system_files;
     /* PSX: the host implements pad_mode 4 (RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD,
      * a DualShock held in analog mode). 0 hides that Type. Appended. */

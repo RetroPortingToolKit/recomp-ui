@@ -40,7 +40,11 @@ static const int kSnesGamepadBindOrder[LNG_SNES_PAD_BUTTON_COUNT] = {
 #define LNG_SNES_GAMEPAD_BIND_ROWS 4
 
 // ---- panel composition --------------------------------------------------------
-static const char* const kPanelsSettingsSnes[]  = { "video", "audio", "hotkeys", NULL };
+// "system": the system files card, shown only for a game that declares some
+// (GameInfo.system_files: e.g. the patch an executable built for a ROM hack
+// needs beside the ROM); an ordinary cartridge never sees it. The required
+// ones are also picked on Home, below the ROM (home_system_files).
+static const char* const kPanelsSettingsSnes[]  = { "video", "audio", "system", "hotkeys", NULL };
 
 // ---- ROM file-picker filter -----------------------------------------------------
 static const char* const kSnesRomPatterns[] = { "*.sfc", "*.smc", "*.fig", "*.swc" };
@@ -73,7 +77,11 @@ static const SystemProfile kSystemProfileSnes = {
         /*bios*/0, /*deadzone*/0,
     },
     /* verify */  { 0, NULL },
-    /* hotkeys_mask */ (uint32_t)(LNG_HOTKEYS_ALL |
+    /* "Toggle renderer" is left out: the build chooses the PPU renderer, and
+     * the engine switches nothing at run time. A control only some titles have
+     * is not a mask bit but a GameInfo capability field, as
+     * has_screenshot_hotkey is. */
+    /* hotkeys_mask */ (uint32_t)((LNG_HOTKEYS_ALL & ~(1u << LNG_HK_TOGGLE_RENDERER)) |
                                    /* Save-state slot browser: the SNES runner
                                     * has had snes_savestate_menu.c for a while,
                                     * but the bind was unreachable here because
@@ -101,6 +109,12 @@ static const SystemProfile kSystemProfileSnes = {
     /* screen_kind_count */ 0,
     /* rom_filter        */ { kSnesRomPatterns, LNG_SNES_ROM_PATTERN_COUNT,
                               "SNES ROM (.sfc .smc .fig .swc)" },
+    /* renderer_labels   */ NULL,
+    /* hide_audio_freq   */ 0,
+    /* brand             */ NULL,
+    /* wordmark_image    */ NULL,
+    /* start_from        */ 0,
+    /* home_system_files */ 1,      /* the files a game needs beside its ROM */
 };
 
 // ---- name aliases + ABI capability defaults -------------------------------------

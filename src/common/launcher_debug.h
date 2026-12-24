@@ -12,7 +12,11 @@
 //   mod-select:N                          select a provider feature by index
 //   mod-option:ID:VALUE                    set the selected feature's option
 //   resource-import:ID:PATH                import a selected feature resource
+//   rom:PATH                              select the ROM, no OS dialog
 //   system-file:ID|PATH                    select a host system file, no OS dialog
+//   home-file:ID|PATH                      a pick with Home's own Browse button of file ID
+//                                          ("rom" or a required system file), no OS dialog
+//   home-files                            report Home's file rows and why Play is off (stderr)
 //   wait-ready                            wait for an owned preparation job
 //   play                                  press PLAY through its normal launch gate
 //   import-save:PATH                      preview selected game's native save (legacy: import SRAM)

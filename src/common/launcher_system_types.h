@@ -202,6 +202,10 @@ typedef struct SystemProfile {
     // (launcher_model_set_start_entries) and carries the choice to the host;
     // see consoles/psx/psx_start_from.h. Appended, so the other rows have 0.
     int start_from;
+    // 1 when Home has a picker row for every required system file the game
+    // declares (GameInfo.system_files), right below the ROM's. 0: they are
+    // only picked in Settings > System. Appended, so the other rows have 0.
+    int home_system_files;
 } SystemProfile;                                    // ONE ROW PER CONSOLE
 
 // ---- shared panel composition arrays (NULL-terminated) --------------------------

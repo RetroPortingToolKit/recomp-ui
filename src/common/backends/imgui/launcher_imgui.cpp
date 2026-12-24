@@ -883,6 +883,34 @@ static void request_dlc_picker(LauncherModel* m) {
     ui_pick(m, std::move(req));
 }
 
+/* The picker of a declared system file, for the System card and for Home. The
+ * file types are the host's own list. */
+static void request_system_file_picker(LauncherModel* m, const LngFileRow& row,
+                                       bool home, bool builtin) {
+    PickRequest req;
+    req.title = std::string("Select ") + row.label;
+    req.description = row.label;
+    req.start_path = row.path;
+    const std::string patterns(row.patterns);
+    for (size_t start = 0; start < patterns.size();) {
+        size_t end = patterns.find_first_of(",;", start);
+        if (end == std::string::npos) end = patterns.size();
+        const std::string part = patterns.substr(start, end - start);
+        const size_t first = part.find_first_not_of(" \t");
+        if (first != std::string::npos)
+            req.patterns.push_back(part.substr(first, part.find_last_not_of(" \t") - first + 1));
+        start = end + 1;
+    }
+    if (req.patterns.empty()) req.patterns = {"*"};
+    req.on_pick = [m, home, id = std::string(row.id)](const char* selected) {
+        if (!selected) return;
+        if (home) launcher_model_pick_home_file(m, id.c_str(), selected);
+        else launcher_model_set_system_file(m, id.c_str(), selected);
+    };
+    if (builtin) open_builtin_picker(m, std::move(req));
+    else ui_pick(m, std::move(req));
+}
+
 // The picker title for a named required system file ("Select FDS BIOS
 // (disksys.rom)"), else NULL.
 static const char* named_bios_picker_title(const LauncherModel* m) {
@@ -1987,6 +2015,21 @@ void image_fit_centered(const LauncherTexture& t, float box_w, float box_h, floa
 }
 
 void eyebrow(const char* s) { eyebrow_tracked(ui_text(s)); }
+/* While set, keyboard and gamepad focus moves through the containers and cards
+ * drawn instead of stopping at each as an item to enter and leave: Home of a
+ * game with file rows, where the way is ROM -> file -> PLAY (draw_ui). */
+static bool g_nav_through_cards = false;
+static void nav_through_cards(ImGuiChildFlags& flags, ImGuiWindowFlags& wflags) {
+    if (!g_nav_through_cards) return;
+#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19090
+    flags |= ImGuiChildFlags_NavFlattened;
+    (void)wflags;
+#else
+    wflags |= ImGuiWindowFlags_NavFlattened;
+    (void)flags;
+#endif
+}
+
 // A card: filled + bordered. Hugs its content by default; `fill_h` stretches it
 // to the remaining height (used by the dashboard columns so the layout doesn't
 // leave a big empty gap under short cards).
@@ -2002,6 +2045,7 @@ bool begin_panel(const char* id, float logical_w = 0.0f, bool fill_h = false,
     ImGuiWindowFlags wflags = no_scroll ? (ImGuiWindowFlags_NoScrollbar |
                                            ImGuiWindowFlags_NoScrollWithMouse)
                                         : 0;
+    nav_through_cards(flags, wflags);
     return ImGui::BeginChild(id, ImVec2(px(logical_w), 0.0f), flags, wflags);
 }
 void end_panel() { ImGui::EndChild(); }
@@ -2011,6 +2055,7 @@ void end_panel() { ImGui::EndChild(); }
 // which reads as "dead space".
 bool begin_container(const char* id, ImVec2 size, ImGuiChildFlags flags = ImGuiChildFlags_None,
                      ImGuiWindowFlags wflags = 0) {
+    nav_through_cards(flags, wflags);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     const bool visible = ImGui::BeginChild(id, size, flags, wflags);
     // Only this layout container is transparent. Restore the card color before
@@ -3259,6 +3304,90 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
 
 }
 
+/* The row of Home where the keyboard and the gamepad start: the first file
+ * that keeps PLAY off, as ImGui cannot Tab away from a disabled PLAY. -1: PLAY
+ * itself, as on every Home without file rows. */
+static int home_start_row(const LauncherModel* m) {
+    LngFileRow row;
+    const int count = launcher_model_home_file_count(m);
+    if (count < 2) return -1;
+    for (int i = m->rom_sources ? 1 : 0; i < count; ++i)
+        if (launcher_model_home_file_get(m, i, &row) && row.state != LNG_FILE_READY) return i;
+    return -1;
+}
+
+// Home's rows below the ROM: one per file the game needs beside it
+// (launcher_model_home_file_get), each drawn as the ROM is -- marked headline,
+// reason, File, Browse. Nothing for a game that needs only its ROM. With
+// `measure` nothing is drawn; the height the rows take is returned either way.
+static float draw_home_files(LauncherModel* m, const LauncherTheme& th, float availw,
+                             bool measure = false) {
+    const int count = launcher_model_home_file_count(m);
+    const bool offered = launcher_model_home_offers_files(m);
+    const float gap = ImGui::GetStyle().ItemSpacing.y, line = ImGui::GetTextLineHeight();
+    const float mark_w = line + px(6);
+    const bool builtin = builtin_file_picker_should_be_offered();
+    float height = 0;
+    const auto note = [&](const char* text) {
+        height += ImGui::CalcTextSize(text, nullptr, false, availw).y + gap;
+        if (measure) return;
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+        ImGui::TextColored(col(th.warn), "%s", text);
+        ImGui::PopTextWrapPos();
+    };
+    if (offered)
+        if (const char* error = launcher_model_system_files_error(m)) note(ui_text(error));
+    if (!measure) ImGui::BeginDisabled(launcher_model_system_files_locked(m));
+    for (int i = 1; i < count; ++i) {
+        LngFileRow row;
+        if (!launcher_model_home_file_get(m, i, &row)) continue;
+        const bool ready = row.state == LNG_FILE_READY;
+        const float text_w = availw - mark_w;
+        const ImVec2 head = ImGui::CalcTextSize(row.headline, nullptr, false, text_w);
+        const float detail_h = row.detail[0] ? ImGui::CalcTextSize(row.detail, nullptr, false, availw).y + gap : 0;
+        const float table_h = line + ImGui::GetStyle().CellPadding.y * 2.0f;
+        height += px(12) + gap + head.y + gap + detail_h + table_h + gap + px(6) + gap + px(34) + gap +
+                  (builtin ? px(28) + gap : 0);
+        if (measure) continue;
+        ImGui::PushID(row.id);
+        ImGui::Dummy(ImVec2(0, px(12)));
+        if (head.x + mark_w < availw && head.y <= line * 1.5f)      // one line: centered, as the ROM's
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availw - mark_w - head.x) * 0.5f);
+        state_mark(ready, th);
+        ImGui::SameLine(0, px(6));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_w);
+        ImGui::TextColored(col(ready ? th.good : th.warn), "%s", row.headline);
+        ImGui::PopTextWrapPos();
+        if (row.detail[0]) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+            ImGui::TextColored(col(th.text_muted), "%s", row.detail);
+            ImGui::PopTextWrapPos();
+        }
+        if (ImGui::BeginTable("meta", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, px(76));
+            ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
+            kv_row("File", row.name, th, false, false);
+            ImGui::EndTable();
+            if (row.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", row.path);
+        }
+        ImGui::Dummy(ImVec2(0, px(6)));
+        char label[96];
+        snprintf(label, sizeof(label), "%s %s", ui_text("Browse For"), ui_text(row.noun));
+        if (ImGui::Button(label, ImVec2(availw, px(34))))
+            request_system_file_picker(m, row, /*home=*/true, /*builtin=*/false);
+        if (home_start_row(m) == i) ImGui::SetItemDefaultFocus();
+        if (builtin) {       // the ROM's row says why
+            snprintf(label, sizeof(label), "%s %s (built-in)", ui_text("Browse For"), ui_text(row.noun));
+            if (ImGui::Button(label, ImVec2(availw, px(28))))
+                request_system_file_picker(m, row, /*home=*/true, /*builtin=*/true);
+        }
+        ImGui::PopID();
+    }
+    if (!measure) ImGui::EndDisabled();
+    if (offered && m->system_file_error[0]) note(m->system_file_error);
+    return height;
+}
+
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
     if (!begin_panel("game", 0, fill_h)) { end_panel(); return; }
     // No "GAME" eyebrow: the box art itself tells the user this is the game.
@@ -3270,6 +3399,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     }
     if (m->rom_sources) {
         draw_rom_sources(m, th, availw);
+        draw_home_files(m, th, availw);
         RecompLauncherCRomSource selected{};
         if (!launcher_model_rom_source_get(m, m->rom_source_selected, &selected) || !selected.primary) {
             end_panel(); return;
@@ -3314,6 +3444,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         if (m->msu1_patch_available) reserve += px(198.0f);  // MSU-1 patch-available sub-block
                                                               // (title + up-to-3-line wrapped note + 2 stacked buttons)
         if (builtin_file_picker_should_be_offered()) reserve += px(84.0f);
+        reserve += draw_home_files(m, th, availw, /*measure=*/true);
         if (m->setup_error[0])
             reserve += ImGui::CalcTextSize(m->setup_error, nullptr, false, availw).y
                        + ImGui::GetStyle().ItemSpacing.y;
@@ -3471,6 +3602,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         else
             request_rom_picker(m, title, NULL, 0, NULL, false);
     }
+    if (home_start_row(m) == 0) ImGui::SetItemDefaultFocus();
 
     // No desktop file-picker service, or the one this host has just failed:
     // say so and give the in-app browser its own control, rather than leaving
@@ -3504,6 +3636,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
 
     } else ImGui::TextDisabled("%s", ui_text("This disc was chosen before the game started. To change it, quit and start again."));
 
+    draw_home_files(m, th, availw);
     } // Original single-source artwork, metadata and picker.
 
     if (m->prepare_on_select && m->setup_status[0]) {
@@ -7189,7 +7322,9 @@ void panel_input_draw(LauncherModel* m, const LauncherTheme* th) {
 // profile lists "system" (PSX, GBA) AND only shown for a game instance that
 // needs one (has_bios) — composition + availability, both layers, matching
 // the architecture.
-int avail_system(const LauncherModel* m) { return m->system_files || m->system_media_keys_required || (s_host_controls && s_host_controls->field_count>0) || launcher_model_bios_applies(m); }
+int avail_system(const LauncherModel* m) {
+    return launcher_model_system_page_offered(m, s_host_controls ? s_host_controls->field_count : 0);
+}
 
 // SYSTEM card for a host-named required system file (GameInfo.bios_name, e.g.
 // the Famicom Disk System BIOS): the file in use (the player's pick, or what
@@ -7238,64 +7373,47 @@ static void draw_additional_system_files(LauncherModel* m, const LauncherTheme& 
         ImGui::TextColored(col(th.warn), "%s", ui_text("System file information is unavailable."));
         return;
     }
-    ImGui::BeginDisabled(m->setup_preparing || m->in_session || launcher_model_launch_announced(m));
+    ImGui::BeginDisabled(launcher_model_system_files_locked(m));
     for (int i = 0; i < count; ++i) {
-        RecompLauncherCSystemFile file{};
-        if (!launcher_model_system_file_get(m, i, &file)) {
+        LngFileRow row;
+        if (!launcher_model_system_file_row(m, i, &row)) {
             ImGui::TextColored(col(th.warn), "%s", ui_text("System file information is unavailable."));
             continue;
         }
         ImGui::PushID(i);
-        const char* label = file.label[0] ? file.label : "System file";
-        ImGui::TextWrapped("%s", label);
+        ImGui::TextWrapped("%s", row.label);
         const float button_width = px(104);
         const float path_width = std::max(px(50), ImGui::GetContentRegionAvail().x - button_width - px(th.spacing_sm));
         char path[256];
-        elide_left(file.path[0] ? file.path : ui_text("Not selected"), path_width, path, sizeof(path));
+        elide_left(row.path[0] ? row.path : ui_text("Not selected"), path_width, path, sizeof(path));
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(col(file.path[0] ? th.text : th.text_muted), "%s", path);
-        if (file.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file.path);
+        ImGui::TextColored(col(row.path[0] ? th.text : th.text_muted), "%s", path);
+        if (row.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", row.path);
         ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - button_width);
-        if (ImGui::Button(ui_text("Select..."), ImVec2(button_width, px(34)))) {
-            PickRequest req;
-            req.title = std::string("Select ") + label;
-            req.description = label;
-            req.start_path = file.path;
-            const std::string patterns(file.file_patterns);
-            for (size_t start = 0; start < patterns.size();) {
-                size_t end = patterns.find_first_of(",;", start);
-                if (end == std::string::npos) end = patterns.size();
-                const std::string part = patterns.substr(start, end - start);
-                const size_t first = part.find_first_not_of(" \t");
-                if (first != std::string::npos)
-                    req.patterns.push_back(part.substr(first, part.find_last_not_of(" \t") - first + 1));
-                start = end + 1;
-            }
-            if (req.patterns.empty()) req.patterns = {"*"};
-            req.on_pick = [m, id=std::string(file.id)](const char* selected) {
-                if (selected) launcher_model_set_system_file(m, id.c_str(), selected);
-            };
-            ui_pick(m, std::move(req));
-        }
-        const bool ready = file.path[0] && file.verified;
-        const bool bad = !ready && (file.required || file.path[0]);
+        if (ImGui::Button(ui_text("Select..."), ImVec2(button_width, px(34))))
+            request_system_file_picker(m, row, /*home=*/false, /*builtin=*/false);
+        const bool ready = row.state == LNG_FILE_READY;
+        const bool bad = !ready && (row.required || row.path[0]);
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
-        ImGui::TextColored(col(bad ? th.warn : ready ? th.good : th.text_muted), "%s",
-            file.status[0] ? file.status : ui_text(ready ? "Ready" : file.required ? "Required" : "Optional"));
+        ImGui::TextColored(col(bad ? th.warn : ready ? th.good : th.text_muted), "%s", ui_text(row.status));
         ImGui::PopTextWrapPos();
-        if (file.path[0] && ImGui::SmallButton(ui_text("Clear")))
-            launcher_model_set_system_file(m, file.id, "");
+        if (row.path[0] && ImGui::SmallButton(ui_text("Clear")))
+            launcher_model_set_system_file(m, row.id, "");
         ImGui::Dummy(ImVec2(0, px(8)));
         ImGui::PopID();
     }
-    if (m->system_file_error[0])
+    if (m->system_file_error[0]) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
         ImGui::TextColored(col(th.warn), "%s", m->system_file_error);
+        ImGui::PopTextWrapPos();
+    }
     ImGui::EndDisabled();
 }
 
 #include "launcher_host_system.inc"
 void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
     if (m->system_files) {
+        eyebrow("SYSTEM");   /* what "Settings > System" refers to */
         draw_additional_system_files(m, th);
         if (!m->system_media_keys_required && !(s_host_controls && s_host_controls->field_count>0) &&
             !launcher_model_bios_applies(m)) return;
@@ -7318,7 +7436,7 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
     }
 
     if (s_host_controls && s_host_controls->field_count>0) { draw_host_system(m); return; }
-    eyebrow("SYSTEM");
+    if (!m->system_files) eyebrow("SYSTEM");
 
     if (m->bios_name) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(14), px(8)));
@@ -7571,8 +7689,9 @@ void panel_solar_draw(LauncherModel* m, const LauncherTheme* th) {
 }
 
 // Hotkeys module: the universal emulator-hotkeys catalog, opt-in per system
-// via SystemProfile.hotkeys_mask. SNES opts into LNG_HOTKEYS_ALL — the full
-// catalog, grid byte-identical to the original hardcoded panel. PSX opts into
+// via SystemProfile.hotkeys_mask. LNG_HOTKEYS_ALL is the full catalog of the
+// original hardcoded panel; SNES has all of it but the retired renderer
+// toggle, plus the save-state and rewind keys. PSX opts into
 // a narrower everyday-transport subset (launcher_system.h), so its grid packs
 // only the set bits — no holes, columns re-wrap around the smaller count.
 void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
@@ -15076,8 +15195,8 @@ static void draw_mod_packages(LauncherModel* m, const LauncherTheme& th) {
             if (!mods->install_archive || !mods->install_archive(mods->ctx, path))
                 mod_note_error(m);
             else
-                std::snprintf(m->mod_status, sizeof(m->mod_status),
-                              "Package installed. Changes apply when you press PLAY.");
+                launcher_model_note_mod_installed(
+                    m, ui_text("Package installed. Changes apply when you press PLAY."));
         });
     }
     if (can_install) ImGui::SameLine();
@@ -15737,8 +15856,8 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                 !mods->install_archive(mods->ctx, path)) {
                 mod_note_error(m);
             } else {
-                std::snprintf(m->mod_status, sizeof(m->mod_status),
-                              "%s", ui_text("Package installed. Changes apply when you press PLAY."));
+                launcher_model_note_mod_installed(
+                    m, ui_text("Package installed. Changes apply when you press PLAY."));
             }
         });
     }
@@ -17067,6 +17186,12 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
             ImGui::SetTooltip("Select the common key in Settings first.");
         } else if (!launcher_model_rom_sources_ready(m)) {
             ImGui::SetTooltip("Select and verify every required game image on Home first.");
+        } else if (char files[2048]; launcher_model_home_files_blocker(m, files, sizeof(files))) {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+            ImGui::TextUnformatted(files);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
         } else if (!launcher_model_system_files_ready(m)) {
             ImGui::SetTooltip("Select and verify the required system files in Settings first.");
         } else if (launcher_model_custom_content_busy(m)) {
@@ -17116,7 +17241,8 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     if (!play_enabled && !launching && !missing_player && ImGui::IsItemClicked() &&
         m->setup_wizard_supported)
         m->setup_wizard_open = true;
-    ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
+    if (m->view != LNG_VIEW_DASHBOARD || home_start_row(m) < 0)
+        ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
     (void)win;
 }
 
@@ -18432,6 +18558,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     const float footer_h = px(92.0f);   // divider + clearance + CTA + its glow
     float body_h = ImGui::GetContentRegionAvail().y - footer_h;
     if (body_h < px(80.0f)) body_h = px(80.0f);
+    g_nav_through_cards = m->view == LNG_VIEW_DASHBOARD && launcher_model_home_file_count(m) > 1;
     begin_container("body", ImVec2(0, body_h));
     switch (m->view) {
         case LNG_VIEW_DASHBOARD:  draw_dashboard(m, th, logical_w); break;
@@ -18449,7 +18576,25 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     reveal_disc_note_in_body();
     end_container();
 
-    draw_footer(m, th, footer_h);
+    if (g_nav_through_cards) {
+        /* The footer in a container of its own, the full width of the window
+         * so that PLAY's glow is not cut: from an item of the window itself
+         * ImGui would prefer the window's other items (the header's) to the
+         * cards in between. */
+        const ImVec2 pad(ImGui::GetStyle().WindowPadding.x, 0.0f);
+        ImGui::SetCursorPosX(0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+        /* Not taller than what is left, or the page itself would scroll. */
+        const float room = std::min(footer_h, ImGui::GetContentRegionAvail().y);
+        begin_container("footer", ImVec2(ImGui::GetWindowWidth(), room), ImGuiChildFlags_AlwaysUseWindowPadding,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PopStyleVar();
+        g_nav_through_cards = false;
+        draw_footer(m, th, footer_h);
+        end_container();
+    } else {
+        draw_footer(m, th, footer_h);
+    }
     if (launch_commit_pending()) {
         /* PLAY queued a job in the footer. Finish this drawing stack without
          * any later modal/provider/model callbacks; start only after return. */

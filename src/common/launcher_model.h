@@ -1082,6 +1082,54 @@ bool launcher_model_system_file_get(const LauncherModel* m, int index,
 bool launcher_model_set_system_file(LauncherModel* m, const char* id,
                                    const char* original_path);
 bool launcher_model_system_files_ready(const LauncherModel* m);
+// Why the provider's list cannot be used (a broken callback table or count, an
+// unreadable row, two rows with one id), or NULL. Such a list is never ready.
+const char* launcher_model_system_files_error(const LauncherModel* m);
+// Files cannot be picked now (a game is running, or a launch or a setup job is
+// under way): the pickers are greyed and a pick is refused.
+bool launcher_model_system_files_locked(const LauncherModel* m);
+
+// ---- the files a game needs, as every screen shows them ----
+// Home, the System card and the script's report draw one of these; the words
+// and the state are decided here, never by a screen.
+typedef enum {
+    LNG_FILE_MISSING = 0,   // nothing selected
+    LNG_FILE_REFUSED,       // selected, not accepted
+    LNG_FILE_READY,         // selected and verified
+} LngFileState;
+typedef struct LngFileRow {
+    char id[64];            // the host's id; "rom" for the ROM row of Home
+    char label[128];
+    char path[1024];
+    char name[256];         // file name, "(none)" without one
+    char status[1024];      // the verdict: the host's words, or Ready/Required/Optional
+    // The row the way Home draws the ROM: one marked line, then the reason. A
+    // verdict that names the file already ("Some patch verified.") is the
+    // headline itself; else the label is, over the verdict. On Home a verified
+    // file says only that ("Patch verified."), its name being in the row.
+    char headline[1024];
+    char detail[1024];      // "" when the headline says it all
+    char noun[32];          // what the Browse button calls it: "Browse For Patch"
+    char patterns[256];     // comma-separated picker globs
+    LngFileState state;
+    bool required;
+} LngFileRow;
+bool launcher_model_system_file_row(const LauncherModel* m, int index, LngFileRow* out);
+// Home's files in order: row 0 is the ROM, then every required system file when
+// the console opts in (SystemProfile.home_system_files). Always at least 1.
+int launcher_model_home_file_count(const LauncherModel* m);
+bool launcher_model_home_file_get(const LauncherModel* m, int index, LngFileRow* out);
+// Home has rows for this game's system files (the console opts in and the game
+// declares a list).
+bool launcher_model_home_offers_files(const LauncherModel* m);
+// What a Browse button of Home does with its pick. False: no such row, or refused.
+bool launcher_model_pick_home_file(LauncherModel* m, const char* id, const char* path);
+// Which of Home's files keep Play off, with the reason of every refused one on
+// its own line. False with "" when none does, or when Home only has the ROM
+// (the ROM's own wording then stands).
+bool launcher_model_home_files_blocker(const LauncherModel* m, char* out, size_t cap);
+// The selected ROM or disc may be launched.
+bool launcher_model_rom_ready(const LauncherModel* m);
 // True when the game gives any fingerprint, i.e. an unverified ROM is refused.
 bool launcher_model_rom_has_fingerprint(const LauncherModel* m);
 // Short headline for m->rom_verdict ("ROM verified", "Wrong ROM", ...), using
@@ -1516,6 +1564,9 @@ int launcher_model_preset_count(const LauncherModel* m);
 bool launcher_model_preset_get(const LauncherModel* m, int index,
                                RecompLauncherCModPreset* out);
 int launcher_model_apply_preset(LauncherModel* m, const char* id);
+/* After a successful install_archive: the Mods page says the provider's
+ * install_notice (what was left out), else `installed`. */
+void launcher_model_note_mod_installed(LauncherModel* m, const char* installed);
 int launcher_model_store_preset(LauncherModel* m, const char* id,
                                const char* name, int capture_current);
 int launcher_model_delete_preset(LauncherModel* m, const char* id);
@@ -1784,6 +1835,10 @@ bool launcher_model_bundled_bios_offered(const LauncherModel* m);
 bool launcher_model_setup_bios_blocks_generate(const LauncherModel* m);
 // The SYSTEM card / BIOS state applies to this image (has_bios and the host
 // did not say the selected image needs none).
+/* Settings > System is drawn: a host system-file provider (GameInfo.system_files,
+ * e.g. a fixed-content executable's patch), required media keys, host system
+ * controls, or a BIOS that applies. An ordinary game has none of them. */
+bool launcher_model_system_page_offered(const LauncherModel* m, int host_control_fields);
 bool launcher_model_bios_applies(const LauncherModel* m);
 // A BIOS is required for the selected image and none usable is present:
 // PLAY is disabled and the dashboard shows the "required" notice.

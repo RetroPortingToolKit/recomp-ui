@@ -328,6 +328,9 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             resource[path - (c + 16)] = 0;
             launcher_model_import_mod_resource(m, feature.package_id, feature.id, resource, path + 1);
         }
+    } else if (strncmp(c, "rom:", 4) == 0) {
+        /* The Home ROM picker's pick, without a file dialog. */
+        launcher_model_set_rom(m, c + 4);
     } else if (strncmp(c, "system-file:", 12) == 0) {
         char id[64];
         const char* path = strchr(c + 12, '|');
@@ -338,6 +341,34 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             id[path - (c + 12)] = 0;
             if (!launcher_model_set_system_file(m, id, path + 1))
                 fprintf(stderr, "[dbg] System file refused: %s\n", id);
+        }
+    } else if (strncmp(c, "home-file:", 10) == 0) {
+        /* A Browse button of Home and its pick: refused for a file that Home
+         * has no row for, also when Settings has one. */
+        char id[64];
+        const char* path = strchr(c + 10, '|');
+        if (!path || path == c + 10 || (size_t)(path - (c + 10)) >= sizeof id) {
+            fprintf(stderr, "[dbg] Invalid home-file selection\n");
+        } else {
+            memcpy(id, c + 10, (size_t)(path - (c + 10)));
+            id[path - (c + 10)] = 0;
+            if (!launcher_model_pick_home_file(m, id, path + 1))
+                fprintf(stderr, "[dbg] Home file refused: %s\n", id);
+        }
+    } else if (strcmp(c, "home-files") == 0) {
+        /* What Home shows for each file, and why Play is off. */
+        static const char* const states[] = { "missing", "refused", "verified" };
+        char why[2048];
+        LngFileRow row;
+        for (int i = 0; launcher_model_home_file_get(m, i, &row); ++i)
+            fprintf(stderr, "[dbg] home file %d %s %s | %s | %s | %s | [%s]\n", i, row.id,
+                    states[row.state], row.headline, row.detail, row.name, row.noun);
+        if (launcher_model_can_launch(m)) fprintf(stderr, "[dbg] play: ready\n");
+        else if (!launcher_model_home_files_blocker(m, why, sizeof why))
+            fprintf(stderr, "[dbg] play: blocked\n");
+        else {
+            for (char* q = why; *q; ++q) if (*q == '\n') *q = ' ';
+            fprintf(stderr, "[dbg] play: blocked: %s\n", why);
         }
     } else if (strncmp(c, "import-save:", 12) == 0) {
         // The selected game's real preview action, without a file dialog.
