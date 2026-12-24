@@ -597,6 +597,22 @@ if(BUILD_TESTING)
         NAME recomp-ui-launcher-internal-resolution
         COMMAND $<TARGET_FILE:recomp-ui-launcher-internal-resolution-test>)
 
+    # The engine's account of the scale the last session ran at
+    # (GameInfo.render_status_path): a line only when it was not as asked.
+    add_executable(recomp-ui-launcher-render-status-test
+        tests/launcher_render_status_test.c
+        src/common/crc32.c
+        src/common/sha1.c
+        src/common/sha256.c
+        src/common/ips_patch.c
+        src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-render-status-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-render-status-test PRIVATE ${RUI_SDL_TARGET})
+    add_test(
+        NAME recomp-ui-launcher-render-status
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-render-status-test>)
+
     # Rendering pipeline rows (Render thread / Present thread / Frame
     # generation): host-gated, OpenGL only, children need Render thread.
     add_executable(recomp-ui-launcher-render-pipeline-test

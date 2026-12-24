@@ -3271,7 +3271,14 @@ typedef struct RecompLauncherCGameInfo {
     int camera_zoom_pixel_base;
     int combined_input_supported; /* keyboard and gamepad on the same seat */
     int volume_max_percent; /* zero = 100 */
+    /* Optional: a file the game's engine writes with the scale its last
+     * session really ran at (plain key=value; launcher_render_status.h has
+     * the keys). Read when the launcher opens; a line by the scale row says
+     * what happened when it was not what was asked (refused, reduced,
+     * unavailable). NULL, missing or unreadable: nothing is shown. Borrowed. */
+    const char* render_status_path;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_RENDER_STATUS 1
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
 #define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1

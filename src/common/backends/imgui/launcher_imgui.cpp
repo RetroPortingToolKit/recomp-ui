@@ -6348,6 +6348,18 @@ bool draw_vsync_overridden_row(LauncherModel* m, const LauncherTheme& th) {
     return true;
 }
 
+/* What the last session really ran at, from the engine's status file
+ * (GameInfo.render_status_path, launcher_render_status.h), under the scale
+ * row: only when it was not what was asked. Amber: a state to know about,
+ * not an error in this window. */
+static void draw_render_status(const LauncherModel* m, const LauncherTheme& th) {
+    const char* line = launcher_model_render_status(m);
+    if (!line || !*line) return;
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(col(th.warn), "%s", line);
+    ImGui::PopTextWrapPos();
+}
+
 void draw_render_pipeline_controls(LauncherModel* m, const LauncherTheme& th) {
     if (!launcher_model_render_pipeline_offered(m)) return;
     row_label_right("Render thread", th, ImGui::GetFrameHeight());
@@ -6604,6 +6616,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::TextColored(col(th.text_muted), "%s", ui_text(note));
             ImGui::PopTextWrapPos();
         }
+        draw_render_status(m, th);
     } else if (m->has_supersampling) {
         const float sw = settings_cycle_w(m, "Supersampling", th,
             launcher_model_cycle_supersampling, launcher_model_supersampling_label);
@@ -6619,6 +6632,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 "Netplay (OpenGL): present quality via GPU FBO;\n"
                 "CPU VRAM authority stays at 1x for snaps/digests.");
         }
+        draw_render_status(m, th);
     }
 
     // Universal fullscreen row (every console — no longer gated on the

@@ -28,6 +28,7 @@
 #include "sha256.h"
 #include "sha1.h"
 #include "ips_patch.h"
+#include "launcher_render_status.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -771,6 +772,7 @@ void launcher_model_init(LauncherModel* m,
         m->internal_resolution_values = game->internal_resolution_values;
         m->num_internal_resolutions   = game->num_internal_resolutions;
         m->internal_resolution_note   = game->internal_resolution_note;
+        launcher_model_load_render_status(m, game->render_status_path);
         m->has_render_pipeline         = game->has_render_pipeline != 0;
         m->frame_generation_hidden     = game->frame_generation_hidden != 0;
         m->linear_filter_hidden        = game->linear_filter_hidden != 0;
@@ -3237,6 +3239,25 @@ void launcher_model_set_internal_resolution(LauncherModel* m, int i) {
     if (!launcher_model_internal_resolution_offered(m)) return;
     if (i < 0 || i >= m->num_internal_resolutions) return;
     m->s.internal_resolution = m->internal_resolution_values[i];
+}
+
+const char* launcher_model_render_status(const LauncherModel* m) {
+    return m ? m->render_status_line : "";
+}
+
+void launcher_model_load_render_status(LauncherModel* m, const char* path) {
+    m->render_status_line[0] = 0;
+    if (!path || !*path) return;
+    FILE* f = lm_fopen_utf8(path, "rb");
+    if (!f) return;
+    char text[2048];
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    LauncherRenderStatus status;
+    if (launcher_render_status_parse(text, &status))
+        launcher_render_status_line(&status, m->in_session, m->render_status_line,
+                                    sizeof(m->render_status_line));
 }
 
 const char* launcher_model_internal_resolution_note(const LauncherModel* m) {

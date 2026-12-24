@@ -485,6 +485,9 @@ typedef struct {
     const int*         internal_resolution_values;
     int                num_internal_resolutions;
     const char*        internal_resolution_note;
+    // GameInfo.render_status_path, read once at init: what the last session
+    // really ran at, when it was not what was asked ("" otherwise).
+    char               render_status_line[256];
     bool               has_render_pipeline;   // GameInfo.has_render_pipeline
     bool               frame_generation_hidden;
     // GameInfo.linear_filter_hidden: no legacy "Linear filtering" row.
@@ -1300,6 +1303,12 @@ int         launcher_model_internal_resolution_index(const LauncherModel* m);
 const char* launcher_model_internal_resolution_label(const LauncherModel* m);
 void        launcher_model_set_internal_resolution(LauncherModel* m, int i);
 const char* launcher_model_internal_resolution_note(const LauncherModel* m);
+/* The engine's account of the last session's scale (GameInfo
+ * .render_status_path), or "" when it ran as asked or there is no file. */
+const char* launcher_model_render_status(const LauncherModel* m);
+/* Re-read GameInfo.render_status_path into m->render_status_line (init calls
+ * it; exposed for tests). */
+void        launcher_model_load_render_status(LauncherModel* m, const char* path);
 /* Seed/validate Settings.internal_resolution against the vocabulary: a value
  * the host does not list (including unset) selects the first entry.
  * launcher_model_init calls it; exposed for tests. */
