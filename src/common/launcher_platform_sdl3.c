@@ -3,6 +3,7 @@
 #include "launcher_platform.h"
 #include "launcher_boot_timing.h"
 #include "launcher_gl.h"
+#include "recomp_launcher.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,6 +175,7 @@ bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
     p->previous_gl = SDL_GL_GetCurrentContext();
     const SDL_InitFlags required = SDL_INIT_GAMEPAD | SDL_INIT_SENSOR;
     const SDL_InitFlags missing = required & ~SDL_WasInit(required);
+    if (missing & SDL_INIT_GAMEPAD) recomp_launcher_use_controller_db();
     if (missing && !SDL_InitSubSystem(missing)) {
         fprintf(stderr, "[launcher] SDL_InitSubSystem failed: %s\n", SDL_GetError());
         p->borrowed_subsystems = missing & SDL_WasInit(missing);
@@ -202,6 +204,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
 
     SDL_SetMainReady();   // we built with SDL_MAIN_HANDLED (real main() is entry)
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS5", "1");
+    recomp_launcher_use_controller_db();
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_SENSOR)) {
         fprintf(stderr, "[launcher] SDL_Init failed: %s\n", SDL_GetError());
         return false;

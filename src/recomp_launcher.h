@@ -3401,6 +3401,12 @@ enum {
 };
 int recomp_launcher_parse_cli_args(int* argc, char** argv);
 int recomp_launcher_cli_should_skip(int mode, int saved_skip_launcher);
+/* Let SDL read controller layouts from gamecontrollerdb.txt beside the program
+ * (or beside the AppImage). The launcher calls this before it starts SDL; a
+ * host that can skip the launcher calls it before its own SDL_Init. Returns
+ * nonzero when a mapping file is in use. */
+#define RECOMP_LAUNCHER_HAS_CONTROLLER_DB 1
+int recomp_launcher_use_controller_db(void);
 /* Copied process-local metadata; set before opening the launcher, NULL clears.
  * Existing hosts remain unchanged until they supply their game build version. */
 void recomp_launcher_set_game_version(const char* version);

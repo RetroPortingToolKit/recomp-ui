@@ -104,6 +104,23 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME recomp-ui-input-report COMMAND recomp-ui-input-report-test
         "${CMAKE_CURRENT_BINARY_DIR}/input-report-test.jsonl")
+    # Its own folder: the test writes gamecontrollerdb.txt beside itself.
+    add_executable(recomp-ui-controller-db-test tests/launcher_controller_db_test.c src/common/launcher_controller_db.c)
+    set_target_properties(recomp-ui-controller-db-test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/controller-db-test")
+    target_include_directories(recomp-ui-controller-db-test PRIVATE src src/common)
+    target_compile_definitions(recomp-ui-controller-db-test PRIVATE ${RUI_SDL_DEFS})
+    target_link_libraries(recomp-ui-controller-db-test PRIVATE ${RUI_SDL_TARGET})
+    if(MSVC)
+        target_compile_options(recomp-ui-controller-db-test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(recomp-ui-controller-db-test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME recomp-ui-controller-db COMMAND recomp-ui-controller-db-test)
+    if(WIN32)
+        set_tests_properties(recomp-ui-controller-db PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:${RUI_SDL_TARGET}>")
+    endif()
     if(EXISTS "${RECOMP_UI_PSXRECOMP_ROOT}/recompiler/src/player_settings.h")
         add_executable(recomp-ui-psx-settings-draw tests/psx_settings_draw_test.cpp)
         target_link_libraries(recomp-ui-psx-settings-draw PRIVATE ${RUI_SDL_TARGET} ${RUI_GL_LIBS})
