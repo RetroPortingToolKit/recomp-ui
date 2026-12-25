@@ -1829,6 +1829,20 @@ int launcher_binds_psx_name_is_custom(const char* guid) {
     return rui_psx_pad_binds_name_is_custom(psx_input_ini_path(), guid);
 }
 
+void launcher_binds_hydrate_gba_pad_name(LauncherModel* m, const LauncherPad* pads,
+                                         int pad_count) {
+    if(!m || !is_gba_profile(m) || m->s.player_src[0]!=2 || m->player_pad_name[0][0])return;
+    const char* guid=m->s.player_gamepad_guid[0];
+    if(!guid[0])return;
+    for(int i=0;i<pad_count;++i) if(!strcmp(pads[i].guid,guid)) {
+        copy_str(m->player_pad_name[0],sizeof(m->player_pad_name[0]),pads[i].name);
+        m->player_pad_id[0]=pads[i].id;
+        return;
+    }
+    rui_pad_binds_name(&kRuiGbaPadSpec,gba_input_ini_path(),guid,m->player_pad_name[0],
+                       (int)sizeof(m->player_pad_name[0]));
+}
+
 void launcher_binds_save_deadzone(LauncherModel* m, int player) {
     if(!m || !is_gba_profile(m) || player!=1 || m->s.player_src[0]!=2 ||
        !m->s.player_gamepad_guid[0][0])return;

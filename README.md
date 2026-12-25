@@ -90,6 +90,14 @@ input-only control. The existing `RECOMP_LAUNCHER_MOD_VALUE_MAX` capacity still
 applies: overlong selections are rejected rather than truncated to another
 filename.
 
+### Controllers SDL does not recognise
+
+Put a `gamecontrollerdb.txt` in SDL's mapping format beside the program (or
+beside the AppImage). The launcher and the game both read it, so plain USB HID
+adapters show up like any other gamepad. Each line needs its `platform:` field.
+A host that can skip the launcher calls `recomp_launcher_use_controller_db()`
+before its own `SDL_Init`.
+
 ## Architecture: composition + inheritance
 
 recomp-ui is **one** launcher composed differently per console — never a

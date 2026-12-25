@@ -16,6 +16,7 @@
 #include "launcher_platform.h"
 #include "launcher_boot_timing.h"
 #include "launcher_gl.h"
+#include "recomp_launcher.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -191,6 +192,7 @@ bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
     p->previous_gl = SDL_GL_GetCurrentContext();
     const Uint32 required = SDL_INIT_GAMECONTROLLER | SDL_INIT_SENSOR;
     const Uint32 missing = required & ~SDL_WasInit(required);
+    if (missing & SDL_INIT_GAMECONTROLLER) recomp_launcher_use_controller_db();
     if (missing && SDL_InitSubSystem(missing) != 0) {
         fprintf(stderr, "[launcher] SDL_InitSubSystem failed: %s\n", SDL_GetError());
         p->borrowed_subsystems = missing & SDL_WasInit(missing);
@@ -250,6 +252,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     // every Linux install has.
     SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
 #endif
+    recomp_launcher_use_controller_db();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER |
                  SDL_INIT_SENSOR) != 0) {   // SDL2: 0 == success
         fprintf(stderr, "[launcher] SDL_Init failed: %s\n", SDL_GetError());
@@ -511,6 +514,11 @@ void launcher_platform_close(LauncherPlatform* p) {
         SDL_zerop(p);
         return;
     }
+    /* Read what queued up while the last action ran. On Windows each unread raw
+     * input report of a controller holds one of the process's 10,000 window
+     * objects, and SDL_Quit() does not give them back: after a long blocking
+     * launch the game could not create its window. */
+    SDL_PumpEvents();
     if (p->gl)     { SDL_GL_DeleteContext(p->gl); p->gl = NULL; }
     if (p->window) { SDL_DestroyWindow(p->window); p->window = NULL; }
     SDL_GL_ResetAttributes();   // leave a clean slate for the game's SDL usage
