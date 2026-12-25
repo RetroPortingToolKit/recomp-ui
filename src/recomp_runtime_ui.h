@@ -230,7 +230,9 @@ typedef struct RecompRuntimeUiStandardConfig {
     const RecompRuntimeUiItem *extra_items;
     size_t extra_item_count;
     int state_slot_count;            /* default: 10 */
+    int volume_max_percent;          /* default: 100 */
 } RecompRuntimeUiStandardConfig;
+#define RECOMP_RUNTIME_UI_HAS_VOLUME_MAX 1
 
 /*
  * Creates a host-owned in-game menu. The descriptor and all strings referenced

@@ -5028,6 +5028,10 @@ void draw_source_selectables(LauncherModel* m, int p) {
         choose(0, 0, nullptr, nullptr);
         if (psx) launcher_binds_refresh(m);
     }
+    if (m->combined_input_supported && ImGui::Selectable(ui_text("Keyboard + Gamepad"),
+        m->s.player_src[p] == RECOMP_LAUNCHER_SRC_BOTH)) {
+        choose(RECOMP_LAUNCHER_SRC_BOTH, 0, nullptr, nullptr);
+    }
     if (m->has_mouse_controls && p == 0) {
         const bool kbm = m->s.player_src[p] == 1 && m->s.mouse_enabled;
         const bool kb  = m->s.player_src[p] == 1 && !m->s.mouse_enabled;
