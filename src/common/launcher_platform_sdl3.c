@@ -3,6 +3,7 @@
 #include "launcher_platform.h"
 #include "launcher_boot_timing.h"
 #include "launcher_gl.h"
+#include "recomp_launcher.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,6 +175,7 @@ bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
     p->previous_gl = SDL_GL_GetCurrentContext();
     const SDL_InitFlags required = SDL_INIT_GAMEPAD | SDL_INIT_SENSOR;
     const SDL_InitFlags missing = required & ~SDL_WasInit(required);
+    if (missing & SDL_INIT_GAMEPAD) recomp_launcher_use_controller_db();
     if (missing && !SDL_InitSubSystem(missing)) {
         fprintf(stderr, "[launcher] SDL_InitSubSystem failed: %s\n", SDL_GetError());
         p->borrowed_subsystems = missing & SDL_WasInit(missing);
@@ -202,6 +204,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
 
     SDL_SetMainReady();   // we built with SDL_MAIN_HANDLED (real main() is entry)
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS5", "1");
+    recomp_launcher_use_controller_db();
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_SENSOR)) {
         fprintf(stderr, "[launcher] SDL_Init failed: %s\n", SDL_GetError());
         return false;
@@ -337,6 +340,11 @@ void launcher_platform_close(LauncherPlatform* p) {
         SDL_zerop(p);
         return;
     }
+    /* Read what queued up while the last action ran. On Windows each unread raw
+     * input report of a controller holds one of the process's 10,000 window
+     * objects, and SDL_Quit() does not give them back: after a long blocking
+     * launch the game could not create its window. */
+    SDL_PumpEvents();
     if (p->gl)     { SDL_GL_DestroyContext(p->gl); p->gl = NULL; }
     if (p->window) { SDL_DestroyWindow(p->window); p->window = NULL; }
     /* Soft-return rematch hosts that skip SDL_Quit (s_quit_sdl=false) keep the

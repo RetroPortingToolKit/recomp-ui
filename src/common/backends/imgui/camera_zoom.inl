@@ -107,9 +107,10 @@ static void camera_pixel_scale(const RecompLauncherCModProvider* mods) {
 extern "C" void recomp_camera_begin(const RecompLauncherCGameInfo* game) {
     using namespace camera_zoom;
     cam=State{};
-    if(!game||!game->camera_zoom_feature||!game->config_path||!*game->config_path)return;
+    if(!game||!game->camera_zoom_feature)return;
     cam.feature=game->camera_zoom_feature;
-    cam.path=std::filesystem::u8path(game->config_path);
+    /* No path means config.ini in the working folder, as for every other setting. */
+    cam.path=std::filesystem::u8path(game->config_path&&*game->config_path?game->config_path:"config.ini");
     cam.path+=".camera";
     cam.base=std::clamp(game->camera_zoom_pixel_base,0,8);
     cam.level=cam.base?cam.base-1:3;
