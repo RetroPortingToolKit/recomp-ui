@@ -7237,6 +7237,15 @@ static void draw_named_system_file(LauncherModel* m, const LauncherTheme& th) {
     }
 }
 
+/* The picker globs named by a title or mod: "*.cue;*.bin" or "*.cue, *.bin". */
+static std::vector<std::string> split_file_patterns(const char* list) {
+    std::vector<std::string> patterns;
+    char pattern[128];
+    while (launcher_next_file_pattern(&list, pattern, sizeof(pattern)))
+        patterns.push_back(pattern);
+    return patterns;
+}
+
 static void draw_additional_system_files(LauncherModel* m, const LauncherTheme& th) {
     const int count = launcher_model_system_file_count(m);
     if (count < 0) {
@@ -7266,16 +7275,7 @@ static void draw_additional_system_files(LauncherModel* m, const LauncherTheme& 
             req.title = std::string("Select ") + label;
             req.description = label;
             req.start_path = file.path;
-            const std::string patterns(file.file_patterns);
-            for (size_t start = 0; start < patterns.size();) {
-                size_t end = patterns.find_first_of(",;", start);
-                if (end == std::string::npos) end = patterns.size();
-                const std::string part = patterns.substr(start, end - start);
-                const size_t first = part.find_first_not_of(" \t");
-                if (first != std::string::npos)
-                    req.patterns.push_back(part.substr(first, part.find_last_not_of(" \t") - first + 1));
-                start = end + 1;
-            }
+            req.patterns = split_file_patterns(file.file_patterns);
             if (req.patterns.empty()) req.patterns = {"*"};
             req.on_pick = [m, id=std::string(file.id)](const char* selected) {
                 if (selected) launcher_model_set_system_file(m, id.c_str(), selected);
@@ -9799,18 +9799,7 @@ static void pick_mod_feature_resource(
     const bool import_resource = resource.import_on_select &&
                                  mods->feature_resource_import;
     if (!import_resource && !mods->feature_resource_set_path) return;
-    std::vector<std::string> patterns;
-    const std::string remaining = resource.file_patterns;
-    size_t start = 0;
-    while (start <= remaining.size()) {
-        const size_t comma = remaining.find(',', start);
-        std::string pattern = remaining.substr(
-            start, comma == std::string::npos ? std::string::npos
-                                              : comma - start);
-        if (!pattern.empty()) patterns.push_back(pattern);
-        if (comma == std::string::npos) break;
-        start = comma + 1;
-    }
+    std::vector<std::string> patterns = split_file_patterns(resource.file_patterns);
     /* The ids and label are copied into the closure: on the built-in-browser
      * path this runs many frames later, when the caller's RecompLauncherCMod*
      * structs are long gone. */
@@ -16015,16 +16004,8 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                         if (resource.description[0])
                             ImGui::TextWrapped("%s", resource.description);
                         if (!mod_resource_is_directory(resource)) {
-                            std::vector<std::string> patterns;
+                            const std::vector<std::string> patterns = split_file_patterns(resource.file_patterns);
                             std::vector<const char*> filter_patterns;
-                            const std::string list = resource.file_patterns;
-                            size_t start = 0;
-                            while (start < list.size()) {
-                                const size_t end = list.find(',', start);
-                                patterns.push_back(list.substr(start, end == std::string::npos ? end : end - start));
-                                if (end == std::string::npos) break;
-                                start = end + 1;
-                            }
                             for (const auto& pattern : patterns) filter_patterns.push_back(pattern.c_str());
                             char types[512];
                             launcher_file_types_text(filter_patterns.data(), (int)filter_patterns.size(), types, sizeof(types));
@@ -16338,17 +16319,7 @@ static void content_pick(LauncherModel* m,
     request.title = type.directory ? "Import custom content folder"
                                    : "Import custom content";
     request.description = type.file_description;
-    std::string patterns = type.file_patterns;
-    while (!patterns.empty()) {
-        const size_t comma = patterns.find(',');
-        std::string pattern = patterns.substr(0, comma);
-        const size_t first = pattern.find_first_not_of(" \t");
-        const size_t last = pattern.find_last_not_of(" \t");
-        if (first != std::string::npos)
-            request.patterns.push_back(pattern.substr(first, last - first + 1));
-        if (comma == std::string::npos) break;
-        patterns.erase(0, comma + 1);
-    }
+    request.patterns = split_file_patterns(type.file_patterns);
     const std::string type_id = type.id;
     const bool directory = type.directory != 0;
     const auto* music = m->managed_music;
@@ -16492,13 +16463,7 @@ static void draw_content_review(LauncherModel* m, const LauncherTheme& th) {
             if (ImGui::Button(ui_text("Browse..."))) {
                 PickRequest pick; pick.mode=PickMode::OpenFile; pick.title=field.label;
                 pick.description=field.file_description;
-                std::string patterns=field.file_patterns;
-                while (!patterns.empty()) {
-                    auto comma=patterns.find(',');
-                    pick.patterns.push_back(patterns.substr(0,comma));
-                    if (comma==std::string::npos) break;
-                    patterns.erase(0,comma+1);
-                }
+                pick.patterns = split_file_patterns(field.file_patterns);
                 const std::string id=field.id;
                 pick.on_pick=[m,id](const char* path) {
                     if (!path) return;
