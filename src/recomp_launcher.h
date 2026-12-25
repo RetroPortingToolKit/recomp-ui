@@ -3407,6 +3407,14 @@ int recomp_launcher_cli_should_skip(int mode, int saved_skip_launcher);
  * nonzero when a mapping file is in use. */
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_DB 1
 int recomp_launcher_use_controller_db(void);
+/* A host that starts the game without the launcher window (its Skip Launcher
+ * setting, a ROM argument, another launcher) calls this once instead of
+ * recomp_launcher_run_window, with the same settings and game info. It sets up
+ * what the window otherwise leaves behind for play: camera zoom controls, their
+ * saved bindings and the remembered zoom. */
+#define RECOMP_LAUNCHER_HAS_SKIP_WINDOW 1
+void recomp_launcher_skip_window(const RecompLauncherCSettings* settings,
+                                 const RecompLauncherCGameInfo* game);
 /* Copied process-local metadata; set before opening the launcher, NULL clears.
  * Existing hosts remain unchanged until they supply their game build version. */
 void recomp_launcher_set_game_version(const char* version);
