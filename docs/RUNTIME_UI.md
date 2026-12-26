@@ -79,6 +79,12 @@ and decides.
 slot summary from a save-state action (return 0 from its `run_action` so
 "Done" does not replace it).
 
+The software presentation's footer names the built-in keys ("ENTER OPEN  ESC
+BACK" on a folder row). A host that maps its keys differently, e.g. Esc
+resumes play on a page, gives `callbacks.footer_hint`: it gets the focused
+row's item (NULL on a folder or section row) and path, and returns the text
+to show, or NULL to keep the built-in text.
+
 An action that is hard to undo -- restart, quit, return to the launcher --
 should take a second press. `recomp_runtime_ui_confirm(ui, item, prompt)` is
 that press: call it from `run_action` and return 0 while it returns 0. The
