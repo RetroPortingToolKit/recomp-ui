@@ -4991,6 +4991,24 @@ static void draw_wheel_advice() {
     ImGui::PopTextWrapPos();
 }
 
+/* A connected device SDL has no layout for cannot be picked or bound. Say so,
+ * and what fixes it, instead of leaving it out in silence. */
+static void draw_unmapped_pad_advice() {
+    LauncherPad pads[4];
+    const int count = launcher_input_unmapped(pads, 4);
+    if (!count) return;
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(300));
+    ImGui::TextUnformatted(ui_text("Connected, but its button layout is not known:"));
+    for (int i = 0; i < count; ++i) {
+        ImGui::TextUnformatted(pads[i].name);
+        ImGui::TextDisabled("%s", pads[i].guid);
+    }
+    ImGui::TextUnformatted(ui_text("Put a gamecontrollerdb.txt with a line for this device "
+                                   "next to the game, then start it again."));
+    ImGui::PopTextWrapPos();
+}
+
 void draw_source_selectables(LauncherModel* m, int p) {
     if (offers_replay_input(m, p)) {
         const bool selected = m->replay_input_path[0] != 0;
@@ -5081,6 +5099,7 @@ void draw_source_selectables(LauncherModel* m, int p) {
             ImGui::EndDisabled();
         }
         draw_wheel_advice();
+        draw_unmapped_pad_advice();
         return;
     }
 
@@ -5240,6 +5259,7 @@ void draw_source_selectables(LauncherModel* m, int p) {
         ImGui::EndDisabled();
     }
     draw_wheel_advice();
+    draw_unmapped_pad_advice();
 }
 
 /* Local lobby seat for the pad card label. Membership is read-only;
@@ -6921,8 +6941,8 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 "VRR: software-paced presentation for variable-refresh displays.\n"
                 "On: the swap waits for the panel — no tearing.\n"
                 "Off: swap immediately — lowest display latency, may tear.\n"
-                "Adaptive: vsync while the game keeps up, immediate when it "
-                "drops below the refresh rate.\n\n"
+                "Adaptive: vsync while the game keeps up; a late frame is "
+                "shown at once and may tear.\n\n"
                 "The runtime still paces frames to the console's own rate "
                 "either way, so Off does not run the game fast.");
         }
@@ -7693,6 +7713,76 @@ void panel_solar_draw(LauncherModel* m, const LauncherTheme* th) {
     end_panel();
 }
 
+static const char* settings_pad_button_label(int code);
+static void assist_pad_label(const LauncherModel* m, int binding, char* out, size_t capacity);
+static bool assist_pad_column_available(const LauncherModel* m);
+static void draw_assist_pad_unavailable_hint(const LauncherModel* m, const LauncherTheme& th);
+
+static bool hotkey_takes_pad(const LauncherModel* m, int h) {
+    return (m->hotkey_pad_mask & (1u << h)) ||
+           launcher_binds_hotkey_assist_index(m, (LngHotkey)h) >= 0;
+}
+/* What a hotkey's controller shortcut holds, in RECOMP_PAD_HOTKEY bits, from
+ * whichever store owns it. Used to compare two rows. */
+static uint32_t hotkey_pad_buttons(const LauncherModel* m, int h) {
+    const int assist = launcher_binds_hotkey_assist_index(m, (LngHotkey)h);
+    if (assist < 0) return m->hotkey_pad[h];
+    const int binding = m->s.assist_pad_bind[assist];
+    const uint32_t select = 1u << 4;
+    if (RECOMP_LAUNCHER_PAD_IS_BUTTON(binding))
+        return select | 1u << RECOMP_LAUNCHER_PAD_BUTTON_CODE(binding);
+    if (RECOMP_LAUNCHER_PAD_IS_BUTTON_COMBO(binding))
+        return (uint32_t)RECOMP_LAUNCHER_PAD_BUTTON_COMBO_MASK(binding);
+    if (RECOMP_LAUNCHER_PAD_IS_AXIS(binding) && RECOMP_LAUNCHER_PAD_AXIS_POSITIVE(binding)) {
+        const int axis = RECOMP_LAUNCHER_PAD_AXIS_CODE(binding);
+        if (axis == 4) return select | RECOMP_PAD_HOTKEY_LEFT_TRIGGER;
+        if (axis == 5) return select | RECOMP_PAD_HOTKEY_RIGHT_TRIGGER;
+    }
+    return 0;
+}
+static void hotkey_pad_label(const LauncherModel* m, int h, char* out, size_t capacity) {
+    const int assist = launcher_binds_hotkey_assist_index(m, (LngHotkey)h);
+    if (assist >= 0) { assist_pad_label(m, m->s.assist_pad_bind[assist], out, capacity); return; }
+    const uint32_t mask = m->hotkey_pad[h];
+    std::string text;
+    auto add = [&](const char* name) { if (!text.empty()) text += " + "; text += name; };
+    if (mask & (1u << 4)) add(settings_pad_button_label(4));
+    for (int bit = 0; bit < 30; ++bit)
+        if (bit != 4 && (mask & (1u << bit))) add(settings_pad_button_label(bit));
+    if (mask & RECOMP_PAD_HOTKEY_LEFT_TRIGGER) add("l2");
+    if (mask & RECOMP_PAD_HOTKEY_RIGHT_TRIGGER) add("r2");
+    snprintf(out, capacity, "%s", text.empty() ? ui_text("(unbound)") : text.c_str());
+}
+/* The Controller button of one Hotkeys row. */
+static void draw_hotkey_pad_button(LauncherModel* m, const LauncherTheme& th,
+                                   uint32_t shown, int h, float width) {
+    const int assist = launcher_binds_hotkey_assist_index(m, (LngHotkey)h);
+    const bool cap = assist >= 0
+        ? m->capturing && m->capture_assist && m->capture_pad && m->capture_btn == assist
+        : m->hk_capturing && m->hk_capture_pad && m->capture_hk == (LngHotkey)h;
+    char label[160];
+    hotkey_pad_label(m, h, label, sizeof label);
+    int duplicate = -1;
+    const uint32_t buttons = hotkey_pad_buttons(m, h);
+    for (int other = 0; buttons && !cap && other < LNG_HK_COUNT && duplicate < 0; ++other)
+        if (other != h && (shown & (1u << other)) && hotkey_takes_pad(m, other) &&
+            hotkey_pad_buttons(m, other) == buttons) duplicate = other;
+    ImGui::PushID("pad");
+    if (duplicate >= 0) ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+    if (cap) ImGui::PushStyleColor(ImGuiCol_Button, col(th.accent));
+    if (ImGui::Button(cap ? ui_text("[ press... ]") : label, ImVec2(width, 0))) {
+        if (assist >= 0) launcher_model_begin_assist_capture(m, assist, true);
+        else             launcher_model_begin_hk_pad_capture(m, (LngHotkey)h);
+    }
+    if (cap) ImGui::PopStyleColor();
+    if (duplicate >= 0) {
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Also assigned to %s", ui_text(launcher_hotkey_name((LngHotkey)duplicate)));
+    }
+    ImGui::PopID();
+}
+
 // Hotkeys module: the universal emulator-hotkeys catalog, opt-in per system
 // via SystemProfile.hotkeys_mask. LNG_HOTKEYS_ALL is the full catalog of the
 // original hardcoded panel; SNES has all of it but the retired renderer
@@ -7711,10 +7801,17 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
     // mid-game has anything to bind.
     if (m->has_open_launcher_hotkey) mask |= 1u << LNG_HK_OPEN_LAUNCHER;
     if (m->has_screenshot_hotkey) mask |= 1u << LNG_HK_SCREENSHOT;
+    // A host that also runs these from a controller gets a second button per
+    // row, under column headings.
+    bool pad_rows = false;
+    for (int h = 0; h < LNG_HK_COUNT; ++h)
+        pad_rows |= (mask & (1u << h)) && hotkey_takes_pad(m, h);
+    const bool pad_col = pad_rows && assist_pad_column_available(m);
     // Same responsive grid treatment as the bindings list.
     const float cell_w = px(280.0f);
     int cols = (int)(ImGui::GetContentRegionAvail().x / cell_w);
     cols = cols < 1 ? 1 : (cols > 3 ? 3 : cols);
+    if (pad_col) cols = 1;
     // Uniform label column: measure the widest bound hotkey name up front so
     // every bind button in the grid starts at the same x within its cell —
     // aligned left edges (and, since the buttons are fixed-width, aligned right
@@ -7726,6 +7823,19 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
         if (w > label_w) label_w = w;
     }
     label_w += px(16.0f);   // gap between label and its bind button
+    if (pad_col) {
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text(
+            "Choose Controller, then press a button or hold several together. "
+            "One game button on its own is used together with Select."));
+        ImGui::Dummy(ImVec2(label_w, 0));
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Keyboard"));
+        ImGui::SameLine(0.0f, px(130) + ImGui::GetStyle().ItemSpacing.x -
+                              ImGui::CalcTextSize(ui_text("Keyboard")).x);
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Controller"));
+    } else if (pad_rows) {
+        draw_assist_pad_unavailable_hint(m, th);
+    }
     if (ImGui::BeginTable("hk", cols)) {
         for (int h = 0; h < LNG_HK_COUNT; ++h) {
             if (!(mask & (1u << h))) continue;
@@ -7739,7 +7849,7 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
             // SameLine() fights ImGui's per-cell cursor tracking and spills
             // buttons into the wrong column.
             ImGui::SameLine(0.0f, label_w - ImGui::CalcTextSize(hkname).x);
-            const bool cap = m->hk_capturing && m->capture_hk == (LngHotkey)h;
+            const bool cap = m->hk_capturing && !m->hk_capture_pad && m->capture_hk == (LngHotkey)h;
             const char* lbl = cap ? ui_text("[ press... ]")
                             : m->hotkeys[h][0] ? m->hotkeys[h] : ui_text("(unbound)");
             int duplicate = -1;
@@ -7762,10 +7872,16 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Also assigned to %s", ui_text(launcher_hotkey_name((LngHotkey)duplicate)));
             }
+            if (pad_col && hotkey_takes_pad(m, h)) {
+                ImGui::SameLine();
+                draw_hotkey_pad_button(m, th, mask, h, px(220));
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
+    if (m->hk_capturing || (m->capturing && m->capture_assist))
+        ImGui::TextColored(col(th.warn), "%s", ui_text("Listening... (Esc cancels, Backspace unbinds)"));
 }
 void panel_hotkeys_draw(LauncherModel* m, const LauncherTheme* th) {
     if (begin_panel("hotkeys", 0)) draw_hotkeys_controls(m, *th);
@@ -18663,7 +18779,8 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
             return true;
         }
         if (m->hk_capturing) {
-            launcher_binds_set_hotkey(m, m->capture_hk, 0, 0);
+            if (m->hk_capture_pad) launcher_binds_set_hotkey_pad(m, m->capture_hk, 0);
+            else launcher_binds_set_hotkey(m, m->capture_hk, 0, 0);
             launcher_model_cancel_hk_capture(m);
             return true;
         }
@@ -18700,6 +18817,32 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
         launcher_binds_set_camera(
             m, m->capture_camera, (int)LNG_EVSCAN(ev));
         launcher_model_cancel_camera_capture(m);
+        return true;
+    }
+
+    // ---- A hotkey's controller shortcut: every button pressed until the first
+    // release. Sticks are left out, a trigger counts once pulled halfway.
+    if (m->hk_capturing && m->hk_capture_pad) {
+        uint32_t bit = 0, which = 0;
+        bool down = false;
+        if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+            const int button = (int)LNG_EVGBTN(ev);
+            if (button >= 0 && button < 30) bit = 1u << button;
+            down = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            which = (uint32_t)LNG_EVGBTNWHICH(ev);
+        } else if (ev.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            const int axis = (int)LNG_EVGAXIS(ev), value = (int)LNG_EVGAXISVAL(ev);
+            which = (uint32_t)LNG_EVGAXISWHICH(ev);
+            down = value >= 16000;
+            if (down || value < 8000)
+                bit = axis == 4 ? RECOMP_PAD_HOTKEY_LEFT_TRIGGER
+                    : axis == 5 ? RECOMP_PAD_HOTKEY_RIGHT_TRIGGER : 0;
+        }
+        uint32_t finished = 0;
+        if (launcher_model_hk_pad_button(m, which, bit, down, &finished)) {
+            launcher_binds_set_hotkey_pad(m, m->capture_hk, finished);
+            launcher_model_cancel_hk_capture(m);
+        }
         return true;
     }
 

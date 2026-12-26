@@ -19,6 +19,10 @@
 #include <unistd.h>
 #endif
 
+/* The drawer's camera controls are not part of this test. */
+void recomp_camera_begin(const RecompLauncherCGameInfo* game) { (void)game; }
+void recomp_camera_resolve(const RecompLauncherCSettings* settings) { (void)settings; }
+
 static int window_opened = 0;
 static bool hidden_window;
 static const char* assets_directory;

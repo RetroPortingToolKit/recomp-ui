@@ -437,8 +437,42 @@ static const char* config_path(void) {
              ? g_launcher_config_path : "config.ini";
 }
 
+#include "recomp_pad_hotkeys.inc"
+
+int launcher_binds_hotkey_assist_index(const LauncherModel* m, LngHotkey h) {
+    static const LngHotkey order[] = {
+        LNG_HK_REWIND, LNG_HK_SAVE_STATE_MENU, LNG_HK_TURBO, LNG_HK_TURBO_TOGGLE };
+    if (is_psx_profile(m))
+        for (int i = 0; i < 4 && i < m->assist_binding_count; ++i)
+            if (order[i] == h) return i;
+    return -1;
+}
+
+// Which rows take a controller shortcut, and what config.ini [PadMap] holds.
+static void reload_hotkey_pads(LauncherModel* m) {
+    uint32_t bound[LNG_HK_COUNT];
+    recomp_pad_hotkeys_load(config_path(), kHotkeyKey, bound, LNG_HK_COUNT);
+    m->hotkey_pad_mask = 0;
+    for (int h = 0; h < LNG_HK_COUNT; ++h) {
+        for (const char* const* name = m->pad_hotkey_actions; name && *name; ++name)
+            if (!strcmp(*name, kHotkeyKey[h])) m->hotkey_pad_mask |= 1u << h;
+        if (launcher_binds_hotkey_assist_index(m, (LngHotkey)h) >= 0)
+            m->hotkey_pad_mask &= ~(1u << h);   // stored with the assist bindings
+        m->hotkey_pad[h] = (m->hotkey_pad_mask & (1u << h)) ? bound[h] : 0;
+    }
+}
+
+void launcher_binds_set_hotkey_pad(LauncherModel* m, LngHotkey h, uint32_t buttons) {
+    char value[256];
+    if (!m || h < 0 || h >= LNG_HK_COUNT || !(m->hotkey_pad_mask & (1u << h))) return;
+    recomp_pad_hotkey_format(buttons, value, sizeof value);
+    launcher_ini_kv_write(config_path(), "PadMap", kHotkeyKey[h], value);
+    m->hotkey_pad[h] = recomp_pad_hotkey_parse(value);
+}
+
 // Fill m->hotkeys[] from config.ini [KeyMap] (or defaults where absent).
 static void reload_hotkey_display(LauncherModel* m) {
+    reload_hotkey_pads(m);
     for (int h = 0; h < LNG_HK_COUNT; ++h)
         copy_str(m->hotkeys[h], sizeof(m->hotkeys[h]), kHotkeyDef[h]);
     static const char* const psx_keys[] = {"Rewind", "SaveStateMenu", "Turbo", "TurboToggle"};

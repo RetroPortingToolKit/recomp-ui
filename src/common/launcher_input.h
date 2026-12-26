@@ -69,6 +69,10 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro);
 // Updated by launcher_input_poll().
 const char* launcher_input_wheel_advice(void);
 
+// Connected game controllers SDL has no button layout for, so they are not in
+// launcher_input_poll()'s list. Fills name, guid and id; returns the count.
+int launcher_input_unmapped(LauncherPad* out, int max);
+
 // 1 if every button is up and every axis is near rest on the open pad with
 // this SDL instance id. Used by bind capture to wait for a full release before
 // accepting the next mapping (sticks otherwise re-fire on every axis tick).

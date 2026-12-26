@@ -71,6 +71,7 @@ void launcher_model_set_view(LauncherModel* m, LngView view) { ++mutations; m->v
 void launcher_model_begin_capture(LauncherModel* m, int button) { ++mutations; m->capture_btn = button; }
 void launcher_model_begin_pad_capture(LauncherModel* m, int button) { ++mutations; m->capture_btn = button; m->capture_pad = true; }
 void launcher_model_begin_hk_capture(LauncherModel* m, LngHotkey hotkey) { (void)m; (void)hotkey; ++mutations; }
+void launcher_model_begin_hk_pad_capture(LauncherModel* m, LngHotkey hotkey) { (void)m; (void)hotkey; ++mutations; }
 void launcher_model_begin_assist_capture(LauncherModel* m, int action, bool gamepad) {
     (void)m; ++mutations; assist_action = action; assist_gamepad = gamepad;
 }
