@@ -63,9 +63,9 @@ endif()
 
 _recomp_ui_resolve_console_assets(_all_assets all)
 list(LENGTH _all_assets _all_count)
-if(NOT _all_count EQUAL 29)
+if(NOT _all_count EQUAL 31)
     message(FATAL_ERROR
-        "The explicit all-console manifest should contain 29 assets, got ${_all_count}")
+        "The explicit all-console manifest should contain 31 assets, got ${_all_count}")
 endif()
 
 # Optional assets are declared but NOT required to exist — that is the whole

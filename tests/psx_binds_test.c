@@ -172,7 +172,7 @@ int main(int argc, char **argv)
                     "a profile saved from Player 2 loads onto Player 3");
             require(rui_psx_binds_matches_profile(path, 2, saved) == 1,
                     "and then holds that player's keys");
-            require(rui_psx_binds_save_profile(path, 9, saved) == 0 &&
+            require(rui_psx_binds_save_profile(path, RECOMP_LAUNCHER_MAX_PLAYERS, saved) == 0 &&
                     rui_psx_binds_save_profile(path, 0, "") == 0,
                     "a player or a file that is not there saves nothing");
             remove(saved);
