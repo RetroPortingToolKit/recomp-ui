@@ -518,6 +518,22 @@ if(BUILD_TESTING)
         COMMAND $<TARGET_FILE:recomp-ui-psx-kb-profiles-test>
                 "${CMAKE_CURRENT_BINARY_DIR}/psx-kb-profiles-test")
 
+    # The ignore/block list (common/recomp_moderation.c): beside the program, or
+    # in RecompLauncher's data folder when that is named.
+    add_executable(recomp-ui-launcher-moderation-test
+        tests/launcher_moderation_test.c
+        src/common/recomp_moderation.c
+        src/common/kb_profiles.c)
+    target_include_directories(recomp-ui-launcher-moderation-test PRIVATE src src/common)
+    target_link_libraries(recomp-ui-launcher-moderation-test PRIVATE ${RUI_SDL_TARGET})
+    target_compile_definitions(recomp-ui-launcher-moderation-test PRIVATE ${RUI_SDL_DEFS})
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/moderation-test/program"
+                        "${CMAKE_CURRENT_BINARY_DIR}/moderation-test/data")
+    add_test(
+        NAME recomp-ui-launcher-moderation
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-moderation-test>
+                "${CMAKE_CURRENT_BINARY_DIR}/moderation-test")
+
     # Multi-disc roster: sibling autofill + per-slot binding. Includes
     # launcher_model.c (not links it) to reach the static path rewriter, so the
     # model's own deps are compiled in alongside.

@@ -19276,10 +19276,11 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_debug_init();
     launcher_debug_set_netplay_handler(np_debug_lan_command);
     launcher_debug_set_play_handler(press_play);
-    /* The ignore/block list, from beside the executable. Loaded once here
-     * rather than lazily on the netplay page: the file is the authority for
-     * whether a chat line is drawn, and a page that renders before the first
-     * load would show a line the player has already asked never to see. */
+    /* The ignore/block list, from beside the executable or RecompLauncher's
+     * data folder. Loaded once here rather than lazily on the netplay page:
+     * the file is the authority for whether a chat line is drawn, and a page
+     * that renders before the first load would show a line the player has
+     * already asked never to see. */
     recomp_moderation_load(asset("").c_str());
 
     long smoke_frames = 0, frame = 0;

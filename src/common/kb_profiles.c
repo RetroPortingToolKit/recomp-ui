@@ -230,6 +230,10 @@ static int kbp_writable(const char* dir) {
     return 1;
 }
 
+int rui_kbp_usable_dir(const char* path) {
+    return path && kbp_absolute(path) && kbp_writable(path);
+}
+
 /* The run's data folder, or NULL. The rule of psxrecomp's host_data_dir.h: the
  * first variable that names an absolute, existing, writable folder. Asked on
  * every frame, so each variable's answer is kept while its value stands. */
@@ -241,7 +245,7 @@ static const char* kbp_data_dir(void) {
         if (!value || !value[0] || strlen(value) >= KBP_PATH) continue;
         if (strcmp(known[i].value, value) != 0) {
             snprintf(known[i].value, sizeof(known[i].value), "%s", value);
-            known[i].usable = kbp_absolute(value) && kbp_writable(value);
+            known[i].usable = rui_kbp_usable_dir(value);
         }
         if (known[i].usable) return known[i].value;
     }

@@ -47,7 +47,9 @@ typedef enum RecompModLevel {
 
 /*
  * Load from `moderation.ini` beside the executable, creating nothing if it is
- * absent. Safe to call more than once; a second call reloads.
+ * absent. When RECOMPLAUNCHER_DATA names a folder (absolute, there already and
+ * writable) the file is in that folder instead, and the one beside the
+ * executable is left alone. Safe to call more than once; a second call reloads.
  */
 void recomp_moderation_load(const char *exe_dir);
 
