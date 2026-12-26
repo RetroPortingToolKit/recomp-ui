@@ -151,7 +151,67 @@ static int readonly_display_text(void *context, const RecompRuntimeUiItem *item)
     (void)context; (void)item; return 0;
 }
 
+/* The software footer wraps long help onto the status row and marks text it
+ * still cannot fit with "...". At 256x224 the footer holds 38 glyphs a line:
+ * help on y 193-199, the status row on y 206-212, x 14-241. */
+#define FOOTER_W 256
+#define FOOTER_H 224
+static uint32_t footer_frames[2][FOOTER_W * FOOTER_H];
+
+static void render_footer(const char *description, const char *status,
+                          uint32_t *frame) {
+    const RecompRuntimeUiItem row = { "row", "Footer", "Row", description,
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL };
+    RecompRuntimeUiConfig config = {0};
+    config.items = &row; config.item_count = 1;
+    RecompRuntimeUi *ui = recomp_runtime_ui_create(&config);
+    assert(ui && recomp_runtime_ui_open_section(ui, "Footer"));
+    if (status) recomp_runtime_ui_set_status(ui, status);
+    memset(frame, 0, sizeof(footer_frames[0]));
+    recomp_runtime_ui_render_argb8888(ui, frame, FOOTER_W, FOOTER_H, FOOTER_W * 4);
+    recomp_runtime_ui_destroy(ui);
+}
+
+/* Footer line `la` of frame a against line `lb` of frame b. */
+static int footer_line_equal(const uint32_t *a, int la, const uint32_t *b, int lb) {
+    for (int y = 0; y < 7; ++y)
+        for (int x = 14; x < 242; ++x)
+            if (a[(193 + 13 * la + y) * FOOTER_W + x] !=
+                b[(193 + 13 * lb + y) * FOOTER_W + x]) return 0;
+    return 1;
+}
+
+static void test_software_footer_wrap(void) {
+    uint32_t *got = footer_frames[0], *want = footer_frames[1];
+    /* The built-in hint (47 glyphs) splits between words, not at 38. */
+    render_footer(NULL, NULL, got);
+    render_footer("UP/DOWN SELECT  LEFT/RIGHT CHANGE", NULL, want);
+    assert(footer_line_equal(got, 0, want, 0));
+    render_footer("ENTER ACCEPT", NULL, want);
+    assert(footer_line_equal(got, 1, want, 0));
+
+    /* A description too long for two lines ends with "..." at a space. */
+    char x[31], y[31], z[31], text[96], line2[40];
+    memset(x, 'X', 30); memset(y, 'Y', 30); memset(z, 'Z', 30);
+    x[30] = y[30] = z[30] = '\0';
+    snprintf(text, sizeof text, "%s %s %s", x, y, z);
+    snprintf(line2, sizeof line2, "%s...", y);
+    render_footer(text, NULL, got);
+    render_footer(x, NULL, want);
+    assert(footer_line_equal(got, 0, want, 0));
+    render_footer(line2, NULL, want);
+    assert(footer_line_equal(got, 1, want, 0));
+
+    /* While a status is up it keeps its row; the help gets one line. */
+    render_footer(NULL, "Saved", got);
+    render_footer("UP/DOWN SELECT  LEFT/RIGHT CHANGE...", NULL, want);
+    assert(footer_line_equal(got, 0, want, 0));
+    render_footer("OK", "Saved", want);
+    assert(footer_line_equal(got, 1, want, 1));
+}
+
 int main(void) {
+    test_software_footer_wrap();
     test_software_pointer(320,224);test_software_pointer(640,448);test_software_pointer(720,224);
     static const RecompRuntimeUiItem items[] = {
         { "enabled", "Video", "Enabled", "Toggle the feature.",
