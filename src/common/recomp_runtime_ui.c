@@ -1001,12 +1001,23 @@ void recomp_runtime_ui_render_argb8888(RecompRuntimeUi *ui, void *pixels,
     }
 
     const char *help = "UP/DOWN SELECT  LEFT/RIGHT CHANGE  ENTER ACCEPT";
+    const RecompRuntimeUiItem *help_item = NULL;
+    char help_path[352] = "";
     if (ui->in_section) {
-        char folder[96];
-        const RecompRuntimeUiItem *item = recomp_runtime_ui_page_entry(
-            ui, ui->row_index, folder, sizeof(folder));
-        if (item && item->description && *item->description) help = item->description;
-        else if (!item && folder[0]) help = "ENTER OPEN  ESC BACK";
+        char folder[96], page[256];
+        help_item = recomp_runtime_ui_page_entry(ui, ui->row_index, folder, sizeof(folder));
+        open_page_path(ui, page, sizeof(page));
+        if (help_item && help_item->description && *help_item->description) help = help_item->description;
+        else if (!help_item && folder[0]) help = "ENTER OPEN  ESC BACK";
+        if (help_item) snprintf(help_path, sizeof(help_path), "%s", page);
+        else if (folder[0]) snprintf(help_path, sizeof(help_path), "%s/%s", page, folder);
+    } else if (ui->section_index < ui->section_count) {
+        snprintf(help_path, sizeof(help_path), "%s", ui->sections[ui->section_index]);
+    }
+    if (ui->config.callbacks.footer_hint && help_path[0] && !layout.touch) {
+        const char *hint = ui->config.callbacks.footer_hint(
+            ui->config.callbacks.context, help_item, help_path);
+        if (hint) help = hint;
     }
     rect(pixels,width,height,pitch,panel_x+pad,footer_y-4*scale,
          panel_w-pad*2,scale,border,255);
