@@ -98,6 +98,25 @@ adapters show up like any other gamepad. Each line needs its `platform:` field.
 A host that can skip the launcher calls `recomp_launcher_use_controller_db()`
 before its own `SDL_Init`.
 
+### Controller shortcuts on the Hotkeys page
+
+A host lists the `[KeyMap]` actions it can also run from a controller in
+`GameInfo.pad_hotkey_actions`. Each then has a Controller button beside its key:
+one button, or several held together. Nothing is bound until the player binds
+it, and a single game button is stored with Select so it cannot fire in play.
+They are saved in config.ini, with SDL's button names:
+
+```ini
+[PadMap]
+Fullscreen = back+start
+```
+
+The host reads them with `recomp_pad_hotkeys_load()` and asks
+`recomp_pad_hotkeys_pressed()` once per frame which one was just pressed.
+Without `pad_hotkey_actions` the page is unchanged. On PlayStation, Rewind, Save
+states, Fast-forward and Fast-forward toggle keep their existing controller
+binding, which this page now edits too.
+
 ## Architecture: composition + inheritance
 
 recomp-ui is **one** launcher composed differently per console — never a

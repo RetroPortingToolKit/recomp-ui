@@ -184,6 +184,14 @@ int launcher_binds_psx_name_is_custom(const char* guid);
 // and refreshes the model's display string.
 void launcher_binds_set_hotkey(LauncherModel* m, LngHotkey h, int keycode, int kmod);
 
+// Its controller shortcut (RECOMP_PAD_HOTKEY bits, 0 = unbound) ->
+// config.ini [PadMap].
+void launcher_binds_set_hotkey_pad(LauncherModel* m, LngHotkey h, uint32_t buttons);
+
+// The PSX actions whose controller shortcut is an assist binding: that index,
+// or -1. The Hotkeys page edits the same binding as the Controller page.
+int launcher_binds_hotkey_assist_index(const LauncherModel* m, LngHotkey h);
+
 // NES Zapper switches were toggled (mouse-as-gun / crosshair). Persists to
 // keybinds.ini [zapper] via the NES-native bridge's surgical writer; the
 // rest of the file is preserved. Meaningful only under an NES profile

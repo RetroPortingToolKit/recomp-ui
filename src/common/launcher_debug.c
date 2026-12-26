@@ -429,6 +429,8 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         if (sscanf(c + 8, "%d,%d", &axis, &value) == 2) synth_pad_axis(axis, value);
     } else if (strncmp(c, "caphk:", 6) == 0) {
         launcher_model_begin_hk_capture(m, (LngHotkey)atoi(c + 6)); // rebind a hotkey
+    } else if (strncmp(c, "caphkpad:", 9) == 0) {
+        launcher_model_begin_hk_pad_capture(m, (LngHotkey)atoi(c + 9)); // its controller shortcut
     } else if (strncmp(c, "capassist:", 10) == 0) {
         int action = 0, pad = 0;
         if (sscanf(c + 10, "%d,%d", &action, &pad) == 2)

@@ -3283,6 +3283,12 @@ typedef struct RecompLauncherCGameInfo {
     int camera_zoom_pixel_base;
     int combined_input_supported; /* keyboard and gamepad on the same seat */
     int volume_max_percent; /* zero = 100 */
+    /* Optional: the config.ini [KeyMap] actions this host can also run from a
+     * controller, by [KeyMap] name ("Fullscreen", "QuickSave", ...), ending
+     * with NULL. Each gets a Controller button on the Hotkeys page, unbound
+     * until the player sets one, saved in config.ini [PadMap] and read back
+     * with recomp_pad_hotkeys_load(). */
+    const char* const* pad_hotkey_actions;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
@@ -3419,6 +3425,24 @@ int recomp_launcher_cli_should_skip(int mode, int saved_skip_launcher);
  * nonzero when a mapping file is in use. */
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_DB 1
 int recomp_launcher_use_controller_db(void);
+/* Controller shortcuts of the Hotkeys page (GameInfo.pad_hotkey_actions).
+ * A shortcut is a set of buttons that are all held: bit N is SDL game-controller
+ * button N, plus the two triggers. config.ini stores SDL's button names, e.g.
+ *   [PadMap]
+ *   Fullscreen = back+start
+ * recomp_pad_hotkeys_load() fills masks[i] for actions[i] (0 = unbound) and
+ * returns how many are bound. recomp_pad_hotkeys_pressed() takes the buttons
+ * held now, once per frame, and returns bit i when shortcut i has just been
+ * completed; *previous is the host's zero-initialised state. Neither needs SDL. */
+#define RECOMP_LAUNCHER_HAS_PAD_HOTKEYS 1
+#define RECOMP_PAD_HOTKEY_LEFT_TRIGGER  (1u << 30)
+#define RECOMP_PAD_HOTKEY_RIGHT_TRIGGER (1u << 31)
+uint32_t recomp_pad_hotkey_parse(const char* text);
+void recomp_pad_hotkey_format(uint32_t mask, char* out, size_t capacity);
+int recomp_pad_hotkeys_load(const char* config_ini, const char* const* actions,
+                            uint32_t* masks, int count);
+uint32_t recomp_pad_hotkeys_pressed(const uint32_t* masks, int count,
+                                    uint32_t held, uint32_t* previous);
 /* A host that starts the game without the launcher window (its Skip Launcher
  * setting, a ROM argument, another launcher) calls this once instead of
  * recomp_launcher_run_window, with the same settings and game info. It sets up

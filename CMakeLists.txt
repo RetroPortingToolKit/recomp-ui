@@ -1165,6 +1165,20 @@ if(BUILD_TESTING)
              COMMAND $<TARGET_FILE:recomp-ui-pad-binds-wheel-test>
                      "${CMAKE_CURRENT_BINARY_DIR}/pad-binds-wheel-input.ini")
 
+    add_executable(recomp-ui-pad-hotkeys-test
+        tests/launcher_pad_hotkeys_test.c
+        src/common/launcher_model.c
+        src/common/crc32.c
+        src/common/sha1.c
+        src/common/sha256.c
+        src/common/ips_patch.c
+        src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-pad-hotkeys-test PRIVATE
+        src src/common src/consoles/psx)
+    add_test(NAME recomp-ui-pad-hotkeys
+             COMMAND $<TARGET_FILE:recomp-ui-pad-hotkeys-test>
+                     "${CMAKE_CURRENT_BINARY_DIR}/pad-hotkeys-test.ini")
+
     add_executable(recomp-ui-assist-pad-capture-test
         tests/launcher_assist_pad_capture_test.c
         src/common/launcher_model.c

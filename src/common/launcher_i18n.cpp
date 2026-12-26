@@ -97,6 +97,8 @@ static const LauncherI18nEntry kItalian[] = {
     {"Controller", "Controller"},
     {"(disconnected)", "(disconnesso)"},
     {"(no gamepad connected)", "(nessun gamepad connesso)"},
+    {"Choose Controller, then press a button or hold several together. One game button on its own is used together with Select.", "Scegli Controller, poi premi un tasto o tienine premuti diversi insieme. Un solo tasto di gioco viene usato insieme a Select."},
+    {"Listening... (Esc cancels, Backspace unbinds)", "In ascolto... (Esc annulla, Backspace rimuove)"},
     {"Racing wheel found, but not ready:", "Volante trovato, ma non pronto:"},
     {"Set the PS3/PS4 switch on the wheel base to PS3, then reconnect it.", "Imposta su PS3 il selettore PS3/PS4 della base del volante, poi ricollegalo."},
     {"Install the Thrustmaster driver, then reconnect the wheel.", "Installa il driver Thrustmaster, poi ricollega il volante."},
