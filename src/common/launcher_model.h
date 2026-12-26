@@ -954,6 +954,9 @@ typedef struct {
     bool      capture_assist;      // capture_btn indexes assist bindings
     bool      hk_capturing;      // capturing a system hotkey
     LngHotkey capture_hk;
+    bool      hk_capture_pad;    // ...its controller shortcut, not its key
+    uint32_t  hk_capture_buttons; // pressed so far, RECOMP_PAD_HOTKEY bits
+    uint32_t  hk_capture_which;  // the pad they came from
     // Per-player bind-label display strings, indexed like capture_btn.
     // binds[] is slot 0 (the primary bind — every console); binds_alt[] is
     // slot 1, filled only by bind bridges with two slots per input (N64).
@@ -966,6 +969,9 @@ typedef struct {
     char      pad_binds_alt[LNG_MAX_PLAYERS][LNG_MAX_BUTTONS][32];
     char      camera_binds[LNG_CAMERA_BIND_COUNT][32];
     char      hotkeys[LNG_HK_COUNT][32];    // [KeyMap] value strings, e.g. "Ctrl+R"
+    const char* const* pad_hotkey_actions;  // GameInfo.pad_hotkey_actions
+    uint32_t  hotkey_pad_mask;              // LngHotkey bits the host runs from a pad
+    uint32_t  hotkey_pad[LNG_HK_COUNT];     // [PadMap] buttons, 0 = unbound
 } LauncherModel;
 
 // Build the model from the inbound C ABI structs. `initial_rom` may be NULL.
@@ -1934,6 +1940,13 @@ void launcher_model_reset_assist_bindings(LauncherModel* m);
 void launcher_model_cancel_capture(LauncherModel* m);
 // ---- hotkey capture ----
 void launcher_model_begin_hk_capture(LauncherModel* m, LngHotkey h);
+// Controller shortcut capture. Buttons are added while the player presses them
+// and the first release ends it: returns true with the finished combination.
+// A lone game button gets Select added, so it cannot fire during play; Select
+// alone is not a shortcut and keeps listening.
+void launcher_model_begin_hk_pad_capture(LauncherModel* m, LngHotkey h);
+bool launcher_model_hk_pad_button(LauncherModel* m, uint32_t which, uint32_t bit,
+                                  bool down, uint32_t* finished);
 void launcher_model_cancel_hk_capture(LauncherModel* m);
 
 // ---- display-string helpers (single source of truth across backends) ----

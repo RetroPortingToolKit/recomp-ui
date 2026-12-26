@@ -269,6 +269,44 @@ int main() {
         model.internal_resolution_labels=nullptr;model.internal_resolution_values=nullptr;
         model.num_internal_resolutions=0;model.has_supersampling=had_supersampling;
     }
+    // The Hotkeys page: a Controller button beside the key, once Player 1 has a pad.
+    {
+        static const char* const names[]={"Rewind","Save states","Fast-forward","Fast-forward toggle"};
+        static const char* const pad_actions[]={"Fullscreen","QuickSave",nullptr};
+        const auto saved=model.s;
+        model.assist_binding_count=4;model.assist_binding_labels=names;
+        model.hotkey_pad_mask=1u<<LNG_HK_FULLSCREEN|1u<<LNG_HK_QUICK_SAVE;model.pad_hotkey_actions=pad_actions;
+        auto hotkeys=[&]{
+            ImGui::NewFrame();ImGui::SetNextWindowSize(ImVec2(900,700));ImGui::Begin("hotkeys-rows");
+            ImGui::LogToBuffer();draw_hotkeys_controls(&model,theme);
+            std::string text=ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();ImGui::End();ImGui::Render();return text;
+        };
+        model.s.player_src[0]=1;
+        std::string rows=hotkeys();
+        assert(rows.find("set Player 1's input source to a gamepad")!=std::string::npos);
+        assert(rows.find("Choose Controller")==std::string::npos);
+        g_pad_count=1;g_pads[0]={};g_pads[0].id=7;std::snprintf(g_pads[0].guid,sizeof g_pads[0].guid,"fixture");
+        model.s.player_src[0]=2;std::snprintf(model.s.player_gamepad_guid[0],sizeof model.s.player_gamepad_guid[0],"fixture");
+        model.s.assist_pad_bind[3]=RECOMP_LAUNCHER_PAD_BUTTON_COMBO(1<<4|1<<6);
+        model.hotkey_pad[LNG_HK_FULLSCREEN]=1u<<4|RECOMP_PAD_HOTKEY_RIGHT_TRIGGER;
+        rows=hotkeys();
+        if(std::getenv("RUI_LAYOUT_CAPTURE_DIR"))std::fprintf(stderr,"%s\n",rows.c_str());
+        assert(rows.find("Choose Controller")!=std::string::npos);
+        assert(rows.find("select + start")!=std::string::npos && rows.find("select + r2")!=std::string::npos);
+        // Fast-forward toggle is one binding, whichever page edits it.
+        assert(launcher_binds_hotkey_assist_index(&model,LNG_HK_TURBO_TOGGLE)==3);
+        assert(hotkey_pad_buttons(&model,LNG_HK_TURBO_TOGGLE)==(1u<<4|1u<<6));
+        launcher_model_begin_hk_pad_capture(&model,LNG_HK_QUICK_SAVE);
+        rows=hotkeys();
+        assert(rows.find("[ press... ]")!=std::string::npos && rows.find("Listening")!=std::string::npos);
+        launcher_model_cancel_hk_capture(&model);
+        // A host without controller shortcuts keeps the keyboard grid.
+        model.assist_binding_count=0;model.hotkey_pad_mask=0;
+        rows=hotkeys();
+        assert(rows.find("Controller")==std::string::npos);
+        g_pad_count=0;model.s=saved;
+    }
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_matrix(model,theme,folder);
     ImGui::DestroyContext();
     puts("PASS: production Settings drawer General default/reentry,Display selection,every provider control on three pages+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");

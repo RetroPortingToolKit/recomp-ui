@@ -119,6 +119,17 @@ if(BUILD_TESTING)
                 $<TARGET_FILE_DIR:recomp-ui-snes-home-files>)
     endif()
     add_test(NAME recomp-ui-snes-home-files COMMAND recomp-ui-snes-home-files)
+    add_executable(recomp-ui-unmapped-pad-test tests/launcher_unmapped_pad_test.c
+        src/common/launcher_input.c src/common/sha256.c)
+    target_include_directories(recomp-ui-unmapped-pad-test PRIVATE src src/common)
+    target_compile_definitions(recomp-ui-unmapped-pad-test PRIVATE ${RUI_SDL_DEFS})
+    target_link_libraries(recomp-ui-unmapped-pad-test PRIVATE ${RUI_SDL_TARGET})
+    if(MSVC)
+        target_compile_options(recomp-ui-unmapped-pad-test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(recomp-ui-unmapped-pad-test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME recomp-ui-unmapped-pad COMMAND recomp-ui-unmapped-pad-test)
     # Its own folder: the test writes gamecontrollerdb.txt beside itself.
     add_executable(recomp-ui-controller-db-test tests/launcher_controller_db_test.c src/common/launcher_controller_db.c)
     set_target_properties(recomp-ui-controller-db-test PROPERTIES
@@ -1164,6 +1175,20 @@ if(BUILD_TESTING)
     add_test(NAME recomp-ui-pad-binds-wheel
              COMMAND $<TARGET_FILE:recomp-ui-pad-binds-wheel-test>
                      "${CMAKE_CURRENT_BINARY_DIR}/pad-binds-wheel-input.ini")
+
+    add_executable(recomp-ui-pad-hotkeys-test
+        tests/launcher_pad_hotkeys_test.c
+        src/common/launcher_model.c
+        src/common/crc32.c
+        src/common/sha1.c
+        src/common/sha256.c
+        src/common/ips_patch.c
+        src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-pad-hotkeys-test PRIVATE
+        src src/common src/consoles/psx)
+    add_test(NAME recomp-ui-pad-hotkeys
+             COMMAND $<TARGET_FILE:recomp-ui-pad-hotkeys-test>
+                     "${CMAKE_CURRENT_BINARY_DIR}/pad-hotkeys-test.ini")
 
     add_executable(recomp-ui-assist-pad-capture-test
         tests/launcher_assist_pad_capture_test.c

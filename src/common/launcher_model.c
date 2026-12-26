@@ -501,6 +501,7 @@ void launcher_model_init(LauncherModel* m,
     m->has_mouse_button_binds = game->has_mouse_button_binds != 0;
     m->has_open_launcher_hotkey = game->has_open_launcher_hotkey != 0;
     m->has_screenshot_hotkey = game->has_screenshot_hotkey != 0;
+    m->pad_hotkey_actions = game->pad_hotkey_actions;
         m->has_integer_scale    = game->has_integer_scale != 0;
         m->hdpack_supported     = game->hdpack_supported != 0;
         m->password_save_path   = game->password_save_path;
@@ -7179,9 +7180,45 @@ void launcher_model_begin_hk_capture(LauncherModel* m, LngHotkey h) {
     m->capturing    = false;
     m->camera_capturing = false;
     m->hk_capturing = true;
+    m->hk_capture_pad = false;
     m->capture_hk   = h;
 }
-void launcher_model_cancel_hk_capture(LauncherModel* m) { m->hk_capturing = false; }
+void launcher_model_cancel_hk_capture(LauncherModel* m) {
+    m->hk_capturing = false;
+    m->hk_capture_pad = false;
+    m->hk_capture_buttons = 0;
+}
+
+void launcher_model_begin_hk_pad_capture(LauncherModel* m, LngHotkey h) {
+    if (!m || h < 0 || h >= LNG_HK_COUNT || !(m->hotkey_pad_mask & (1u << h))) return;
+    launcher_model_cancel_capture(m);
+    launcher_model_begin_hk_capture(m, h);
+    m->hk_capture_pad = true;
+    m->hk_capture_buttons = 0;
+}
+
+bool launcher_model_hk_pad_button(LauncherModel* m, uint32_t which, uint32_t bit,
+                                  bool down, uint32_t* finished) {
+    const uint32_t select = 1u << 4;           /* SDL's "back" */
+    const uint32_t system = (1u << 5) |        /* guide */
+        (0xffffffffu & ~(RECOMP_PAD_HOTKEY_LEFT_TRIGGER | RECOMP_PAD_HOTKEY_RIGHT_TRIGGER) &
+         ~((1u << 15) - 1u));                  /* paddles, touchpad and other extras */
+    if (!m || !m->hk_capturing || !m->hk_capture_pad || !bit) return false;
+    if (m->hk_capture_buttons && which != m->hk_capture_which) return false;
+    if (down) {
+        m->hk_capture_which = which;
+        m->hk_capture_buttons |= bit;
+        return false;
+    }
+    /* The release of the press that opened the capture is not part of it. */
+    if (!(m->hk_capture_buttons & bit)) return false;
+    uint32_t mask = m->hk_capture_buttons;
+    m->hk_capture_buttons = 0;
+    if (mask == select) return false;
+    if (!(mask & (mask - 1u)) && !(mask & system)) mask |= select;
+    if (finished) *finished = mask;
+    return true;
+}
 
 void launcher_model_begin_camera_capture(LauncherModel* m, int action) {
     if (!m || action < 0 || action >= LNG_CAMERA_BIND_COUNT) return;
