@@ -40,6 +40,8 @@ void launcher_platform_set_hidden_window(bool value) { (void)value; }
 void launcher_backend_set_assets_directory(const char* directory) { (void)directory; }
 void launcher_boot_timing_mark(const char* phase) { (void)phase; }
 int launcher_file_picker_selftest(void) { return 0; }
+void recomp_camera_begin(const RecompLauncherCGameInfo* game) { (void)game; }
+void recomp_camera_resolve(const RecompLauncherCSettings* settings) { (void)settings; }
 void launcher_binds_load(LauncherModel* m, const char* config, const char* binds) {
     (void)m; (void)config; (void)binds;
 }

@@ -38,6 +38,8 @@ void launcher_platform_set_icon(LauncherPlatform* p, const char* icon) { (void)p
 void launcher_platform_set_quit_sdl(bool value) { (void)value; }
 void launcher_boot_timing_mark(const char* phase) { (void)phase; }
 int launcher_file_picker_selftest(void) { return 0; }
+void recomp_camera_begin(const RecompLauncherCGameInfo* game) { (void)game; }
+void recomp_camera_resolve(const RecompLauncherCSettings* settings) { (void)settings; }
 void launcher_binds_load(LauncherModel* m, const char* config, const char* binds) {
     (void)m; (void)config; (void)binds;
 }
