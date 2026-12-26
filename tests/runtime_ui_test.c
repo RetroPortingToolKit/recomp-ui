@@ -138,6 +138,17 @@ static void test_software_pointer(int w,int h) {
     recomp_runtime_ui_destroy(ui);
 }
 
+/* A host whose Esc resumes play on its Home page says so on Home's folders. */
+static int hint_calls;
+static const RecompRuntimeUiItem *hint_item;
+static char hint_path[160];
+static const char *home_footer_hint(void *context, const RecompRuntimeUiItem *item,
+                                    const char *path) {
+    (void)context; ++hint_calls; hint_item = item;
+    snprintf(hint_path, sizeof hint_path, "%s", path);
+    return !item && !strncmp(path, "Home/", 5) ? "RETURN OPEN  ESC PLAY" : NULL;
+}
+
 /* TEXT rows must reach both native renderers, including disabled readouts. */
 static const char *display_text = "1x (target 4x)";
 static int text_reads;
@@ -518,6 +529,82 @@ int main(void) {
         press(t, RECOMP_RUNTIME_UI_INPUT_ACCEPT);
         assert(!recomp_runtime_ui_wants_text_input(t));
         recomp_runtime_ui_destroy(t);
+    }
+
+    {
+        /* footer_hint replaces the software footer's text for the focused
+         * row; NULL keeps the built-in text. Footer text is on y 193-199,
+         * x 14-241 at 256x224. */
+        static const RecompRuntimeUiItem rows[] = {
+            { "home.play", "Home", "Play", NULL,
+              RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL },
+            { "home.credits", "Home/Credits", "Credits", NULL,
+              RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL },
+            { "home.hinted", "Home", "Hinted", "RETURN OPEN  ESC PLAY",
+              RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL },
+        };
+        static uint32_t got[256 * 224], want[256 * 224], plain[256 * 224];
+        RecompRuntimeUiConfig hinted = {0};
+        hinted.items = rows; hinted.item_count = 3;
+        hinted.callbacks.footer_hint = home_footer_hint;
+        RecompRuntimeUi *h = recomp_runtime_ui_create(&hinted);
+        RecompRuntimeUiConfig builtin = hinted;
+        builtin.callbacks.footer_hint = NULL;
+        RecompRuntimeUi *b = recomp_runtime_ui_create(&builtin);
+        assert(h && b);
+        assert(recomp_runtime_ui_open_section(h, "Home"));
+        assert(recomp_runtime_ui_open_section(b, "Home"));
+        press(h, RECOMP_RUNTIME_UI_INPUT_DOWN);           /* the Credits folder row */
+        press(b, RECOMP_RUNTIME_UI_INPUT_DOWN);
+        hint_calls = 0;
+        recomp_runtime_ui_render_argb8888(h, got, 256, 224, 256 * 4);
+        assert(hint_calls == 1 && hint_item == NULL);
+        assert(!strcmp(hint_path, "Home/Credits"));
+        press(b, RECOMP_RUNTIME_UI_INPUT_DOWN);           /* the row whose description is the hint */
+        recomp_runtime_ui_render_argb8888(b, want, 256, 224, 256 * 4);
+        int same = 1;
+        for (int y = 193; y < 200; ++y)
+            for (int x = 14; x < 242; ++x)
+                if (got[y * 256 + x] != want[y * 256 + x]) same = 0;
+        assert(same);
+        /* NULL keeps the built-in text: the item row looks as without a hook. */
+        press(h, RECOMP_RUNTIME_UI_INPUT_UP);             /* Play */
+        press(b, RECOMP_RUNTIME_UI_INPUT_UP);
+        press(b, RECOMP_RUNTIME_UI_INPUT_UP);
+        memset(got, 0, sizeof(got));
+        recomp_runtime_ui_render_argb8888(h, got, 256, 224, 256 * 4);
+        recomp_runtime_ui_render_argb8888(b, plain, 256, 224, 256 * 4);
+        assert(hint_item == &rows[0] && !strcmp(hint_path, "Home"));
+        assert(!memcmp(got, plain, sizeof(got)));
+        recomp_runtime_ui_destroy(h);
+        recomp_runtime_ui_destroy(b);
+    }
+    {
+        /* The hook sees a folder row's full path, even when the folder name is
+         * longer than the menu's display buffer: two siblings whose first 95
+         * characters match reach it as two different paths. */
+        char first[102] = "Home/", second[102] = "Home/";
+        memset(first + 5, 'X', 96);
+        memset(second + 5, 'X', 96);
+        first[100] = 'A'; second[100] = 'B';
+        first[101] = '\0'; second[101] = '\0';
+        RecompRuntimeUiItem rows[] = {
+            { "home.a", first, "A", NULL, RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL },
+            { "home.b", second, "B", NULL, RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL },
+        };
+        static uint32_t px[256 * 224];
+        RecompRuntimeUiConfig long_names = {0};
+        long_names.items = rows; long_names.item_count = 2;
+        long_names.callbacks.footer_hint = home_footer_hint;
+        RecompRuntimeUi *l = recomp_runtime_ui_create(&long_names);
+        assert(l && recomp_runtime_ui_open_section(l, "Home"));
+        hint_calls = 0;
+        recomp_runtime_ui_render_argb8888(l, px, 256, 224, 256 * 4);
+        assert(hint_calls == 1 && hint_item == NULL && !strcmp(hint_path, first));
+        press(l, RECOMP_RUNTIME_UI_INPUT_DOWN);
+        recomp_runtime_ui_render_argb8888(l, px, 256, 224, 256 * 4);
+        assert(hint_calls == 2 && hint_item == NULL && !strcmp(hint_path, second));
+        recomp_runtime_ui_destroy(l);
     }
 
     puts("runtime UI tests passed");
