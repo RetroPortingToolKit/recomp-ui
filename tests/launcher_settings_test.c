@@ -18,10 +18,6 @@
 #include <unistd.h>
 #endif
 
-/* The drawer's camera controls are not part of this test. */
-void recomp_camera_begin(const RecompLauncherCGameInfo* game) { (void)game; }
-void recomp_camera_resolve(const RecompLauncherCSettings* settings) { (void)settings; }
-
 static int window_available = 1, edit = 0, toggle_tf = 0;
 static int cycle_interpolation = 0;
 static LngAction action = LNG_ACTION_QUIT;
