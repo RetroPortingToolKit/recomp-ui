@@ -6941,8 +6941,8 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 "VRR: software-paced presentation for variable-refresh displays.\n"
                 "On: the swap waits for the panel — no tearing.\n"
                 "Off: swap immediately — lowest display latency, may tear.\n"
-                "Adaptive: vsync while the game keeps up, immediate when it "
-                "drops below the refresh rate.\n\n"
+                "Adaptive: vsync while the game keeps up; a late frame is "
+                "shown at once and may tear.\n\n"
                 "The runtime still paces frames to the console's own rate "
                 "either way, so Off does not run the game fast.");
         }
