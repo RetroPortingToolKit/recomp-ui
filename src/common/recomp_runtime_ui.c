@@ -690,8 +690,9 @@ static size_t glyph_prefix(const char *text, int glyphs, size_t *space) {
     return n;
 }
 
-/* Footer text wraps at spaces over up to `lines` rows, `line_h` apart. Text
- * that still does not fit ends in "..." rather than stopping mid-word. */
+/* Footer text wraps at spaces over up to `lines` rows, `line_h` apart; a word
+ * wider than a row is split. Text that still does not fit ends in "...",
+ * after the last word that fits, or mid-word if that word fills the row. */
 static void draw_text_wrapped(void *pixels, int width, int height, int pitch,
                               int x, int y, int line_h, int lines, int scale,
                               uint32_t color, const char *text, int max_x) {
