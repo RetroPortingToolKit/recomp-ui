@@ -141,7 +141,7 @@ static void test_software_pointer(int w,int h) {
 /* A host whose Esc resumes play on its Home page says so on Home's folders. */
 static int hint_calls;
 static const RecompRuntimeUiItem *hint_item;
-static char hint_path[64];
+static char hint_path[160];
 static const char *home_footer_hint(void *context, const RecompRuntimeUiItem *item,
                                     const char *path) {
     (void)context; ++hint_calls; hint_item = item;
@@ -578,6 +578,33 @@ int main(void) {
         assert(!memcmp(got, plain, sizeof(got)));
         recomp_runtime_ui_destroy(h);
         recomp_runtime_ui_destroy(b);
+    }
+    {
+        /* The hook sees a folder row's full path, even when the folder name is
+         * longer than the menu's display buffer: two siblings whose first 95
+         * characters match reach it as two different paths. */
+        char first[102] = "Home/", second[102] = "Home/";
+        memset(first + 5, 'X', 96);
+        memset(second + 5, 'X', 96);
+        first[100] = 'A'; second[100] = 'B';
+        first[101] = '\0'; second[101] = '\0';
+        RecompRuntimeUiItem rows[] = {
+            { "home.a", first, "A", NULL, RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL },
+            { "home.b", second, "B", NULL, RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL },
+        };
+        static uint32_t px[256 * 224];
+        RecompRuntimeUiConfig long_names = {0};
+        long_names.items = rows; long_names.item_count = 2;
+        long_names.callbacks.footer_hint = home_footer_hint;
+        RecompRuntimeUi *l = recomp_runtime_ui_create(&long_names);
+        assert(l && recomp_runtime_ui_open_section(l, "Home"));
+        hint_calls = 0;
+        recomp_runtime_ui_render_argb8888(l, px, 256, 224, 256 * 4);
+        assert(hint_calls == 1 && hint_item == NULL && !strcmp(hint_path, first));
+        press(l, RECOMP_RUNTIME_UI_INPUT_DOWN);
+        recomp_runtime_ui_render_argb8888(l, px, 256, 224, 256 * 4);
+        assert(hint_calls == 2 && hint_item == NULL && !strcmp(hint_path, second));
+        recomp_runtime_ui_destroy(l);
     }
 
     puts("runtime UI tests passed");

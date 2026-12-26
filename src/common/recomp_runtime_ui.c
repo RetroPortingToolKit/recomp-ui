@@ -1002,19 +1002,27 @@ void recomp_runtime_ui_render_argb8888(RecompRuntimeUi *ui, void *pixels,
 
     const char *help = "UP/DOWN SELECT  LEFT/RIGHT CHANGE  ENTER ACCEPT";
     const RecompRuntimeUiItem *help_item = NULL;
-    char help_path[352] = "";
+    /* The hook gets the row's full path, built from the model (never from a
+     * display buffer); a path that does not fit is not passed at all. */
+    char help_path[512] = "";
+    int help_path_len = -1;
     if (ui->in_section) {
-        char folder[96], page[256];
-        help_item = recomp_runtime_ui_page_entry(ui, ui->row_index, folder, sizeof(folder));
+        char page[256];
+        const char *folder = NULL;
+        size_t folder_len = 0;
+        page_walk(ui, ui->row_index, &help_item, &folder, &folder_len);
         open_page_path(ui, page, sizeof(page));
         if (help_item && help_item->description && *help_item->description) help = help_item->description;
-        else if (!help_item && folder[0]) help = "ENTER OPEN  ESC BACK";
-        if (help_item) snprintf(help_path, sizeof(help_path), "%s", page);
-        else if (folder[0]) snprintf(help_path, sizeof(help_path), "%s/%s", page, folder);
+        else if (!help_item && folder_len) help = "ENTER OPEN  ESC BACK";
+        if (help_item) help_path_len = snprintf(help_path, sizeof(help_path), "%s", page);
+        else if (folder_len)
+            help_path_len = snprintf(help_path, sizeof(help_path), "%s/%.*s", page,
+                                     (int)folder_len, folder);
     } else if (ui->section_index < ui->section_count) {
-        snprintf(help_path, sizeof(help_path), "%s", ui->sections[ui->section_index]);
+        help_path_len = snprintf(help_path, sizeof(help_path), "%s", ui->sections[ui->section_index]);
     }
-    if (ui->config.callbacks.footer_hint && help_path[0] && !layout.touch) {
+    if (ui->config.callbacks.footer_hint && help_path_len > 0 &&
+        (size_t)help_path_len < sizeof(help_path) && !layout.touch) {
         const char *hint = ui->config.callbacks.footer_hint(
             ui->config.callbacks.context, help_item, help_path);
         if (hint) help = hint;

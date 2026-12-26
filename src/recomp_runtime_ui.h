@@ -135,8 +135,9 @@ typedef struct RecompRuntimeUiCallbacks {
      * do something other than the built-in text says.
      * item is the row's item, or NULL on a folder or section row; path is the
      * open page for an item row, or the row's own path ("Home/Credits") for a
-     * folder or section row. Return NULL to keep the built-in text. The
-     * string is drawn at once and not kept.
+     * folder or section row, always in full (a path longer than 511 bytes
+     * is not passed, and the built-in text stays). Return NULL to keep the
+     * built-in text. The string is drawn at once and not kept.
      */
     const char *(*footer_hint)(void *context, const RecompRuntimeUiItem *item,
                                const char *path);
