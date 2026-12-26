@@ -132,6 +132,41 @@ static void close_open(OpenPad* pad) {
     memset(pad, 0, sizeof(*pad));
 }
 
+int launcher_input_unmapped(LauncherPad* out, int max) {
+    int n = 0;
+    if (!out || max <= 0) return 0;
+#if defined(RUI_WHEELS)
+    /* A wheel has its own advice. */
+    if (ri_sdl_wheel_advice()) return 0;
+#endif
+#if defined(LNG_SDL3)
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+    for (int i = 0; ids && i < count && n < max; ++i) {
+        if (SDL_IsGamepad(ids[i])) continue;
+        const char* name = SDL_GetJoystickNameForID(ids[i]);
+        memset(&out[n], 0, sizeof out[n]);
+        out[n].id = (uint32_t)ids[i];
+        SDL_GUIDToString(SDL_GetJoystickGUIDForID(ids[i]), out[n].guid, (int)sizeof out[n].guid);
+        snprintf(out[n].name, sizeof out[n].name, "%s", name && *name ? name : "Unknown controller");
+        ++n;
+    }
+    SDL_free(ids);
+#else
+    const int count = SDL_NumJoysticks();
+    for (int i = 0; i < count && n < max; ++i) {
+        if (SDL_IsGameController(i)) continue;
+        const char* name = SDL_JoystickNameForIndex(i);
+        memset(&out[n], 0, sizeof out[n]);
+        out[n].id = (uint32_t)SDL_JoystickGetDeviceInstanceID(i);
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), out[n].guid, (int)sizeof out[n].guid);
+        snprintf(out[n].name, sizeof out[n].name, "%s", name && *name ? name : "Unknown controller");
+        ++n;
+    }
+#endif
+    return n;
+}
+
 void launcher_input_shutdown(void) {
     for (int i = 0; i < LNG_MAX_PADS; ++i) close_open(&s_open[i]);
 }

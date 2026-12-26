@@ -4991,6 +4991,24 @@ static void draw_wheel_advice() {
     ImGui::PopTextWrapPos();
 }
 
+/* A connected device SDL has no layout for cannot be picked or bound. Say so,
+ * and what fixes it, instead of leaving it out in silence. */
+static void draw_unmapped_pad_advice() {
+    LauncherPad pads[4];
+    const int count = launcher_input_unmapped(pads, 4);
+    if (!count) return;
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(300));
+    ImGui::TextUnformatted(ui_text("Connected, but its button layout is not known:"));
+    for (int i = 0; i < count; ++i) {
+        ImGui::TextUnformatted(pads[i].name);
+        ImGui::TextDisabled("%s", pads[i].guid);
+    }
+    ImGui::TextUnformatted(ui_text("Put a gamecontrollerdb.txt with a line for this device "
+                                   "next to the game, then start it again."));
+    ImGui::PopTextWrapPos();
+}
+
 void draw_source_selectables(LauncherModel* m, int p) {
     if (offers_replay_input(m, p)) {
         const bool selected = m->replay_input_path[0] != 0;
@@ -5081,6 +5099,7 @@ void draw_source_selectables(LauncherModel* m, int p) {
             ImGui::EndDisabled();
         }
         draw_wheel_advice();
+        draw_unmapped_pad_advice();
         return;
     }
 
@@ -5240,6 +5259,7 @@ void draw_source_selectables(LauncherModel* m, int p) {
         ImGui::EndDisabled();
     }
     draw_wheel_advice();
+    draw_unmapped_pad_advice();
 }
 
 /* Local lobby seat for the pad card label. Membership is read-only;

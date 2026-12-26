@@ -96,7 +96,8 @@ Put a `gamecontrollerdb.txt` in SDL's mapping format beside the program (or
 beside the AppImage). The launcher and the game both read it, so plain USB HID
 adapters show up like any other gamepad. Each line needs its `platform:` field.
 A host that can skip the launcher calls `recomp_launcher_use_controller_db()`
-before its own `SDL_Init`.
+before its own `SDL_Init`. Until such a line exists, the input-source menu names
+the connected device and its GUID instead of leaving it out.
 
 ### Controller shortcuts on the Hotkeys page
 

@@ -97,6 +97,8 @@ static const LauncherI18nEntry kItalian[] = {
     {"Controller", "Controller"},
     {"(disconnected)", "(disconnesso)"},
     {"(no gamepad connected)", "(nessun gamepad connesso)"},
+    {"Connected, but its button layout is not known:", "Collegato, ma la disposizione dei tasti non è nota:"},
+    {"Put a gamecontrollerdb.txt with a line for this device next to the game, then start it again.", "Metti accanto al gioco un gamecontrollerdb.txt con una riga per questo dispositivo, poi riavvialo."},
     {"Choose Controller, then press a button or hold several together. One game button on its own is used together with Select.", "Scegli Controller, poi premi un tasto o tienine premuti diversi insieme. Un solo tasto di gioco viene usato insieme a Select."},
     {"Listening... (Esc cancels, Backspace unbinds)", "In ascolto... (Esc annulla, Backspace rimuove)"},
     {"Racing wheel found, but not ready:", "Volante trovato, ma non pronto:"},
