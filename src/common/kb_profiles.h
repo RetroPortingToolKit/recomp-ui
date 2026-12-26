@@ -112,6 +112,10 @@ int rui_kbp_usual_dir(const RuiKbAdapter* a, char* out, int cap);
 // file alone. NULL or "" for `usual` ends it. One pair at a time.
 void rui_kbp_also_read(const char* dir, const char* usual);
 
+// 1 when `path` can be the data folder of 3 above: absolute, there already and
+// writable. The list of blocked players asks this too.
+int rui_kbp_usable_dir(const char* path);
+
 // OK, BAD_NAME, or PROTECTED for "Default".
 int rui_kbp_check_name(const char* name);
 
