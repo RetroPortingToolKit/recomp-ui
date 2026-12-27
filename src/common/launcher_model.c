@@ -6994,6 +6994,8 @@ static void swap_seats_0_1(LauncherModel* m) {
     t = m->s.player_src[0]; m->s.player_src[0] = m->s.player_src[1]; m->s.player_src[1] = t;
     t = m->s.pad_mode[0];   m->s.pad_mode[0]   = m->s.pad_mode[1];   m->s.pad_mode[1]   = t;
     t = m->s.deadzone[0];   m->s.deadzone[0]   = m->s.deadzone[1];   m->s.deadzone[1]   = t;
+    t = m->s.motion_off[0]; m->s.motion_off[0] = m->s.motion_off[1]; m->s.motion_off[1] = t;
+    t = m->s.motion_sensitivity[0]; m->s.motion_sensitivity[0] = m->s.motion_sensitivity[1]; m->s.motion_sensitivity[1] = t;
     t = m->port_pointer_type[0]; m->port_pointer_type[0] = m->port_pointer_type[1]; m->port_pointer_type[1] = t;
     memcpy(g, m->s.player_gamepad_guid[0], sizeof(g));
     memcpy(m->s.player_gamepad_guid[0], m->s.player_gamepad_guid[1], sizeof(g));
@@ -7065,6 +7067,31 @@ void launcher_model_set_mouse_bind(LauncherModel* m, int which, int button_index
 void launcher_model_set_gyro_sensitivity(LauncherModel* m, float value) {
     if (!m || !m->has_gyro_controls) return;
     m->s.gyro_sensitivity = clampf(value, 0.25f, 4.00f);
+}
+
+bool launcher_model_motion_offered(const LauncherModel* m, int player) {
+    if (!m || player < 0 || player >= launcher_model_visible_player_count(m)) return false;
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const RecompLauncherCControllerType* type = &m->controller_types[i];
+        if (type->motion_controls && (type->ports & (1u << player)) && m->s.pad_mode[player] == type->mode) return true;
+    }
+    return false;
+}
+
+void launcher_model_set_motion(LauncherModel* m, int player, bool on) {
+    if (launcher_model_motion_offered(m, player)) m->s.motion_off[player] = !on;
+}
+
+int launcher_model_motion_sensitivity(const LauncherModel* m, int player) {
+    if (!m || player < 0 || player >= RECOMP_LAUNCHER_MAX_PLAYERS || !m->s.motion_sensitivity[player])
+        return RECOMP_LAUNCHER_MOTION_SENSITIVITY_USUAL;
+    return clampi(m->s.motion_sensitivity[player], RECOMP_LAUNCHER_MOTION_SENSITIVITY_MIN, RECOMP_LAUNCHER_MOTION_SENSITIVITY_MAX);
+}
+
+void launcher_model_set_motion_sensitivity(LauncherModel* m, int player, int percent) {
+    if (!launcher_model_motion_offered(m, player)) return;
+    percent = clampi(percent, RECOMP_LAUNCHER_MOTION_SENSITIVITY_MIN, RECOMP_LAUNCHER_MOTION_SENSITIVITY_MAX);
+    m->s.motion_sensitivity[player] = (percent + 2) / 5 * 5;
 }
 
 void launcher_model_request_skip_toggle(LauncherModel* m) {
