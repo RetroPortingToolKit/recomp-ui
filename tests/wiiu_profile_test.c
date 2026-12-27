@@ -33,9 +33,10 @@ static void wiiu(void) {
         expect(strcmp(profile->controller.buttons[0].label, "A") == 0 &&
                strcmp(profile->controller.buttons[7].label, "ZR") == 0 &&
                strcmp(profile->controller.buttons[23].label, "Right stick right") == 0, "the order that hosts rely on");
-        expect(profile->controller.image && !profile->controller.image[0], "no picture is named that is not shipped");
+        expect(strcmp(profile->controller.image, "pad_wiiu_gamepad.png") == 0, "the card has a picture");
         expect(profile->controller.max_players == 5, "the GamePad and four others");
-        expect(profile->save.kind == SAVE_NONE, "the console keeps its saves");
+        expect(profile->save.kind == SAVE_SRAM && !game.sram_path, "the Save row, once the host names a save");
+        expect(launcher_console_selects_devices(profile->id), "each connected controller is a device of its own");
         expect(has_panel(profile->panels_settings, "video") && has_panel(profile->panels_settings, "audio") &&
                !has_panel(profile->panels_settings, "hotkeys"), "Display and Audio");
         expect(game.num_players == 1 && game.settings_bindings, "one player until the host says more");
@@ -58,12 +59,10 @@ static void others(void) {
            w->controller.max_players == 4 && !w->controller.player_tabs, "with its own controller");
     const SystemProfile* c = launcher_system_infer(&ctr);
     expect(strcmp(c->id, "3ds") == 0 && c->controller.button_count == 16 && !c->controller.player_tabs, "3ds as well");
-    /* What was appended is off in every profile. */
-    const RecompLauncherCGameInfo* both[] = { &wii, &ctr };
-    for (int i = 0; i < 2; ++i)
-        expect(!both[i]->window_scale_hidden && !both[i]->fullscreen_hidden && !both[i]->volume_hidden &&
-               !both[i]->fixed_input && !both[i]->rom_art && !both[i]->start_folder_label,
-               "no row is hidden and none is new");
+    expect(launcher_console_selects_devices("wii") && launcher_console_selects_devices("gamecube") &&
+           !launcher_console_selects_devices("3ds") && !launcher_console_selects_devices("psx"),
+           "the consoles with such a list are the same as before");
+    expect(!wii.native_save_host && !ctr.native_save_host, "saves stay as they were");
 }
 
 int main(void) {

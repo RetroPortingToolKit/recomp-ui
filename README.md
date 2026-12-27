@@ -8,17 +8,11 @@ their supported controls, system-media import, DLC and peripheral callbacks.
 GameCube card formatting and GCI import remain host-owned through `card_paths`.
 
 Wii U uses the `wiiu` profile (aliases `wii-u`, `nintendowiiu`), separate from
-`wii`. Its second screen is on a controller, so the host's controller list says
-which entry has one (`RecompLauncherCControllerType.second_screen`), and the
-Screen layout row is offered only while such a controller is chosen. Hosts supply
-controller art; the profile ships none.
-
-A host whose input devices are not chosen in the launcher says what they are
-for each seat (`GameInfo.fixed_input`). `GameInfo.rom_art` gives the Game card
-the picture that comes with the chosen file, and no placeholder without one.
-`GameInfo.start_folder_label` offers a folder for one start, such as a save to
-import. The SIL Open Font License texts that have to go with the shared fonts
-and flags are in `licenses/`.
+`wii`. Its card is that of the GameCube: a Type list (the host's
+`controller_types`), an Input list with each connected controller, and the
+Configure page. A save of several files stands behind the ordinary Save row with
+`GameInfo.native_save_host`. The SIL Open Font License texts that have to go with
+the shared fonts and flags are in `licenses/`.
 
 Xbox 360 uses the `xbox360` profile (aliases `x360`, `Xbox 360`), separate from
 the original Xbox `xbox` profile. Hosts supply controller art, bindings and

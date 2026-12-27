@@ -249,6 +249,7 @@ typedef struct {
     const char* (*native_save_warning)(const char* path, int confirmed);
     char pending_save_warning[512];
     size_t native_save_bytes;        // 0 = any nonempty raw save may be imported
+    const RecompLauncherCNativeSaveHost* native_save_host; // borrowed; NULL = raw file copy
     char sram_status[256];           // result of the last import, shown on the save row
 
     // ---- NES-style capabilities (borrowed from RecompLauncherCGameInfo) ----
@@ -435,11 +436,6 @@ typedef struct {
     // Box-art path relative to the assets dir (GameInfo.boxart_path);
     // NULL => the default "assets/img/boxart.tga".
     const char* boxart_path;
-    // GameInfo.rom_art and what it said for the file that is chosen now;
-    // "" = no picture.
-    const char* (*rom_art)(void* ctx, const char* rom_path);
-    void* rom_art_ctx;
-    char rom_art_path[1024];
     // The title's own writable folder, with its last separator: the folder of
     // the host's settings file (GameInfo.config_path). See
     // launcher_model_user_dir(); "" = unknown.
@@ -494,18 +490,9 @@ typedef struct {
     bool               frame_generation_hidden;
     // GameInfo.linear_filter_hidden: no legacy "Linear filtering" row.
     bool               linear_filter_hidden;
-    // GameInfo.window_scale_hidden / fullscreen_hidden / volume_hidden: rows
-    // of settings that the host does not apply.
-    bool               window_scale_hidden;
-    bool               fullscreen_hidden;
-    bool               volume_hidden;
 
     // ---- rebind-page opt-out (GameInfo.hide_rebind) ------------------------
     bool hide_rebind;
-    // GameInfo.fixed_input: said in place of the Input list; NULL = list.
-    // Read through launcher_model_fixed_input().
-    const char* (*fixed_input)(void* ctx, int seat, const int* modes, int seats);
-    void* fixed_input_ctx;
     // ---- mouse controls (GameInfo.has_mouse_controls; Snap) ----------------
     // Borrowed capability flag: when true the source dropdown offers a
     // "Keyboard + Mouse" entry and the Controller page shows a MOUSE card.
@@ -528,11 +515,6 @@ typedef struct {
     char* replay_input_path;
     size_t replay_input_capacity;
     int* replay_show_inputs; /* Optional one-launch playback overlay. */
-    /* GameInfo.start_folder_*: the host's buffer, never a saved setting. */
-    const char* start_folder_label;
-    const char* start_folder_note;
-    char* start_folder_path;
-    size_t start_folder_capacity;
     bool has_record_replay;   /* GameInfo.has_record_replay: footer checkbox */
     const char* record_replay_tooltip;   /* GameInfo.record_replay_tooltip, borrowed; NULL/empty = default */
     bool has_shader;
@@ -1278,17 +1260,6 @@ void launcher_model_cycle_view_mode(LauncherModel* m);
 const char* launcher_model_view_mode_label(const LauncherModel* m);
 void launcher_model_cycle_display_layout(LauncherModel* m);
 const char* launcher_model_display_layout_label(const LauncherModel* m);
-/* Whether the "Screen layout" row is drawn: the host has layouts and, where its
- * controller list names controllers with a screen of their own
- * (RecompLauncherCControllerType.second_screen), a visible seat has one. */
-bool launcher_model_display_layout_shown(const LauncherModel* m);
-/* What a seat says in place of its Input list (GameInfo.fixed_input). "" when
- * the host has nothing to say; NULL when the seat has the list. */
-const char* launcher_model_fixed_input(const LauncherModel* m, int player);
-/* The folder of one start (GameInfo.start_folder_label). set: NULL or "" takes
- * it back. false when it is not offered, or does not fit. */
-bool launcher_model_start_folder_offered(const LauncherModel* m);
-bool launcher_model_set_start_folder(LauncherModel* m, const char* folder);
 
 // ---- widescreen extra cells (SystemProfile.video.widescreen_cells consoles,
 // e.g. Genesis: N extra 8-px background cells rendered per side while

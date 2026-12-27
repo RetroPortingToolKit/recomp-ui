@@ -28,7 +28,7 @@
 static int host_array_bindings(const LauncherModel* m) {
     const SystemProfile* p=m?(const SystemProfile*)m->profile:NULL;
     return m && m->settings_bindings && p &&
-        (launcher_console_is_wii(p->id) || launcher_console_is_gamecube(p->id));
+        launcher_console_selects_devices(p->id);
 }
 
 // MSVC spells these differently than POSIX.

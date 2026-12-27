@@ -26,6 +26,16 @@ static void check_bytes(const char* path,size_t size,int value) {
     for(size_t i=0;i<size;++i)assert(fgetc(file)==value);
     assert(fgetc(file)==EOF);fclose(file);
 }
+/* A host that takes in and clears its save itself (GameInfo.native_save_host). */
+static int host_takes=1,host_calls=0;static char host_source[1024];
+static int host_import(void* ctx,const char* source,char* message,size_t size) {
+    assert(ctx==&host_calls);++host_calls;snprintf(host_source,sizeof(host_source),"%s",source);
+    if(!host_takes)snprintf(message,size,"Save import rejected: not of this game.");
+    return !host_takes;
+}
+static int host_clear(void* ctx,char* message,size_t size) {
+    (void)message;(void)size;assert(ctx==&host_calls);++host_calls;return !host_takes;
+}
 int main(int argc,char** argv) {
     assert(argc==2);char src[1024],dst[1024],bak[1040],shorter[1024],large[1024];
     snprintf(src,sizeof(src),"%s/source.sav",argv[1]);snprintf(dst,sizeof(dst),"%s/native.sav",argv[1]);
@@ -63,5 +73,16 @@ int main(int argc,char** argv) {
     assert(strstr(model->sram_status,"Could not import"));
     assert(!fopen(blocked_temp,"rb"));assert(!fopen(blocked,"rb"));check_bytes(blocker,1,0x01);
     assert(!remove(nested));assert(!test_rmdir(nested_dir));assert(!test_rmdir(nested_parent));assert(!remove(blocker));
+    /* The launcher touches no file of such a save, and says what the host says. */
+    const RecompLauncherCNativeSaveHost host={&host_calls,NULL,0,NULL,host_import,host_clear};
+    model->sram_path=dst;model->native_save_host=&host;write_bytes(dst,131072,0x52);
+    launcher_model_import_sram(model,shorter);
+    assert(host_calls==1 && !strcmp(host_source,shorter) && !strcmp(model->sram_status,"Save imported."));
+    host_takes=0;launcher_model_import_sram(model,src);
+    assert(host_calls==2 && !strcmp(model->sram_status,"Save import rejected: not of this game."));
+    launcher_model_clear_sram(model);assert(host_calls==3 && strstr(model->sram_status,"it was kept"));
+    host_takes=1;launcher_model_clear_sram(model);assert(host_calls==4 && !model->sram_status[0]);
+    check_bytes(dst,131072,0x52);
+    model->sram_path=NULL;launcher_model_import_sram(model,src);launcher_model_clear_sram(model);assert(host_calls==4);
     free(model);return 0;
 }

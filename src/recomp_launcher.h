@@ -2014,6 +2014,22 @@ typedef struct RecompLauncherCCardInfo {
 } RecompLauncherCCardInfo;
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_INSPECT 1
 
+/* A save that is more than one raw file, or that the host has to check, behind
+ * the ordinary Save row (sram_path / native_save_path names what the row shows).
+ * The row, its Import and Clear buttons, the file picker and the status line
+ * stay as they are; the host does what the launcher otherwise does with one
+ * file. Both calls return 0 on success. A nonzero return leaves the save that is
+ * there as it was. message is the status line either way, UTF-8. The original
+ * file is only read. Borrowed for the launcher call. */
+typedef struct RecompLauncherCNativeSaveHost {
+    void* ctx;
+    const char* const* patterns;       /* file picker filter; NULL: *.srm, *.sav */
+    int pattern_count;
+    const char* filter_description;
+    int (*import_file)(void* ctx, const char* source, char* message, size_t message_size);
+    int (*clear)(void* ctx, char* message, size_t message_size);
+} RecompLauncherCNativeSaveHost;
+
 typedef struct RecompLauncherCCardPaths {
     const RecompLauncherCCardPathSlot* slots;
     int slot_count;                    /* 1..2, the Settings storage capacity */
@@ -2321,15 +2337,6 @@ typedef struct RecompLauncherCControllerType {
     const char* label;
     const char* help;
     const char* image_path;  /* optional asset, defaults to console pad */
-    /* Appended; zero keeps what a list without them does.
-     * second_screen: this controller carries a screen of its own. As soon as
-     * one entry of the list sets it, the "Screen layout" row (GameInfo.
-     * display_layout_labels) is offered only while a visible seat has such a
-     * controller. Settings.display_layout keeps its value while the row is away.
-     * exclusive: the console takes one of these. It cannot be chosen for a
-     * second seat, and the lower seat keeps it if saved settings name two. */
-    int second_screen;
-    int exclusive;
 } RecompLauncherCControllerType;
 
 typedef struct RecompLauncherCGameInfo {
@@ -2620,9 +2627,7 @@ typedef struct RecompLauncherCGameInfo {
     /* ---- multi-display layout -------------------------------------------
      * Optional host-defined Display row. Settings.display_layout cycles over
      * these labels. Nintendo DS uses {"Stacked window","Separate windows"}.
-     * NULL/0 keeps every existing single-display launcher unchanged. A console
-     * whose second screen is on a controller: see
-     * RecompLauncherCControllerType.second_screen. */
+     * NULL/0 keeps every existing single-display launcher unchanged. */
     const char* const* display_layout_labels;
     int num_display_layouts;
 
@@ -3300,46 +3305,11 @@ typedef struct RecompLauncherCGameInfo {
      * until the player sets one, saved in config.ini [PadMap] and read back
      * with recomp_pad_hotkeys_load(). */
     const char* const* pad_hotkey_actions;
-    /* Nonzero: draw no such row, for a host that does not apply the setting,
-     * as linear_filter_hidden does for its row. The Display card is away while
-     * no row of it is left. Zero keeps the rows. */
-    int window_scale_hidden;
-    int fullscreen_hidden;
-    int volume_hidden;
-    /* Optional: the host reads its input devices without a choice of the
-     * player's. The controller card of a seat (0 = Player 1) says this text
-     * where it otherwise has the Input list, the Configure button and the
-     * connection state, and Settings.player_src means nothing. modes has the
-     * chosen controller of every seat (Settings.pad_mode), as what a device is
-     * can depend on the others. Asked whenever the card is drawn; NULL or "":
-     * nothing is said. The text lasts until the next call. NULL here keeps all
-     * three. */
-    const char* (*fixed_input)(void* ctx, int seat, const int* modes, int seats);
-    void* fixed_input_ctx;
-    /* Optional: the picture of the Game card comes with the chosen file, for a
-     * host that finds the title's own among the player's files. Asked whenever
-     * a file has been chosen, also for the first one; rom_path is "" for none.
-     * A path as for boxart_path, copied at once. NULL, and a file that is no
-     * picture, leave the card without one: no placeholder and no
-     * boxart_path. It is not drawn much larger than it is. */
-    const char* (*rom_art)(void* ctx, const char* rom_path);
-    void* rom_art_ctx;
-    /* Optional: a folder that the player hands to the host with one Play, such
-     * as a save to import. The Game card has a button with this label, which
-     * chooses the folder; then it says start_folder_note and the folder, and
-     * a button takes it back. The host owns this UTF-8 path buffer through
-     * launcher return; it is never copied into saved settings. What it holds at
-     * the start is chosen already. */
-    const char* start_folder_label;
-    const char* start_folder_note;
-    char* start_folder_path;
-    size_t start_folder_capacity;
+    /* Optional: the host itself takes in and clears the save of the Save row.
+     * See RecompLauncherCNativeSaveHost. NULL keeps the raw file copy. */
+    const RecompLauncherCNativeSaveHost* native_save_host;
 } RecompLauncherCGameInfo;
-#define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen, .exclusive */
-#define RECOMP_LAUNCHER_HAS_WINDOW_ROWS_HIDDEN 1 /* window_scale_hidden, fullscreen_hidden, volume_hidden */
-#define RECOMP_LAUNCHER_HAS_FIXED_INPUT 1
-#define RECOMP_LAUNCHER_HAS_ROM_ART 1
-#define RECOMP_LAUNCHER_HAS_START_FOLDER 1
+#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_HOST 1
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
 #define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1

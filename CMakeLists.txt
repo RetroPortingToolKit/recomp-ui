@@ -976,15 +976,6 @@ if(BUILD_TESTING)
     target_compile_definitions(recomp-ui-launcher-port-type-test PRIVATE ${RUI_SDL_DEFS})
     add_test(NAME recomp-ui-launcher-port-type COMMAND recomp-ui-launcher-port-type-test)
 
-    # Controllers with a screen of their own, and the Screen layout row.
-    add_executable(recomp-ui-launcher-controller-screens-test
-        tests/launcher_controller_screens_test.c src/common/crc32.c src/common/sha1.c
-        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
-    target_include_directories(recomp-ui-launcher-controller-screens-test PRIVATE src src/common src/consoles/psx)
-    target_link_libraries(recomp-ui-launcher-controller-screens-test PRIVATE ${RUI_SDL_TARGET})
-    target_compile_definitions(recomp-ui-launcher-controller-screens-test PRIVATE ${RUI_SDL_DEFS})
-    add_test(NAME recomp-ui-launcher-controller-screens COMMAND recomp-ui-launcher-controller-screens-test)
-
     # "Start from" on the dashboard: the list the model holds, the choice,
     # what it does to the disc to boot, and what PLAY hands to the host.
     add_executable(recomp-ui-launcher-start-from-test

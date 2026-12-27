@@ -14,6 +14,7 @@ extern "C" {
 // common, which is every button that a title reads from either. They fill
 // RECOMP_LAUNCHER_MAX_BINDINGS; HOME is the console's own button and stays
 // where the host has it. Touch and motion are separate host capabilities.
+// Hosts name the picture of each controller in their list (controller_types).
 static const ButtonDef kWiiUPadButtons[] = {
     { "A", 0 }, { "B", 1 }, { "X", 2 }, { "Y", 3 },
     { "L", 4 }, { "R", 5 }, { "ZL", 6 }, { "ZR", 7 },
@@ -32,13 +33,11 @@ static const char* const kWiiUTitlePatterns[] = { "*.rpx" };
 
 static const SystemProfile kSystemProfileWiiU = {
     "wiiu", "NINTENDO WII U", NULL, "Game",
-    // No picture: recomp-ui ships none of these controllers. A host with
-    // artwork names it in RecompLauncherCControllerType.image_path.
     { kWiiUPadButtons, LNG_WIIU_PAD_BUTTON_COUNT,
-      "", NULL, NULL, 5 /* the GamePad and four others */, 0, 1, NULL, 0, 1,
+      "pad_wiiu_gamepad.png", NULL, NULL, 5 /* the GamePad and four others */, 0, 1, NULL, 0, 1,
       NULL, 0, 0, 0, /* player_tabs: Type and Input have their names */ 1 },
-    // The console keeps its saves itself, for each account.
-    { SAVE_NONE, 0, NULL },
+    // The Save row of the Game card, for a title whose host names its save.
+    { SAVE_SRAM, 1, NULL },
     // Per-title GameInfo capability flags remain authoritative.
     { 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 },
     { 0, NULL },

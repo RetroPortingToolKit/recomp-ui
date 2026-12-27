@@ -94,6 +94,12 @@ static inline const SystemProfile* launcher_system_segacd_profile(void) {
     return &profile;
 }
 
+// Consoles whose Input list names each connected controller as a device of its
+// own, by its physical identity, and whose hosts keep the bindings.
+static inline int launcher_console_selects_devices(const char* id) {
+    return launcher_console_is_wii(id) || launcher_console_is_gamecube(id) || launcher_console_is_wiiu(id);
+}
+
 // Resolve a SystemProfile by its short id ("psx", "snes", ...) — same names
 // launcher_profile_apply() accepts. Returns NULL if unknown.
 static inline const SystemProfile* launcher_system_by_id(const char* name) {
