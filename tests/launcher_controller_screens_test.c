@@ -119,8 +119,76 @@ static void test_exclusive(void) {
 static void test_rows(void) {
     memset(&io, 0, sizeof(io));
     LauncherModel* m = session("3ds", NULL, 0, 1);
-    expect(!m->window_scale_hidden && !m->fullscreen_hidden && !m->volume_hidden && !m->fixed_input_label,
+    expect(!m->window_scale_hidden && !m->fullscreen_hidden && !m->volume_hidden && !launcher_model_fixed_input(m, 0),
            "a host that says nothing keeps every row and the Input list");
+    expect(!launcher_model_start_folder_offered(m) && !launcher_model_set_start_folder(m, "x") && !m->rom_art,
+           "and has no folder for a start and no picture of the file");
+    free(m);
+}
+
+/* What a device is can depend on the seat, its controller and the others. */
+static const char* input_text(void* ctx, int seat, const int* modes, int seats) {
+    if (ctx != &io) return "wrong context";
+    if (seats == 2 && seat == 1 && modes[0] == PAD) return "the second pad";
+    return modes[seat] == PAD ? "keyboard and mouse" : seat ? NULL : "keyboard";
+}
+
+static void test_fixed_input(void) {
+    memset(&io, 0, sizeof(io));
+    LauncherModel* m = session("wiiu", kScreens, 2, 2);
+    m->fixed_input = input_text;
+    m->fixed_input_ctx = &io;
+    expect(!strcmp(launcher_model_fixed_input(m, 0), "keyboard and mouse") &&
+           !strcmp(launcher_model_fixed_input(m, 1), "the second pad"), "each seat has its own text");
+    launcher_model_set_port_type(m, 0, 1);
+    expect(!strcmp(launcher_model_fixed_input(m, 0), "keyboard") && !strcmp(launcher_model_fixed_input(m, 1), ""),
+           "which follows the controllers, and may be empty");
+    expect(!strcmp(launcher_model_fixed_input(m, 2), ""), "a seat that is not there says nothing");
+    free(m);
+}
+
+static const char* art(void* ctx, const char* path) {
+    ++*(int*)ctx;
+    return strstr(path, "good") ? "/icons/good.tga" : NULL;
+}
+
+static void test_rom_art(void) {
+    memset(&io, 0, sizeof(io));
+    LauncherModel* m = session("wiiu", kScreens, 2, 1);
+    int asked = 0;
+    m->rom_art = art;
+    m->rom_art_ctx = &asked;
+    launcher_model_set_rom(m, "good/one.rpx");
+    expect(asked == 1 && !strcmp(m->rom_art_path, "/icons/good.tga"), "the picture comes with the chosen file");
+    launcher_model_set_rom(m, "bad/one.rpx");
+    expect(asked == 2 && !m->rom_art_path[0], "and goes with it");
+    free(m);
+}
+
+static void test_start_folder(void) {
+    static char folder[8] = "before";
+    memset(&io, 0, sizeof(io));
+    LauncherModel* m = session("wiiu", kScreens, 2, 1);
+    m->start_folder_label = "Import a save...";
+    m->start_folder_path = folder;
+    m->start_folder_capacity = sizeof(folder);
+    expect(launcher_model_start_folder_offered(m) && launcher_model_set_start_folder(m, "a/saves") &&
+           !strcmp(folder, "a/saves"), "the folder goes into the host's buffer");
+    expect(!launcher_model_set_start_folder(m, "too/long") && !strcmp(folder, "a/saves"), "one that does not fit changes nothing");
+    expect(launcher_model_set_start_folder(m, NULL) && !folder[0], "and it can be taken back");
+    m->in_session = true;
+    expect(!launcher_model_start_folder_offered(m), "not while the game runs");
+    free(m);
+}
+
+static void test_defaults_settle(void) {
+    memset(&io, 0, sizeof(io));
+    LauncherModel* m = session("wiiu", kScreens, 2, 2);
+    m->has_default_settings = true;
+    memset(&m->default_settings, 0, sizeof(m->default_settings));
+    m->default_settings.pad_mode[0] = m->default_settings.pad_mode[1] = PAD;
+    launcher_model_restore_defaults(m);
+    expect(m->s.pad_mode[0] == PAD && m->s.pad_mode[1] == PRO, "defaults that name one controller twice are settled as well");
     free(m);
 }
 
@@ -129,6 +197,10 @@ int main(void) {
     test_layout_follows_controller();
     test_exclusive();
     test_rows();
+    test_fixed_input();
+    test_rom_art();
+    test_start_folder();
+    test_defaults_settle();
     if (fails) { fprintf(stderr, "launcher_controller_screens_test: %d failure(s)\n", fails); return 1; }
     printf("launcher_controller_screens_test: all checks passed\n");
     return 0;

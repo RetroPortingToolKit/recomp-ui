@@ -13,6 +13,13 @@ which entry has one (`RecompLauncherCControllerType.second_screen`), and the
 Screen layout row is offered only while such a controller is chosen. Hosts supply
 controller art; the profile ships none.
 
+A host whose input devices are not chosen in the launcher says what they are
+for each seat (`GameInfo.fixed_input`). `GameInfo.rom_art` gives the Game card
+the picture that comes with the chosen file, and no placeholder without one.
+`GameInfo.start_folder_label` offers a folder for one start, such as a save to
+import. The SIL Open Font License texts that have to go with the shared fonts
+and flags are in `licenses/`.
+
 Xbox 360 uses the `xbox360` profile (aliases `x360`, `Xbox 360`), separate from
 the original Xbox `xbox` profile. Hosts supply controller art, bindings and
 storage-device saves; the profile advertises no runtime features by itself.

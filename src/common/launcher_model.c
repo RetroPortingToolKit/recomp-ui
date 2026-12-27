@@ -779,8 +779,10 @@ void launcher_model_init(LauncherModel* m,
         m->window_scale_hidden         = game->window_scale_hidden != 0;
         m->fullscreen_hidden           = game->fullscreen_hidden != 0;
         m->volume_hidden               = game->volume_hidden != 0;
-        m->fixed_input_label = game->fixed_input_label && game->fixed_input_label[0]
-                             ? game->fixed_input_label : NULL;
+        m->fixed_input          = game->fixed_input;
+        m->fixed_input_ctx      = game->fixed_input_ctx;
+        m->rom_art              = game->rom_art;
+        m->rom_art_ctx          = game->rom_art_ctx;
         m->renderer_note        = game->renderer_note;
         m->hide_rebind          = game->hide_rebind != 0;
         m->has_mouse_controls   = game->has_mouse_controls != 0;
@@ -798,6 +800,11 @@ void launcher_model_init(LauncherModel* m,
         m->replay_input_path = game->replay_input_path;
         m->replay_input_capacity = game->replay_input_capacity;
         m->replay_show_inputs = game->replay_show_inputs;
+        m->start_folder_label = game->start_folder_label;
+        m->start_folder_note = game->start_folder_note;
+        m->start_folder_path = game->start_folder_path;
+        m->start_folder_capacity = game->start_folder_capacity;
+        if (launcher_model_start_folder_offered(m)) m->start_folder_path[0] = 0;
         m->has_record_replay    = game->has_record_replay != 0;
         m->record_replay_tooltip = game->record_replay_tooltip;
         m->has_shader           = game->has_shader != 0;
@@ -1860,6 +1867,12 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
     for (const char* q = m->rom_full; *q; ++q)
         if (*q == '/' || *q == '\\') base = q + 1;
     safe_copy(m->rom_file, sizeof(m->rom_file), m->rom_present ? base : "(none)");
+    m->rom_art_path[0] = 0;
+    if (m->rom_art) {
+        const char* art = m->rom_art(m->rom_art_ctx, m->rom_full);
+        if (art && strlen(art) < sizeof(m->rom_art_path))
+            safe_copy(m->rom_art_path, sizeof(m->rom_art_path), art);
+    }
 
     /* Cartridge consoles: read the ROM once for size + CRC32/SHA over the
      * body (SMC header stripped) vs expected fingerprints.
@@ -2806,6 +2819,7 @@ void launcher_model_restore_defaults(LauncherModel* m) {
                 lm_memcard_enabled_from_host(m->s.memcard_enabled[slot]);
     lm_inspect_host_card(m, 0);
     lm_inspect_host_card(m, 1);
+    if (m->controller_types) settle_exclusive_types(m);
     m->defaults_modal_open = false;
 }
 
@@ -3060,6 +3074,27 @@ bool launcher_model_display_layout_shown(const LauncherModel* m) {
             if ((type->ports & (1u << p)) && m->s.pad_mode[p] == type->mode) return true;
     }
     return !screens;
+}
+
+const char* launcher_model_fixed_input(const LauncherModel* m, int player) {
+    if (!m || !m->fixed_input) return NULL;
+    const int seats = launcher_model_visible_player_count(m);
+    if (player < 0 || player >= seats) return "";
+    const char* text = m->fixed_input(m->fixed_input_ctx, player, m->s.pad_mode, seats);
+    return text ? text : "";
+}
+
+bool launcher_model_start_folder_offered(const LauncherModel* m) {
+    return m && m->start_folder_label && m->start_folder_path && m->start_folder_capacity > 1 && !m->in_session;
+}
+
+bool launcher_model_set_start_folder(LauncherModel* m, const char* folder) {
+    if (!launcher_model_start_folder_offered(m)) return false;
+    const size_t size = folder ? strlen(folder) : 0;
+    if (size >= m->start_folder_capacity) return false;
+    if (size) memcpy(m->start_folder_path, folder, size);
+    m->start_folder_path[size] = 0;
+    return true;
 }
 
 void launcher_model_ws_cells_delta(LauncherModel* m, int delta) {

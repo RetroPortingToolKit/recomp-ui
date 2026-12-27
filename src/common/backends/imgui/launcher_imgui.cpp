@@ -3399,6 +3399,48 @@ static float draw_home_files(LauncherModel* m, const LauncherTheme& th, float av
     return height;
 }
 
+// GameInfo.rom_art: the picture of the file that is chosen now, in place of
+// the title's cover. Loaded when that has changed.
+static std::string g_rom_art_path;
+static void follow_rom_art(const LauncherModel* m) {
+    if (!m->rom_art || g_rom_art_path == m->rom_art_path) return;
+    g_rom_art_path = m->rom_art_path;
+    launcher_texture_free(&g_boxart);
+    g_boxart = g_rom_art_path.empty() ? LauncherTexture{} : launcher_texture_load(asset(g_rom_art_path.c_str()).c_str());
+}
+
+// GameInfo.start_folder_label: a folder for this one start.
+static void draw_start_folder(LauncherModel* m, const LauncherTheme& th, float availw) {
+    if (!launcher_model_start_folder_offered(m)) return;
+    ImGui::Dummy(ImVec2(0, px(6)));
+    if (!m->start_folder_path[0]) {
+        if (ImGui::Button(ui_text(m->start_folder_label), ImVec2(availw, px(34)))) {
+            PickRequest request;
+            request.mode = PickMode::Folder;
+            request.title = m->start_folder_label;
+            request.on_pick = [m](const char* folder) {
+                if (folder && folder[0] && !launcher_model_set_start_folder(m, folder))
+                    std::snprintf(m->setup_error, sizeof(m->setup_error), "%s", "The path of this folder is too long.");
+            };
+            ui_pick(m, std::move(request));
+        }
+        return;
+    }
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+    if (m->start_folder_note) ImGui::TextColored(col(th.text), "%s", ui_text(m->start_folder_note));
+    ImGui::TextColored(col(th.text_muted), "%s", m->start_folder_path);
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button(ui_text("Cancel"), ImVec2(availw, px(30)))) launcher_model_set_start_folder(m, nullptr);
+}
+static float start_folder_height(const LauncherModel* m, float availw) {
+    if (!launcher_model_start_folder_offered(m)) return 0;
+    const float gap = ImGui::GetStyle().ItemSpacing.y;
+    if (!m->start_folder_path[0]) return px(40) + 2 * gap;
+    float height = px(36) + 2 * gap + ImGui::CalcTextSize(m->start_folder_path, nullptr, false, availw).y + gap;
+    if (m->start_folder_note) height += ImGui::CalcTextSize(ui_text(m->start_folder_note), nullptr, false, availw).y + gap;
+    return height;
+}
+
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
     if (!begin_panel("game", 0, fill_h)) { end_panel(); return; }
     // No "GAME" eyebrow: the box art itself tells the user this is the game.
@@ -3456,6 +3498,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
                                                               // (title + up-to-3-line wrapped note + 2 stacked buttons)
         if (builtin_file_picker_should_be_offered()) reserve += px(84.0f);
         reserve += draw_home_files(m, th, availw, /*measure=*/true);
+        reserve += start_folder_height(m, availw);
         if (m->setup_error[0])
             reserve += ImGui::CalcTextSize(m->setup_error, nullptr, false, availw).y
                        + ImGui::GetStyle().ItemSpacing.y;
@@ -3466,8 +3509,17 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         const float card_h = g_game_visible_h - ImGui::GetStyle().WindowPadding.y * 2.0f;
         float art_h = card_h - reserve;
         if (art_h > px(368.0f)) art_h = px(368.0f);   // allow a larger hero box art (~15% bigger than before)
+        follow_rom_art(m);
         // Artwork yields to controls when the card is short.
-        if (art_h >= px(96.0f)) {
+        if (m->rom_art) {
+            // The title's own icon is small: up to twice its size. Without
+            // one the card has nothing there.
+            const float icon_h = std::min(art_h, px(2.0f * (float)g_boxart.h));
+            if (g_boxart.id && art_h >= px(96.0f)) {
+                hero_boxart_centered(g_boxart, icon_h / px(1.0f), availw);
+                ImGui::Dummy(ImVec2(0, px(10)));
+            }
+        } else if (art_h >= px(96.0f)) {
             if (linked_ps2 && !g_boxart.id) {
                 // A linked PS2 title without supplied box art still gets its own
                 // disc-shaped fallback, never another console's cartridge.
@@ -3715,6 +3767,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     if (disc_verdict && (m->rom_sources || launcher_model_dashboard_tabbed(m)))
         draw_disc_selector(m, th, availw, launcher_model_dashboard_tabbed(m));
     draw_dlc_import(m,th,availw);
+    draw_start_folder(m, th, availw);
 
     // A required system file the host could not find (GameInfo.bios_name):
     // say so where the player is looking and point at Settings, which owns the
@@ -5344,11 +5397,11 @@ static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_sea
     return has_swap_art ? (digital ? g_pad_digital : g_pad_analog) : g_pad;
 }
 
-// GameInfo.fixed_input_label, in the place of the Input list.
-static void draw_fixed_input(const LauncherModel* m, const LauncherTheme& th, float w) {
+// GameInfo.fixed_input, in the place of the Input list.
+static void draw_fixed_input(const char* text, const LauncherTheme& th, float w) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(col(th.text), "%s", ui_text(m->fixed_input_label));
+    ImGui::TextColored(col(th.text), "%s", text[0] ? ui_text(text) : "");
     ImGui::PopTextWrapPos();
 }
 
@@ -5390,7 +5443,8 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
         ImGui::Dummy(ImVec2(0, px(6)));
     }
 
-    if (m->fixed_input_label) draw_fixed_input(m, th, cw);
+    const char* fixed_input = launcher_model_fixed_input(m, p);
+    if (fixed_input) draw_fixed_input(fixed_input, th, cw);
     else {
         ImGui::SetNextItemWidth(cw);
         if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
@@ -5413,7 +5467,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     // status right) so the card stays short — that keeps the memory cards below
     // it from being pushed off the bottom. (Analog-stick deadzone lives on the
     // Configure page's per-player Deadzone stepper, not on this card.)
-    if (!m->fixed_input_label && !draw_replay_inputs(m, p)) {
+    if (!fixed_input && !draw_replay_inputs(m, p)) {
         const float gap  = px(th.spacing_sm);
         const float half = (cw - gap) * 0.5f;
         const float btnh = px(32);
@@ -5663,7 +5717,8 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         if (!off) ImGui::SameLine(0, gap);
     }
     if (!off) {
-        if (m->fixed_input_label) draw_fixed_input(m, th, src_w);
+        const char* fixed_input = launcher_model_fixed_input(m, p);
+        if (fixed_input) draw_fixed_input(fixed_input, th, src_w);
         else {
             ImGui::SetNextItemWidth(src_w);
             if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
@@ -5682,7 +5737,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
             }
         } else ImGui::Dummy(ImVec2(0, px(6)));
         // Configure and the connection state on one row.
-        if (!m->fixed_input_label && !draw_replay_inputs(m, p)) {
+        if (!fixed_input && !draw_replay_inputs(m, p)) {
             const float btnh = px(32);
             const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
             if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
@@ -5771,7 +5826,7 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             assigned[t] = device.config.kind != 0 && device.ready;
             continue;
         }
-        assigned[t] = m->fixed_input_label || launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
+        assigned[t] = m->fixed_input || launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
             (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
     }
     const int was = launcher_model_player_tab(m);
@@ -19348,7 +19403,9 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 
     // Box art: per-game path from the ABI when given (multi-variant repos
     // stage one file per variant in a shared build dir), else the default.
-    g_boxart = launcher_texture_load(
+    // With GameInfo.rom_art the card takes it from the chosen file.
+    g_rom_art_path.clear();
+    g_boxart = m->rom_art ? LauncherTexture{} : launcher_texture_load(
         asset(m->boxart_path && m->boxart_path[0] ? m->boxart_path
                                                   : "assets/img/boxart.tga").c_str());
     g_source_boxart_path.clear();

@@ -3307,14 +3307,39 @@ typedef struct RecompLauncherCGameInfo {
     int fullscreen_hidden;
     int volume_hidden;
     /* Optional: the host reads its input devices without a choice of the
-     * player's. The controller card says this text where it otherwise has the
-     * Input list, the Configure button and the connection state, and
-     * Settings.player_src means nothing. NULL keeps all three. */
-    const char* fixed_input_label;
+     * player's. The controller card of a seat (0 = Player 1) says this text
+     * where it otherwise has the Input list, the Configure button and the
+     * connection state, and Settings.player_src means nothing. modes has the
+     * chosen controller of every seat (Settings.pad_mode), as what a device is
+     * can depend on the others. Asked whenever the card is drawn; NULL or "":
+     * nothing is said. The text lasts until the next call. NULL here keeps all
+     * three. */
+    const char* (*fixed_input)(void* ctx, int seat, const int* modes, int seats);
+    void* fixed_input_ctx;
+    /* Optional: the picture of the Game card comes with the chosen file, for a
+     * host that finds the title's own among the player's files. Asked whenever
+     * a file has been chosen, also for the first one; rom_path is "" for none.
+     * A path as for boxart_path, copied at once. NULL, and a file that is no
+     * picture, leave the card without one: no placeholder and no
+     * boxart_path. It is not drawn much larger than it is. */
+    const char* (*rom_art)(void* ctx, const char* rom_path);
+    void* rom_art_ctx;
+    /* Optional: a folder that the player hands to the host with one Play, such
+     * as a save to import. The Game card has a button with this label, which
+     * chooses the folder; then it says start_folder_note and the folder, and
+     * a button takes it back. The host owns this UTF-8 path buffer through
+     * launcher return; it is never copied into saved settings, and stays empty
+     * unless the player has chosen a folder. */
+    const char* start_folder_label;
+    const char* start_folder_note;
+    char* start_folder_path;
+    size_t start_folder_capacity;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen, .exclusive */
 #define RECOMP_LAUNCHER_HAS_WINDOW_ROWS_HIDDEN 1 /* window_scale_hidden, fullscreen_hidden, volume_hidden */
-#define RECOMP_LAUNCHER_HAS_FIXED_INPUT_LABEL 1
+#define RECOMP_LAUNCHER_HAS_FIXED_INPUT 1
+#define RECOMP_LAUNCHER_HAS_ROM_ART 1
+#define RECOMP_LAUNCHER_HAS_START_FOLDER 1
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
 #define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1

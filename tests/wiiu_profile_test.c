@@ -62,7 +62,8 @@ static void others(void) {
     const RecompLauncherCGameInfo* both[] = { &wii, &ctr };
     for (int i = 0; i < 2; ++i)
         expect(!both[i]->window_scale_hidden && !both[i]->fullscreen_hidden && !both[i]->volume_hidden &&
-               !both[i]->fixed_input_label, "no row is hidden");
+               !both[i]->fixed_input && !both[i]->rom_art && !both[i]->start_folder_label,
+               "no row is hidden and none is new");
 }
 
 int main(void) {
