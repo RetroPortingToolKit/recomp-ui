@@ -2337,6 +2337,12 @@ typedef struct RecompLauncherCControllerType {
     const char* label;
     const char* help;
     const char* image_path;  /* optional asset, defaults to console pad */
+    /* Appended; zero keeps what a list without it does. Nonzero: this
+     * controller has a screen of its own. As soon as one entry of the list
+     * sets it, the "Screen layout" row (GameInfo.display_layout_labels) is
+     * greyed while no visible player has such a controller, and says so.
+     * Settings.display_layout keeps its value meanwhile. */
+    int second_screen;
 } RecompLauncherCControllerType;
 
 typedef struct RecompLauncherCGameInfo {
@@ -2625,7 +2631,7 @@ typedef struct RecompLauncherCGameInfo {
     int has_affine_filter;
 
     /* ---- multi-display layout -------------------------------------------
-     * Optional host-defined Display row. Settings.display_layout cycles over
+     * Optional host-defined Display row. Settings.display_layout is one of
      * these labels. Nintendo DS uses {"Stacked window","Separate windows"}.
      * NULL/0 keeps every existing single-display launcher unchanged. */
     const char* const* display_layout_labels;
@@ -3310,6 +3316,7 @@ typedef struct RecompLauncherCGameInfo {
     const RecompLauncherCNativeSaveHost* native_save_host;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_HOST 1
+#define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen */
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
 #define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1

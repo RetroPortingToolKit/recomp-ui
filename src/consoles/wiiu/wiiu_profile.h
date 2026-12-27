@@ -46,7 +46,7 @@ static const SystemProfile kSystemProfileWiiU = {
     NULL, 0,
     { kWiiUTitlePatterns, 1, "Wii U program (.rpx)" },
     NULL, 1, "",
-    NULL, 0, 0, /* rom_whole_file */ 1,
+    NULL, 0, 0, /* rom_whole_file */ 1, /* neutral_empty_card */ 1,
 };
 
 // Never "wii": that is another console, with a profile of its own.

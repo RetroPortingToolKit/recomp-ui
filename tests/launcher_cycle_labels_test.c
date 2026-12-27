@@ -78,7 +78,7 @@ int main(void) {
     ok(tf.n == 3 && has(&tf, "xBR (pixel art)"), "texture filtering walks the host's catalog");
     ok(m->s.texture_filter == 1, "the model is not changed (texture filter)");
 
-    /* Languages and screen layouts come from the host too. */
+    /* Languages come from the host too. */
     static const char* const langs[] = {"English", "Japanese", "Portuguese (Brazil)"};
     m->language_labels = langs;
     m->num_languages = 3;
@@ -86,11 +86,6 @@ int main(void) {
     Seen lang = walk(m, launcher_model_cycle_language, launcher_model_language_label);
     ok(lang.n == 3 && strcmp(lang.labels[0], "Portuguese (Brazil)") == 0,
        "languages: every entry, from the current one");
-    static const char* const layouts[] = {"Default", "Side by side (wide)"};
-    m->display_layout_labels = layouts;
-    m->num_display_layouts = 2;
-    Seen lay = walk(m, launcher_model_cycle_display_layout, launcher_model_display_layout_label);
-    ok(lay.n == 2 && has(&lay, "Side by side (wide)"), "screen layouts: every entry");
 
     /* Formatted labels (one static buffer per function) are copied out. */
     m->s.audio_freq = 44100;

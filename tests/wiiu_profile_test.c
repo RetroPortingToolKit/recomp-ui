@@ -143,10 +143,104 @@ static void whole_file(void) {
     expect(launcher_system_by_id("3ds")->rom_whole_file == 1, "3ds: the whole file, as before");
 }
 
+static int refuse_at_length(void* ctx, const char* source, char* message, size_t size) {
+    (void)source;
+    snprintf(message, size, "%s", (const char*)ctx);
+    return 1;
+}
+
+/* Without a file the card reads as the disc consoles' does before a disc is
+ * picked; other cartridge consoles keep their own way. A long reason of the
+ * host is whole. */
+static void card(void) {
+    static char why[401];
+    RecompLauncherCGameInfo game = {0};
+    RecompLauncherCSettings settings = {0};
+    RecompLauncherCNativeSaveHost save = {0};
+    LauncherModel* m = (LauncherModel*)calloc(1, sizeof *m);
+    char line[64];
+    if (!m) { expect(0, "memory"); return; }
+    memset(why, 'w', sizeof why - 1);
+    save.ctx = why;
+    save.import_file = refuse_at_length;
+    launcher_profile_apply("wiiu", &game);
+    game.region = "USA";
+    game.sram_path = "none.sav";
+    game.native_save_host = &save;
+    game.host_persists_paths = 1;
+    launcher_model_init(m, &settings, &game, "");
+    launcher_model_rom_headline(m, line, sizeof line);
+    expect(launcher_model_empty_card(m) && !strcmp(line, "No Game loaded") && !strcmp(m->rom_file, "(none)") &&
+           !strcmp(launcher_model_region_label(m), "\xE2\x80\x94") && !m->rom_detail[0] && !launcher_model_can_launch(m),
+           "no game: the words of the other consoles, a dash and no reason");
+    expect(!launcher_model_save_status(m)[0], "nothing is said of the save yet");
+    launcher_model_import_sram(m, "from.sav");
+    expect(!strcmp(launcher_model_save_status(m), why), "the whole reason");
+    m->rom_present = true;
+    expect(!launcher_model_empty_card(m) && !strcmp(launcher_model_region_label(m), "USA"), "with a file: its region");
+    m->region = "";
+    expect(!launcher_model_region_label(m)[0], "no region, no row");
+    m->rom_present = false;
+    m->region = "USA";
+    m->profile = launcher_system_by_id("snes");
+    expect(!launcher_model_empty_card(m) && !strcmp(launcher_model_region_label(m), "USA"), "snes: as before");
+    launcher_model_release(m);
+    free(m);
+}
+
+/* The layout of the screens counts for whoever has the controller with a
+ * screen. Without one it waits, and a list that names none changes nothing. */
+static void layout(void) {
+    static const char* const layouts[] = { "Side by side", "Stacked window", "Separate windows" };
+    static const RecompLauncherCControllerType screens[] = {
+        { 1, 3u, 0, "GamePad", NULL, NULL, 1 }, { 2, 3u, 0, "Pro", NULL, NULL } };
+    static const RecompLauncherCControllerType plain[] = {
+        { 1, 3u, 0, "GamePad", NULL, NULL }, { 2, 3u, 0, "Pro", NULL, NULL } };
+    for (int with = 0; with < 2; ++with) {
+        RecompLauncherCGameInfo game = {0};
+        RecompLauncherCSettings settings = {0}, out = {0};
+        LauncherModel* m = (LauncherModel*)calloc(1, sizeof *m);
+        if (!m) { expect(0, "memory"); return; }
+        launcher_profile_apply("wiiu", &game);
+        game.num_players = 2;
+        game.controller_types = with ? screens : plain;
+        game.controller_type_count = 2;
+        game.display_layout_labels = layouts;
+        game.num_display_layouts = 3;
+        settings.pad_mode[0] = 1;
+        settings.pad_mode[1] = 2;
+        settings.display_layout = 1;
+        launcher_model_init(m, &settings, &game, NULL);
+        expect(!launcher_model_display_layout_waits_for(m), "somebody has the screen");
+        launcher_model_set_display_layout(m, 2);
+        launcher_model_set_display_layout(m, 3);
+        launcher_model_set_display_layout(m, -1);
+        expect(m->s.display_layout == 2, "one of the list");
+        launcher_model_set_port_type(m, 0, 1);
+        const char* name = launcher_model_display_layout_waits_for(m);
+        expect(with ? name && !strcmp(name, "GamePad") : !name, "only the list with a screen has somebody to wait for");
+        launcher_model_set_display_layout(m, 0);
+        expect(m->s.display_layout == (with ? 2 : 0), "nothing is chosen on a greyed row");
+        launcher_model_commit(m, &out);
+        expect(out.display_layout == m->s.display_layout, "the host gets it back either way");
+        launcher_model_set_port_type(m, 1, 0);
+        expect(!launcher_model_display_layout_waits_for(m), "any player can have the screen");
+        m->player_count = 1;
+        expect(!launcher_model_display_layout_waits_for(m) == !with, "one who is there");
+        expect(!launcher_model_display_layout_in_band(m), "beside the filter row it is a fifth row");
+        m->linear_filter_hidden = true;
+        expect(launcher_model_display_layout_in_band(m), "in its place it is not");
+        launcher_model_release(m);
+        free(m);
+    }
+}
+
 int main(void) {
     wiiu();
     theme();
     away();
+    card();
+    layout();
     whole_file();
     others();
     if (fails) { fprintf(stderr, "wiiu_profile_test: %d failure(s)\n", fails); return 1; }

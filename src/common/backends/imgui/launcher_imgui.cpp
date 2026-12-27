@@ -2312,13 +2312,13 @@ struct SettingsChoice { int value; const char* label; };
  */
 int settings_combo_row(const char* label, const LauncherTheme& th,
                        const char* id, const SettingsChoice* choices,
-                       int count, int current) {
+                       int count, int current, float least_w = 0.0f) {
     const char* current_label = "";
     for (int i = 0; i < count; ++i)
         if (choices[i].value == current) { current_label = choices[i].label; break; }
 
-    const float w = settings_fit_w(label, th, settings_widest_text(count,
-        [&](int i) { return choices[i].label; }), true);
+    const float w = std::max(least_w, settings_fit_w(label, th, settings_widest_text(count,
+        [&](int i) { return choices[i].label; }), true));
     row_label_right(label, th, w);
     ImGui::SetNextItemWidth(w);
     int picked = current;
@@ -2364,13 +2364,22 @@ static const SettingsChoice kRunAheadChoices[RECOMP_LAUNCHER_RUN_AHEAD_MAX + 1] 
     {0, "Off"}, {1, "1 frame"}, {2, "2 frames"}, {3, "3 frames"}, {4, "4 frames"}
 };
 
+/* The Screen layout list's width, 0 without one. Window scale and Fullscreen
+ * stand right above it and are as wide. */
+static float screen_layout_w(const LauncherModel* m, const LauncherTheme& th) {
+    const int n = m->display_layout_labels ? m->num_display_layouts : 0;
+    return n <= 0 ? 0.0f : settings_fit_w("Screen layout", th, settings_widest_text(n,
+        [&](int i) { return m->display_layout_labels[i]; }), true);
+}
+
 /* The three rows those lists drive, so the legacy and deep Display surfaces
  * cannot drift apart in what they offer. */
 void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
     ImGui::BeginDisabled(m->s.fullscreen != 0);
     const int picked = settings_combo_row("Window scale", th, "##window_scale",
                                           kScaleChoices, LNG_WINDOW_SCALE_MAX,
-                                          m->s.window_scale < 1 ? 1 : m->s.window_scale);
+                                          m->s.window_scale < 1 ? 1 : m->s.window_scale,
+                                          screen_layout_w(m, th));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", ui_text("Window scale applies to windowed mode only."));
     launcher_model_set_scale(m, picked);
@@ -2379,11 +2388,32 @@ void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
 
 void row_fullscreen(LauncherModel* m, const LauncherTheme& th) {
     const int n = (int)(sizeof kFullscreenChoices / sizeof kFullscreenChoices[0]);
-    const float w = settings_fit_w("Fullscreen", th, settings_widest_text(n,
-        [](int i) { return kFullscreenChoices[i].label; }), true);
+    const float w = std::max(screen_layout_w(m, th), settings_fit_w("Fullscreen", th, settings_widest_text(n,
+        [](int i) { return kFullscreenChoices[i].label; }), true));
     row_label_right("Fullscreen",th,w);
     ImGui::SetNextItemWidth(w);
     fullscreen_combo(m,"##fullscreen");
+}
+
+/* The host's layouts of its screens. Greyed, as Window scale is in full screen,
+ * while the controller with the second screen is not chosen. */
+void row_screen_layout(LauncherModel* m, const LauncherTheme& th) {
+    const int n = m->display_layout_labels ? m->num_display_layouts : 0;
+    if (n <= 0) return;
+    const char* const waits_for = launcher_model_display_layout_waits_for(m);
+    ImGui::BeginDisabled(waits_for != nullptr);
+    const float w = screen_layout_w(m, th);
+    row_label_right("Screen layout", th, w);
+    ImGui::SetNextItemWidth(w);
+    if (ImGui::BeginCombo("##screen_layout", ui_text(launcher_model_display_layout_label(m)))) {
+        for (int i = 0; i < n; ++i)
+            if (ImGui::Selectable(ui_text(m->display_layout_labels[i]), m->s.display_layout == i))
+                launcher_model_set_display_layout(m, i);
+        ImGui::EndCombo();
+    }
+    if (waits_for && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Screen layout applies to the %s only.", waits_for);
+    ImGui::EndDisabled();
 }
 
 void row_run_ahead(LauncherModel* m, const LauncherTheme& th) {
@@ -2557,6 +2587,20 @@ static void reveal_disc_note_in_body() {
         g_disc_note_top, g_disc_note_bottom, view_top,
         view_top + ImGui::GetWindowHeight(), px(10.0f));
     if (move != 0.0f) ImGui::SetScrollY(ImGui::GetScrollY() + move);
+}
+
+// "No disc selected" and its like: the muted ring and the words, centered.
+static void draw_empty_headline(const char* text, const LauncherTheme& th, float availw) {
+    const LauncherTexture& icon = verdict_texture(0);
+    const float ih = ImGui::GetTextLineHeight() * 1.35f;
+    const float iw = (icon.id && icon.h > 0) ? ih * ((float)icon.w / (float)icon.h) : ih;
+    const float w = iw + px(6) + ImGui::CalcTextSize(text).x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availw - w) * 0.5f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    if (icon.id) ImGui::GetWindowDrawList()->AddImage(tid(icon), p, ImVec2(p.x + iw, p.y + ih));
+    ImGui::Dummy(ImVec2(iw, ih));
+    ImGui::SameLine(0, px(6));
+    ImGui::TextColored(col(th.text_muted), "%s", text);
 }
 
 void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
@@ -3460,6 +3504,10 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
                 reserve += ImGui::CalcTextSize(m->dlc_status, nullptr, false, availw).y;
         }
         if (m->saves_supported) reserve += px(96.0f);    // compact SAVES row below Change ROM
+        // What the last import or clear said: a refusal can be a long sentence.
+        if (const char* said = launcher_model_save_status(m); said[0])
+            reserve += ImGui::CalcTextSize(said, nullptr, false, availw).y
+                       + ImGui::GetStyle().ItemSpacing.y;
         if (m->password_save_path || m->password_sram_path)
             reserve += px(96.0f);                      // password-save row (same footprint)
         if (m->bios_name && launcher_model_bios_missing(m)) reserve += px(110.0f);  // "required" notice
@@ -3541,6 +3589,10 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     if (disc_verdict) {
         draw_verdict_block(m, th, availw, !launcher_model_dashboard_tabbed(m),
                            /*reveal_note=*/true);
+    } else if (launcher_model_empty_card(m)) {
+        char line[64];
+        launcher_model_rom_headline(m, line, sizeof(line));
+        draw_empty_headline(line, th, availw);
     } else {
         const bool verified = launcher_model_rom_verified(m);
         char line[64];
@@ -3578,8 +3630,8 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         // don't repeat it here. Otherwise show Region only when the host gave
         // one — an empty value would render a bare "Region" label with nothing
         // beside it, which reads as a bug.
-        if (!disc_verdict && m->region[0])
-            kv_row("Region", m->region, th, false, false);
+        if (const char* region = launcher_model_region_label(m); !disc_verdict && region[0])
+            kv_row("Region", region, th, false, false);
         kv_row("File",   m->rom_file, th, false, false);
         ImGui::EndTable();
     }
@@ -6413,7 +6465,7 @@ bool video_card_grows(const LauncherModel* m) {
     if (m->has_sharp_filter || m->has_affine_filter) return true;
     if (m->has_frame_blend || m->has_vsync) return true;
     if (m->has_run_ahead) return true;
-    if (m->num_display_layouts > 0) return true;
+    if (m->num_display_layouts > 0 && !launcher_model_display_layout_in_band(m)) return true;
     // NES legacy-surface additions (Integer scaling row, HD texture pack block)
     // add extra rows the fixed no_scroll band wasn't sized for.
     if (m->has_integer_scale || m->hdpack_supported) return true;
@@ -6585,16 +6637,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         // the legacy launcher's vocabulary). Sits right under Window scale,
         // matching the old Display panel order.
         row_fullscreen(m, th);
-        if (m->num_display_layouts > 0) {
-            const float lw = settings_cycle_w(m, "Screen layout", th,
-                launcher_model_cycle_display_layout, launcher_model_display_layout_label);
-            row_label_right("Screen layout", th, lw);
-            ImGui::PushID("screen_layout");
-            if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                              ImVec2(lw, px(30))))
-                launcher_model_cycle_display_layout(m);
-            ImGui::PopID();
-        }
+        row_screen_layout(m, th);
         draw_aspect_row(m, th);
         if (m->has_integer_scale) {   // NES module: snap the image to integer multiples
             row_label_right("Integer scaling", th, cb);
@@ -6808,19 +6851,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // vestigial has_fullscreen_toggle). A tri-state dropdown, so Exclusive is
     // both reachable and visible without pressing through the other two.
     row_fullscreen(m, th);
-    if (m->num_display_layouts > 0) {
-        /* These labels come from the HOST, and a button (unlike a combo) does
-         * not elide, so it is as wide as the widest layout name it cycles
-         * through. Right-anchored like every other row. */
-        const float lw = settings_cycle_w(m, "Screen layout", th,
-            launcher_model_cycle_display_layout, launcher_model_display_layout_label);
-        row_label_right("Screen layout", th, lw);
-        ImGui::PushID("screen_layout");
-        if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                          ImVec2(lw, px(30))))
-            launcher_model_cycle_display_layout(m);
-        ImGui::PopID();
-    }
+    row_screen_layout(m, th);
     draw_aspect_row(m, th);
 
     if (m->has_sharp_filter) {

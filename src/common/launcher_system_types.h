@@ -211,6 +211,11 @@ typedef struct SystemProfile {
     // 512 above a multiple of 1024 is no .smc there (launcher_rom_body.h).
     // Appended, so the other rows have 0 and lose such a header as before.
     int rom_whole_file;
+    // 1 when the Game card without a file reads as the disc consoles' does
+    // before a disc is picked: a neutral mark, and a dash where the Region will
+    // be. Appended, so the other rows have 0 and keep the amber cross and the
+    // title's region there.
+    int neutral_empty_card;
 } SystemProfile;                                    // ONE ROW PER CONSOLE
 
 // ---- shared panel composition arrays (NULL-terminated) --------------------------

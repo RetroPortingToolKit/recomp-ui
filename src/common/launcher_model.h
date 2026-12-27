@@ -250,7 +250,7 @@ typedef struct {
     char pending_save_warning[512];
     size_t native_save_bytes;        // 0 = any nonempty raw save may be imported
     const RecompLauncherCNativeSaveHost* native_save_host; // borrowed; NULL = raw file copy
-    char sram_status[256];           // result of the last import, shown on the save row
+    char sram_status[512];           // result of the last import, shown on the save row; a host says why in a whole sentence
 
     // ---- NES-style capabilities (borrowed from RecompLauncherCGameInfo) ----
     bool        has_solar_sensor;    // Solar sensor panel in Settings
@@ -1144,6 +1144,13 @@ bool launcher_model_rom_has_fingerprint(const LauncherModel* m);
 // Short headline for m->rom_verdict ("ROM verified", "Wrong ROM", ...), using
 // the game's rom_noun.
 void launcher_model_rom_headline(const LauncherModel* m, char* out, size_t cap);
+/* No file is picked, and this console's card says so neutrally
+ * (SystemProfile.neutral_empty_card). */
+bool launcher_model_empty_card(const LauncherModel* m);
+/* The Region row of the Game card: a dash on an empty card, "" = no row. */
+const char* launcher_model_region_label(const LauncherModel* m);
+/* What the Save row of the Game card says below itself; "" = nothing. */
+const char* launcher_model_save_status(const LauncherModel* m);
 // Plain-text support report for the picked ROM: file, digests, verdict and
 // what the build needs. Returns the length written (snprintf semantics).
 int launcher_model_rom_report(const LauncherModel* m, char* out, size_t cap);
@@ -1258,7 +1265,13 @@ void launcher_model_toggle_adaptive_view(LauncherModel* m);  // gated; fixed asp
  * presents them as one mode instead of unrelated toggles. */
 void launcher_model_cycle_view_mode(LauncherModel* m);
 const char* launcher_model_view_mode_label(const LauncherModel* m);
-void launcher_model_cycle_display_layout(LauncherModel* m);
+void launcher_model_set_display_layout(LauncherModel* m, int index);
+/* The name of the controller that the layout is about, while no visible player
+ * has one (RecompLauncherCControllerType.second_screen); NULL: the row counts. */
+const char* launcher_model_display_layout_waits_for(const LauncherModel* m);
+/* True when the layout row leaves the Display card in the band that it shares
+ * with Audio: it stands where the legacy filter row would. */
+bool launcher_model_display_layout_in_band(const LauncherModel* m);
 const char* launcher_model_display_layout_label(const LauncherModel* m);
 
 // ---- widescreen extra cells (SystemProfile.video.widescreen_cells consoles,

@@ -1775,6 +1775,19 @@ void launcher_model_rom_headline(const LauncherModel* m, char* out, size_t cap) 
     snprintf(out, cap, fmt, noun);
 }
 
+bool launcher_model_empty_card(const LauncherModel* m) {
+    return m && !m->rom_present && m->profile && m->profile->neutral_empty_card;
+}
+
+const char* launcher_model_region_label(const LauncherModel* m) {
+    if (!m || !m->region || !m->region[0]) return "";
+    return launcher_model_empty_card(m) ? "\xE2\x80\x94" : m->region;
+}
+
+const char* launcher_model_save_status(const LauncherModel* m) {
+    return m && m->saves_supported && !m->save_imports ? m->sram_status : "";
+}
+
 int launcher_model_rom_report(const LauncherModel* m, char* out, size_t cap) {
     if (!out || cap == 0) return 0;
     out[0] = '\0';
@@ -3028,11 +3041,28 @@ const char* launcher_model_view_mode_label(const LauncherModel* m) {
     return m->s.widescreen ? "16:9 fixed" : "Native";
 }
 
-void launcher_model_cycle_display_layout(LauncherModel* m) {
-    if (!m || !m->display_layout_labels || m->num_display_layouts <= 0) return;
-    m->s.display_layout =
-        (clampi(m->s.display_layout, 0, m->num_display_layouts - 1) + 1) %
-        m->num_display_layouts;
+void launcher_model_set_display_layout(LauncherModel* m, int index) {
+    if (!m || !m->display_layout_labels || index < 0 || index >= m->num_display_layouts) return;
+    if (launcher_model_display_layout_waits_for(m)) return;
+    m->s.display_layout = index;
+}
+
+const char* launcher_model_display_layout_waits_for(const LauncherModel* m) {
+    if (!m) return NULL;
+    const int seats = launcher_model_visible_player_count(m);
+    const char* name = NULL;
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const RecompLauncherCControllerType* type = &m->controller_types[i];
+        if (!type->second_screen || !type->label) continue;
+        if (!name) name = type->label;
+        for (int p = 0; p < seats; ++p)
+            if ((type->ports & (1u << p)) && m->s.pad_mode[p] == type->mode) return NULL;
+    }
+    return name;
+}
+
+bool launcher_model_display_layout_in_band(const LauncherModel* m) {
+    return m && m->linear_filter_hidden && !launcher_model_render_pipeline_offered(m);
 }
 
 const char* launcher_model_display_layout_label(const LauncherModel* m) {
