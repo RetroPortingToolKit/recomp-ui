@@ -24,7 +24,12 @@ ImU32 u32(const LngColor &c, float alpha = 1.0f) {
 void value_text(RecompRuntimeUi *ui, const RecompRuntimeUiItem *item,
                 char *out, size_t out_size) {
     if (item->type == RECOMP_RUNTIME_UI_ACTION) {
-        std::snprintf(out, out_size, "OPEN");
+        std::snprintf(out, out_size, "%s",
+                      item->flags & RECOMP_RUNTIME_UI_ITEM_NO_CHEVRON ? "" : "OPEN");
+        return;
+    }
+    if (item->type == RECOMP_RUNTIME_UI_INFO) {
+        recomp_runtime_ui_current_text(ui, item, out, out_size);
         return;
     }
     if (item->type == RECOMP_RUNTIME_UI_TEXT) {

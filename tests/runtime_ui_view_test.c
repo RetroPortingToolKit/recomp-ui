@@ -85,6 +85,61 @@ static size_t selected(const RecompRuntimeUi *ui) {
     return recomp_runtime_ui_view_selected_row(ui);
 }
 
+/* An info row, an in-place action and an action with the default look. The
+ * info row's range is ignored; it is there so a stray step would show. */
+static const RecompRuntimeUiItem kInfoItems[] = {
+    { "ver", "About", "Version", "Build details.",
+      RECOMP_RUNTIME_UI_INFO, 0, 9, 1, NULL, 0, NULL, 0 },
+    { "play", "About", "Play", NULL,
+      RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL,
+      RECOMP_RUNTIME_UI_ITEM_NO_CHEVRON },
+    { "more", "About", "More", NULL,
+      RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL, 0 },
+};
+
+typedef struct {
+    int action_count, set_value_count, set_text_count;
+} InfoState;
+
+static int info_get_text(void *ctx, const RecompRuntimeUiItem *item, char *buf,
+                         size_t size) {
+    (void)ctx;
+    if (strcmp(item->key, "ver")) return 0;
+    strncpy(buf, "1.2.3", size);
+    return 1;
+}
+
+static int info_set_text(void *ctx, const RecompRuntimeUiItem *item,
+                         const char *value) {
+    (void)item; (void)value;
+    ++((InfoState *)ctx)->set_text_count;
+    return 1;
+}
+
+static int info_get_value(void *ctx, const RecompRuntimeUiItem *item, int *out) {
+    (void)ctx; (void)item;
+    *out = 0;
+    return 1;
+}
+
+static int info_set_value(void *ctx, const RecompRuntimeUiItem *item, int value) {
+    (void)item; (void)value;
+    ++((InfoState *)ctx)->set_value_count;
+    return 1;
+}
+
+static int info_run_action(void *ctx, const RecompRuntimeUiItem *item) {
+    (void)item;
+    ++((InfoState *)ctx)->action_count;
+    return 1;
+}
+
+static void tap(RecompRuntimeUi *ui, int y) {
+    /* The software presentation at 320x224: rows start at y 35, 15 apart. */
+    assert(recomp_runtime_ui_handle_pointer(ui, 320, 224, 58, y, 1));
+    assert(recomp_runtime_ui_handle_pointer(ui, 320, 224, 58, y, 0));
+}
+
 int main(void) {
     /* Default navigation is unchanged: a disabled row still takes the
      * selection. */
@@ -168,6 +223,57 @@ int main(void) {
         RecompRuntimeUi *ui = make(&s, RECOMP_RUNTIME_UI_NAVIGATION_SKIP_DISABLED);
         assert(ui && recomp_runtime_ui_open_section(ui, "Options"));
         assert(selected(ui) == 2);
+        recomp_runtime_ui_destroy(ui);
+    }
+
+    /* An info row shows its get_text value and takes the selection, but
+     * nothing activates or changes it. An action flagged NO_CHEVRON shows no
+     * value and still runs; an unflagged one keeps ">". */
+    {
+        InfoState s = { 0 };
+        RecompRuntimeUiConfig config;
+        memset(&config, 0, sizeof(config));
+        config.title = "Info";
+        config.items = kInfoItems;
+        config.item_count = sizeof(kInfoItems) / sizeof(kInfoItems[0]);
+        config.callbacks.context = &s;
+        config.callbacks.get_value = info_get_value;
+        config.callbacks.set_value = info_set_value;
+        config.callbacks.run_action = info_run_action;
+        config.callbacks.get_text = info_get_text;
+        config.callbacks.set_text = info_set_text;
+        RecompRuntimeUi *ui = recomp_runtime_ui_create(&config);
+        assert(ui && recomp_runtime_ui_open_section(ui, "About"));
+        assert(selected(ui) == 0);
+
+        RecompRuntimeUiRowView row;
+        assert(recomp_runtime_ui_view_row(ui, 0, &row));
+        assert(!strcmp(row.label, "Version") && !strcmp(row.value, "1.2.3"));
+        assert(recomp_runtime_ui_view_row(ui, 1, &row));
+        assert(!strcmp(row.label, "Play") && !strcmp(row.value, ""));
+        assert(recomp_runtime_ui_view_row(ui, 2, &row));
+        assert(!strcmp(row.label, "More") && !strcmp(row.value, ">"));
+
+        press(ui, RECOMP_RUNTIME_UI_INPUT_ACCEPT);
+        press(ui, RECOMP_RUNTIME_UI_INPUT_LEFT);
+        press(ui, RECOMP_RUNTIME_UI_INPUT_RIGHT);
+        assert(s.action_count == 0 && s.set_value_count == 0 &&
+               s.set_text_count == 0);
+        assert(!recomp_runtime_ui_wants_text_input(ui));
+        assert(selected(ui) == 0 && recomp_runtime_ui_is_open(ui));
+
+        static uint32_t pic[320 * 224];
+        recomp_runtime_ui_render_argb8888(ui, pic, 320, 224, 320 * 4);
+        tap(ui, 45);                                  /* the info row */
+        assert(s.action_count == 0 && s.set_value_count == 0);
+        tap(ui, 57);                                  /* Play */
+        assert(s.action_count == 1);
+        tap(ui, 45);
+        assert(s.action_count == 1 && selected(ui) == 0);
+
+        press(ui, RECOMP_RUNTIME_UI_INPUT_DOWN);
+        press(ui, RECOMP_RUNTIME_UI_INPUT_ACCEPT);    /* Play runs */
+        assert(s.action_count == 2);
         recomp_runtime_ui_destroy(ui);
     }
     return 0;

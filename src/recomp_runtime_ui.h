@@ -25,6 +25,7 @@ extern "C" {
 #define RECOMP_RUNTIME_UI_HAS_CONFIRM 1
 #define RECOMP_RUNTIME_UI_HAS_VIEW 1
 #define RECOMP_RUNTIME_UI_HAS_POINTER 1
+#define RECOMP_RUNTIME_UI_HAS_INFO 1
 
 typedef struct RecompRuntimeUi RecompRuntimeUi;
 
@@ -44,6 +45,13 @@ typedef enum RecompRuntimeUiItemType {
      * recomp_runtime_ui_wants_text_input().
      */
     RECOMP_RUNTIME_UI_TEXT,
+    /*
+     * Read-only row: a label and an optional value read through get_text (a
+     * version, a licence line, why something is unavailable). It takes the
+     * selection, so its description shows, but accept, left/right and the
+     * pointer do nothing, and set_text is never called for it.
+     */
+    RECOMP_RUNTIME_UI_INFO,
 } RecompRuntimeUiItemType;
 
 typedef enum RecompRuntimeUiInput {
@@ -94,6 +102,13 @@ enum {
 #define RECOMP_RUNTIME_UI_KEY_RETURN_TO_LAUNCHER "system.return_to_launcher"
 #define RECOMP_RUNTIME_UI_KEY_QUIT              "system.quit"
 
+/* RecompRuntimeUiItem.flags */
+enum {
+    /* An ACTION that runs in place (resume, save, quit) rather than opening a
+     * page: it shows no ">" value. */
+    RECOMP_RUNTIME_UI_ITEM_NO_CHEVRON = 1u << 0,
+};
+
 typedef struct RecompRuntimeUiItem {
     const char *key;
     const char *section;
@@ -107,6 +122,8 @@ typedef struct RecompRuntimeUiItem {
     size_t choice_count;
     /* Optional stable values for sparse choices. NULL means minimum + index. */
     const int *choice_values;
+    /* RECOMP_RUNTIME_UI_ITEM_* bits; zero keeps the default look. */
+    unsigned flags;
 } RecompRuntimeUiItem;
 
 typedef struct RecompRuntimeUiCallbacks {
@@ -120,7 +137,8 @@ typedef struct RecompRuntimeUiCallbacks {
     void (*save)(void *context);
     void (*visibility_changed)(void *context, int open);
     /*
-     * RECOMP_RUNTIME_UI_TEXT items only. get_text fills buf with a
+     * RECOMP_RUNTIME_UI_TEXT items (get_text also for
+     * RECOMP_RUNTIME_UI_INFO). get_text fills buf with a
      * NUL-terminated value and returns non-zero; set_text commits an edited
      * value and returns non-zero if it was accepted (a rejected value leaves
      * the row showing whatever get_text reports).
@@ -355,7 +373,9 @@ typedef struct RecompRuntimeUiRowView {
     const RecompRuntimeUiItem *item; /* NULL for a section or folder row */
     char label[96];   /* the item's label, or the section/folder name */
     /* The value as the built-in presentations format it ("On", a choice
-     * label, a number, ">" for an action); "" for a section or folder row. */
+     * label, a number, ">" for an action, "" for an action with
+     * RECOMP_RUNTIME_UI_ITEM_NO_CHEVRON, the get_text value for an info row);
+     * "" for a section or folder row. */
     char value[96];
     int enabled;
 } RecompRuntimeUiRowView;
