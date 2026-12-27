@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Pulled in by the model TU; unrelated to the profile. */
+void launcher_binds_set_zapper(int a, int b);
+void launcher_binds_set_zapper(int a, int b) { (void)a; (void)b; }
+
 static int fails;
 
 static void expect(int cond, const char* what) {
