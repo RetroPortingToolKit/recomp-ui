@@ -1900,6 +1900,7 @@ struct RecompLauncherCSettings {
      * Only used by hosts supplying GameInfo.msu1_packs. */
     char msu1_pack[64];
     char base_aspect[16]; /* Original picture W:H, independent of view expansion. */
+    int wii_remote_audio_fallback; /* Use normal game output if the controller has no speaker. */
 };
 #define RECOMP_LAUNCHER_HAS_PLAYER_GAMEPAD_IDENTITY 1
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1

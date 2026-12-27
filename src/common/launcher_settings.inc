@@ -76,6 +76,7 @@ static const Setting kSettings[] = {
     OPTIONAL("Graphics", "VSync", vsync, VSYNC, 1, 3, has_vsync),
     OPTIONAL("Graphics", "Renderer", renderer_id, TEXT, 0, 0, has_renderer),
     BOOL("Sound", "EnableAudio", enable_audio),
+    FIELD("Sound", "WiiRemoteAudioFallback", wii_remote_audio_fallback, BOOLEAN, 0, 1, WII_ONLY),
     INT("Sound", "AudioFreq", audio_freq, 8000, 96000),
     INT("Sound", "Volume", volume, 0, 100),
     OPTIONAL("Sound", "Msu1Enabled", msu1_enabled, BOOLEAN, 0, 1, msu1_supported),
