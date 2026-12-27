@@ -14,6 +14,7 @@
 
 #include <stdlib.h>
 #include "launcher_platform.h"
+#include "launcher_test_hidden.h"
 #include "launcher_boot_timing.h"
 #include "launcher_gl.h"
 #include "recomp_launcher.h"
@@ -290,8 +291,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     Uint32 window_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
                           SDL_WINDOW_ALLOW_HIGHDPI;
     /* Automated launcher checks must not steal the user's desktop/focus. */
-    const bool test_hidden = getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN");
-    if (s_hidden_window || test_hidden) window_flags |= SDL_WINDOW_HIDDEN;
+    if (s_hidden_window || launcher_test_hidden()) window_flags |= SDL_WINDOW_HIDDEN;
 #if defined(__ANDROID__)
     window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
 #endif

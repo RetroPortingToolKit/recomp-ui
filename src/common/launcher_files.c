@@ -13,6 +13,7 @@
 
 #include "launcher_files.h"
 #include "launcher_file_types.h"
+#include "launcher_test_hidden.h"
 
 #include "third_party/tinyfiledialogs.h"
 
@@ -809,6 +810,7 @@ void launcher_set_android_open_file_picker(LauncherAndroidOpenFile open_file) {
 #endif
 
 bool launcher_native_file_picker_available(void) {
+    if (launcher_test_hidden()) return false;
 #if defined(__ANDROID__)
     return android_open_file != NULL;
 #elif defined(__linux__)
@@ -821,6 +823,7 @@ bool launcher_native_file_picker_available(void) {
 bool launcher_pick_rom(char* out_path, size_t out_cap) {
     if (!out_path || out_cap == 0) return false;
     out_path[0] = '\0';
+    if (launcher_test_hidden()) return false;
 
 #if defined(__ANDROID__)
     return launcher_try_pick_file("Select game file", NULL, 0, NULL, out_path, out_cap) == 1;
@@ -858,6 +861,7 @@ int launcher_try_pick_folder_in(const char* title, const char* start_dir,
                                 char* out_path, size_t out_cap) {
     if (!out_path || out_cap == 0) return -1;
     out_path[0] = '\0';
+    if (launcher_test_hidden()) return -1;
 
 #if defined(__ANDROID__)
     (void)title;
@@ -889,6 +893,7 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
                            char* out_path, size_t out_cap) {
     if (!out_path || out_cap == 0) return -1;
     out_path[0] = '\0';
+    if (launcher_test_hidden()) return -1;
 
     char filter_label[768];
     launcher_file_filter_label(desc, patterns, num_patterns,
@@ -973,6 +978,7 @@ int launcher_try_pick_save_file(const char* title, const char* const* patterns,
                                 char* out_path, size_t out_cap) {
     if (!out_path || out_cap == 0) return -1;
     out_path[0] = '\0';
+    if (launcher_test_hidden()) return -1;
 
 #if defined(__ANDROID__)
     (void)title; (void)patterns; (void)num_patterns; (void)desc;

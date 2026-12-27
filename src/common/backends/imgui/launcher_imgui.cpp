@@ -25,6 +25,7 @@
 #include "launcher_input.h"
 #include "launcher_netplay_delay.h"
 #include "launcher_files.h"
+#include "launcher_test_hidden.h"
 #include "launcher_directory_url.h"
 #include "launcher_artwork.h"
 #include "launcher_audio_buffer.h"
@@ -594,6 +595,7 @@ static std::filesystem::path builtin_picker_initial_path(
 /* Prefer native (zenity/kdialog on Linux, tinyfiledialogs elsewhere). Fall
  * back to the in-app browser when native is unavailable or returns -1. */
 static bool prefer_builtin_file_picker(void) {
+    if (launcher_test_hidden()) return true;
 #if defined(__linux__)
     if (const char* env = std::getenv("RECOMP_UI_BUILTIN_FILE_PICKER")) {
         return env[0] != '\0' && std::strcmp(env, "0") != 0 &&
@@ -608,6 +610,17 @@ static bool prefer_builtin_file_picker(void) {
  * then keeps an explicit "Use the built-in browser" control visible, so the
  * player is never left with a button whose only native backend is broken. */
 static bool g_native_picker_failed = false;
+
+/* Links and folders open in another program, except in a hidden run. */
+static bool open_url(const char* url) {
+    if (launcher_test_hidden()) { SDL_SetError("not in a hidden run"); return false; }
+#if defined(LNG_SDL3)
+    return SDL_OpenURL(url);
+#else
+    return SDL_OpenURL(url) == 0;
+#endif
+}
+static bool open_in_shell(ImGuiContext*, const char* url) { return open_url(url); }
 
 /* True when the ROM row should show that explicit control: either the host has
  * no zenity/kdialog at all, or the one it has has already failed on us. */
@@ -16319,11 +16332,7 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                             if (ImGui::Button(ui_text("Open folder"))) {
                                 std::string url, error;
                                 if (launcher_directory_url(resource.path, url, error)) {
-#if defined(LNG_SDL3)
-                                    const bool opened = SDL_OpenURL(url.c_str());
-#else
-                                    const bool opened = SDL_OpenURL(url.c_str()) == 0;
-#endif
+                                    const bool opened = open_url(url.c_str());
                                     if (!opened) {
                                         error = SDL_GetError();
                                         if (error.empty()) error = "The system folder opener failed.";
@@ -17395,7 +17404,7 @@ static void setup_url_link(const char* label, const char* url) {
     ImGui::TextLinkOpenURL(label, url);
 #else
     if (ImGui::SmallButton(label))
-        SDL_OpenURL(url);
+        open_url(url);
 #endif
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", url);
@@ -19187,6 +19196,7 @@ extern "C" int recomp_launcher_run_loading(const char* window_title,
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     LNG_ImplSDL_InitForOpenGL(platform.window, platform.gl);
+    ImGui::GetPlatformIO().Platform_OpenInShellFn = open_in_shell;
 #ifdef LNG_GLES2
     ImGui_ImplOpenGL3_Init("#version 100");
 #else
@@ -19311,6 +19321,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 #endif
     g_th = th;
     LNG_ImplSDL_InitForOpenGL(p->window, p->gl);
+    ImGui::GetPlatformIO().Platform_OpenInShellFn = open_in_shell;
 #ifdef LNG_GLES2
     ImGui_ImplOpenGL3_Init("#version 100");   // GLES 2 GLSL (host ANGLE backend)
 #else

@@ -1,6 +1,7 @@
 // launcher_platform_sdl3.c — SDL3 implementation of the shared platform layer.
 
 #include "launcher_platform.h"
+#include "launcher_test_hidden.h"
 #include "launcher_boot_timing.h"
 #include "launcher_gl.h"
 #include "recomp_launcher.h"
@@ -226,7 +227,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     /* Automated launcher checks (LNG_SCRIPT + LNG_TEST_HIDDEN, as on SDL2)
      * must not steal the user's desktop/focus. */
-    if (s_hidden_window || (getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN"))) flags |= SDL_WINDOW_HIDDEN;
+    if (s_hidden_window || launcher_test_hidden()) flags |= SDL_WINDOW_HIDDEN;
 
     int win_w = logical_w;
     int win_h = logical_h;
