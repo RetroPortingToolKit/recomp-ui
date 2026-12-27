@@ -489,9 +489,16 @@ typedef struct {
     bool               frame_generation_hidden;
     // GameInfo.linear_filter_hidden: no legacy "Linear filtering" row.
     bool               linear_filter_hidden;
+    // GameInfo.window_scale_hidden / fullscreen_hidden / volume_hidden: rows
+    // of settings that the host does not apply.
+    bool               window_scale_hidden;
+    bool               fullscreen_hidden;
+    bool               volume_hidden;
 
     // ---- rebind-page opt-out (GameInfo.hide_rebind) ------------------------
     bool hide_rebind;
+    // GameInfo.fixed_input_label: said in place of the Input list; NULL = list.
+    const char* fixed_input_label;
     // ---- mouse controls (GameInfo.has_mouse_controls; Snap) ----------------
     // Borrowed capability flag: when true the source dropdown offers a
     // "Keyboard + Mouse" entry and the Controller page shows a MOUSE card.
@@ -1259,6 +1266,10 @@ void launcher_model_cycle_view_mode(LauncherModel* m);
 const char* launcher_model_view_mode_label(const LauncherModel* m);
 void launcher_model_cycle_display_layout(LauncherModel* m);
 const char* launcher_model_display_layout_label(const LauncherModel* m);
+/* Whether the "Screen layout" row is drawn: the host has layouts and, where its
+ * controller list names controllers with a screen of their own
+ * (RecompLauncherCControllerType.second_screen), a visible seat has one. */
+bool launcher_model_display_layout_shown(const LauncherModel* m);
 
 // ---- widescreen extra cells (SystemProfile.video.widescreen_cells consoles,
 // e.g. Genesis: N extra 8-px background cells rendered per side while

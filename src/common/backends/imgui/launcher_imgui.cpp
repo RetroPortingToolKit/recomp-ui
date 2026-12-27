@@ -2354,6 +2354,7 @@ static const SettingsChoice kRunAheadChoices[RECOMP_LAUNCHER_RUN_AHEAD_MAX + 1] 
 /* The three rows those lists drive, so the legacy and deep Display surfaces
  * cannot drift apart in what they offer. */
 void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
+    if (m->window_scale_hidden) return;
     ImGui::BeginDisabled(m->s.fullscreen != 0);
     const int picked = settings_combo_row("Window scale", th, "##window_scale",
                                           kScaleChoices, LNG_WINDOW_SCALE_MAX,
@@ -2365,6 +2366,7 @@ void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
 }
 
 void row_fullscreen(LauncherModel* m, const LauncherTheme& th) {
+    if (m->fullscreen_hidden) return;
     const int n = (int)(sizeof kFullscreenChoices / sizeof kFullscreenChoices[0]);
     const float w = settings_fit_w("Fullscreen", th, settings_widest_text(n,
         [](int i) { return kFullscreenChoices[i].label; }), true);
@@ -5342,6 +5344,14 @@ static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_sea
     return has_swap_art ? (digital ? g_pad_digital : g_pad_analog) : g_pad;
 }
 
+// GameInfo.fixed_input_label, in the place of the Input list.
+static void draw_fixed_input(const LauncherModel* m, const LauncherTheme& th, float w) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(col(th.text), "%s", ui_text(m->fixed_input_label));
+    ImGui::PopTextWrapPos();
+}
+
 void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w) {
     char id[24];  snprintf(id, sizeof(id), "player%d", p);
     char eb[40];
@@ -5380,10 +5390,13 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
         ImGui::Dummy(ImVec2(0, px(6)));
     }
 
-    ImGui::SetNextItemWidth(cw);
-    if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
-        draw_source_selectables(m, p);
-        ImGui::EndCombo();
+    if (m->fixed_input_label) draw_fixed_input(m, th, cw);
+    else {
+        ImGui::SetNextItemWidth(cw);
+        if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
+            draw_source_selectables(m, p);
+            ImGui::EndCombo();
+        }
     }
     if(p==0 && launcher_model_mouse_pair_port(m)) {
         int port=launcher_model_mouse_pair_port(m);
@@ -5400,7 +5413,7 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     // status right) so the card stays short — that keeps the memory cards below
     // it from being pushed off the bottom. (Analog-stick deadzone lives on the
     // Configure page's per-player Deadzone stepper, not on this card.)
-    if (!draw_replay_inputs(m, p)) {
+    if (!m->fixed_input_label && !draw_replay_inputs(m, p)) {
         const float gap  = px(th.spacing_sm);
         const float half = (cw - gap) * 0.5f;
         const float btnh = px(32);
@@ -5572,7 +5585,13 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     const bool handheld = gba || off;
     float cw = inner;        // width of the controls
     float art_bottom = 0.0f; // wide: where the picture ends
-    if (wide) {
+    // A console whose profile has no pad picture (ControllerSpec.image ""), and
+    // whose host gives none, gets no empty place for one.
+    const SystemProfile* art_prof = (const SystemProfile*)m->profile;
+    const bool art = handheld || player_pad_art(m, p).id ||
+        !(art_prof && art_prof->controller.image && !art_prof->controller.image[0]);
+    if (!art) {
+    } else if (wide) {
         const float art_w = px(132.0f), art_gap = px(18.0f);
         const ImVec2 at = ImGui::GetCursorPos();
         if (handheld) draw_handheld_stack(*device, p, art_w);
@@ -5644,10 +5663,13 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         if (!off) ImGui::SameLine(0, gap);
     }
     if (!off) {
-        ImGui::SetNextItemWidth(src_w);
-        if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
-            draw_source_selectables(m, p);
-            ImGui::EndCombo();
+        if (m->fixed_input_label) draw_fixed_input(m, th, src_w);
+        else {
+            ImGui::SetNextItemWidth(src_w);
+            if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
+                draw_source_selectables(m, p);
+                ImGui::EndCombo();
+            }
         }
         if (gba) {
             reader_file(m, slot, th, cw, false);
@@ -5660,7 +5682,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
             }
         } else ImGui::Dummy(ImVec2(0, px(6)));
         // Configure and the connection state on one row.
-        if (!draw_replay_inputs(m, p)) {
+        if (!m->fixed_input_label && !draw_replay_inputs(m, p)) {
             const float btnh = px(32);
             const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
             if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
@@ -5701,7 +5723,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         ImGui::Dummy(ImVec2(0, px(6)));
         pak_kind_picker(m, p, cw);
     }
-    if (wide) {
+    if (wide && art) {
         ImGui::EndGroup();
         if (ImGui::GetCursorPosY() < art_bottom) {
             ImGui::SetCursorPosY(art_bottom);
@@ -5749,7 +5771,7 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             assigned[t] = device.config.kind != 0 && device.ready;
             continue;
         }
-        assigned[t] = launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
+        assigned[t] = m->fixed_input_label || launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
             (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
     }
     const int was = launcher_model_player_tab(m);
@@ -6393,11 +6415,22 @@ bool video_card_grows(const LauncherModel* m) {
     if (m->has_sharp_filter || m->has_affine_filter) return true;
     if (m->has_frame_blend || m->has_vsync) return true;
     if (m->has_run_ahead) return true;
-    if (m->num_display_layouts > 0) return true;
+    if (launcher_model_display_layout_shown(m)) return true;
     // NES legacy-surface additions (Integer scaling row, HD texture pack block)
     // add extra rows the fixed no_scroll band wasn't sized for.
     if (m->has_integer_scale || m->hdpack_supported) return true;
     return false;
+}
+
+// The rows of every legacy card, which a host can hide one by one.
+bool offers_linear_filter_row(const LauncherModel* m) {
+    return !m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter);
+}
+
+// The DISPLAY card is there as long as one row of it is.
+int avail_video(const LauncherModel* m) {
+    return !m->window_scale_hidden || !m->fullscreen_hidden || offers_linear_filter_row(m) ||
+           launcher_model_render_pipeline_offered(m) || video_card_grows(m);
 }
 
 void draw_shader_row(LauncherModel* m, const LauncherTheme& th, float col_w = 0.0f) {
@@ -6565,7 +6598,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         // the legacy launcher's vocabulary). Sits right under Window scale,
         // matching the old Display panel order.
         row_fullscreen(m, th);
-        if (m->num_display_layouts > 0) {
+        if (launcher_model_display_layout_shown(m)) {
             const float lw = settings_cycle_w(m, "Screen layout", th,
                 launcher_model_cycle_display_layout, launcher_model_display_layout_label);
             row_label_right("Screen layout", th, lw);
@@ -6588,7 +6621,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             if (ImGui::Button(ui_text(launcher_model_scaling_filter_label(m)),
                               ImVec2(fw, px(30))))
                 launcher_model_cycle_scaling_filter(m);
-        } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
+        } else if (offers_linear_filter_row(m)) {
             row_label_right("Linear filtering", th, cb);
             bool filter = m->s.linear_filter != 0;
             if (ImGui::Checkbox("##filter", &filter))
@@ -6788,7 +6821,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // vestigial has_fullscreen_toggle). A tri-state dropdown, so Exclusive is
     // both reachable and visible without pressing through the other two.
     row_fullscreen(m, th);
-    if (m->num_display_layouts > 0) {
+    if (launcher_model_display_layout_shown(m)) {
         /* These labels come from the HOST, and a button (unlike a combo) does
          * not elide, so it is as wide as the widest layout name it cycles
          * through. Right-anchored like every other row. */
@@ -6816,7 +6849,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         row_label_right("Texture filtering", th, tw);
         if (ImGui::Button(ui_text(launcher_model_texture_filter_label(m)), ImVec2(tw, px(30))))
             launcher_model_toggle_texture_filter(m);
-    } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
+    } else if (offers_linear_filter_row(m)) {
         row_label_right("Linear filtering", th, cb);
         bool filter = m->s.linear_filter != 0;
         if (ImGui::Checkbox("##filter", &filter)) launcher_model_toggle_filter(m);
@@ -7111,10 +7144,12 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_freq(m);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose the host audio output sample rate. Game and music speed stay unchanged.");
     }
-    row_label_right("Volume", th, px(SETTINGS_CTRL_W));
-    int dv = 0; stepper("vol", m->s.volume, "%", &dv, px(SETTINGS_CTRL_W));
-    if (dv) launcher_model_volume_delta(m, dv);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adjust the game's output volume.");
+    if (!m->volume_hidden) {
+        row_label_right("Volume", th, px(SETTINGS_CTRL_W));
+        int dv = 0; stepper("vol", m->s.volume, "%", &dv, px(SETTINGS_CTRL_W));
+        if (dv) launcher_model_volume_delta(m, dv);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adjust the game's output volume.");
+    }
 
     // Output-device pick (host-enumerated names; N64/RT64 hosts) — "(system
     // default)" first, committing "" so an unplugged device degrades sanely.
@@ -16932,7 +16967,7 @@ const LauncherPanel kPanelRegistry[] = {
     { "identity",          LNG_VIEW_DASHBOARD,  LNG_SLOT_SIDE, avail_identity, panel_identity_draw },
     { "save",              LNG_VIEW_DASHBOARD,  LNG_SLOT_WIDE, avail_save,   panel_save_draw },
     { "tpak",              LNG_VIEW_DASHBOARD,  LNG_SLOT_SIDE, avail_tpak,   panel_tpak_draw },
-    { "video",             LNG_VIEW_SETTINGS,   LNG_SLOT_MAIN, nullptr,      panel_video_draw },
+    { "video",             LNG_VIEW_SETTINGS,   LNG_SLOT_MAIN, avail_video,  panel_video_draw },
     { "audio",             LNG_VIEW_SETTINGS,   LNG_SLOT_SIDE, nullptr,      panel_audio_draw },
     { "input",             LNG_VIEW_SETTINGS,   LNG_SLOT_SIDE, avail_input,  panel_input_draw },
     { "system",            LNG_VIEW_SETTINGS,   LNG_SLOT_SIDE, avail_system, panel_system_draw },

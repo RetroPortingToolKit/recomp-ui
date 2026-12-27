@@ -976,6 +976,15 @@ if(BUILD_TESTING)
     target_compile_definitions(recomp-ui-launcher-port-type-test PRIVATE ${RUI_SDL_DEFS})
     add_test(NAME recomp-ui-launcher-port-type COMMAND recomp-ui-launcher-port-type-test)
 
+    # Controllers with a screen of their own, and the Screen layout row.
+    add_executable(recomp-ui-launcher-controller-screens-test
+        tests/launcher_controller_screens_test.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-controller-screens-test PRIVATE src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-controller-screens-test PRIVATE ${RUI_SDL_TARGET})
+    target_compile_definitions(recomp-ui-launcher-controller-screens-test PRIVATE ${RUI_SDL_DEFS})
+    add_test(NAME recomp-ui-launcher-controller-screens COMMAND recomp-ui-launcher-controller-screens-test)
+
     # "Start from" on the dashboard: the list the model holds, the choice,
     # what it does to the disc to boot, and what PLAY hands to the host.
     add_executable(recomp-ui-launcher-start-from-test
@@ -1123,6 +1132,11 @@ if(BUILD_TESTING)
     target_include_directories(recomp-ui-wii-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-wii-profile
         COMMAND $<TARGET_FILE:recomp-ui-wii-profile-test>)
+
+    add_executable(recomp-ui-wiiu-profile-test tests/wiiu_profile_test.c)
+    target_include_directories(recomp-ui-wiiu-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-wiiu-profile
+        COMMAND $<TARGET_FILE:recomp-ui-wiiu-profile-test>)
 
     # Same include-the-TU shape as the other model tests.
     add_executable(recomp-ui-snes-profile-test tests/snes_profile_test.c

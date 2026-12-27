@@ -2321,6 +2321,15 @@ typedef struct RecompLauncherCControllerType {
     const char* label;
     const char* help;
     const char* image_path;  /* optional asset, defaults to console pad */
+    /* Appended; zero keeps what a list without them does.
+     * second_screen: this controller carries a screen of its own. As soon as
+     * one entry of the list sets it, the "Screen layout" row (GameInfo.
+     * display_layout_labels) is offered only while a visible seat has such a
+     * controller. Settings.display_layout keeps its value while the row is away.
+     * exclusive: the console takes one of these. It cannot be chosen for a
+     * second seat, and the lower seat keeps it if saved settings name two. */
+    int second_screen;
+    int exclusive;
 } RecompLauncherCControllerType;
 
 typedef struct RecompLauncherCGameInfo {
@@ -2611,7 +2620,9 @@ typedef struct RecompLauncherCGameInfo {
     /* ---- multi-display layout -------------------------------------------
      * Optional host-defined Display row. Settings.display_layout cycles over
      * these labels. Nintendo DS uses {"Stacked window","Separate windows"}.
-     * NULL/0 keeps every existing single-display launcher unchanged. */
+     * NULL/0 keeps every existing single-display launcher unchanged. A console
+     * whose second screen is on a controller: see
+     * RecompLauncherCControllerType.second_screen. */
     const char* const* display_layout_labels;
     int num_display_layouts;
 
@@ -3289,7 +3300,21 @@ typedef struct RecompLauncherCGameInfo {
      * until the player sets one, saved in config.ini [PadMap] and read back
      * with recomp_pad_hotkeys_load(). */
     const char* const* pad_hotkey_actions;
+    /* Nonzero: draw no such row, for a host that does not apply the setting,
+     * as linear_filter_hidden does for its row. The Display card is away while
+     * no row of it is left. Zero keeps the rows. */
+    int window_scale_hidden;
+    int fullscreen_hidden;
+    int volume_hidden;
+    /* Optional: the host reads its input devices without a choice of the
+     * player's. The controller card says this text where it otherwise has the
+     * Input list, the Configure button and the connection state, and
+     * Settings.player_src means nothing. NULL keeps all three. */
+    const char* fixed_input_label;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen, .exclusive */
+#define RECOMP_LAUNCHER_HAS_WINDOW_ROWS_HIDDEN 1 /* window_scale_hidden, fullscreen_hidden, volume_hidden */
+#define RECOMP_LAUNCHER_HAS_FIXED_INPUT_LABEL 1
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
 #define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1

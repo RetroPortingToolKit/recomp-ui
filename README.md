@@ -7,6 +7,12 @@ GameCube and Wii use the shared `gamecube` and `wii` profiles. Hosts supply
 their supported controls, system-media import, DLC and peripheral callbacks.
 GameCube card formatting and GCI import remain host-owned through `card_paths`.
 
+Wii U uses the `wiiu` profile (aliases `wii-u`, `nintendowiiu`), separate from
+`wii`. Its second screen is on a controller, so the host's controller list says
+which entry has one (`RecompLauncherCControllerType.second_screen`), and the
+Screen layout row is offered only while such a controller is chosen. Hosts supply
+controller art; the profile ships none.
+
 Xbox 360 uses the `xbox360` profile (aliases `x360`, `Xbox 360`), separate from
 the original Xbox `xbox` profile. Hosts supply controller art, bindings and
 storage-device saves; the profile advertises no runtime features by itself.

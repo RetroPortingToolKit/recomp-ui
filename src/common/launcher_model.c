@@ -300,6 +300,7 @@ static void lm_inspect_tpak(LauncherModel* m, int slot);    // fwd; host tpak_in
 static FILE* lm_fopen_utf8(const char* path, const char* mode);
 static void lm_persist_setup_sidecars(LauncherModel* m);    // fwd; called from launcher_model_finish_setup
 static void lm_persist_cart_rom(const LauncherModel* m);
+static void settle_exclusive_types(LauncherModel* m);
 static int lm_running_exe_dir(char* out, size_t cap);
 
 static int lm_path_readable(const char* path) {
@@ -775,6 +776,11 @@ void launcher_model_init(LauncherModel* m,
         m->has_render_pipeline         = game->has_render_pipeline != 0;
         m->frame_generation_hidden     = game->frame_generation_hidden != 0;
         m->linear_filter_hidden        = game->linear_filter_hidden != 0;
+        m->window_scale_hidden         = game->window_scale_hidden != 0;
+        m->fullscreen_hidden           = game->fullscreen_hidden != 0;
+        m->volume_hidden               = game->volume_hidden != 0;
+        m->fixed_input_label = game->fixed_input_label && game->fixed_input_label[0]
+                             ? game->fixed_input_label : NULL;
         m->renderer_note        = game->renderer_note;
         m->hide_rebind          = game->hide_rebind != 0;
         m->has_mouse_controls   = game->has_mouse_controls != 0;
@@ -1021,6 +1027,7 @@ void launcher_model_init(LauncherModel* m,
             if (n && launcher_model_port_type_index(m, p) < 0)
                 m->s.pad_mode[p] = choices[0].pad_mode;
         }
+        settle_exclusive_types(m);
     } else if (m->pad_mode_supported) {
         const SystemProfile* pm_prof = (const SystemProfile*)m->profile;
         const ControllerSpec* pm_spec = pm_prof ? &pm_prof->controller : NULL;
@@ -3039,6 +3046,20 @@ const char* launcher_model_display_layout_label(const LauncherModel* m) {
         return "Default";
     return m->display_layout_labels[
         clampi(m->s.display_layout, 0, m->num_display_layouts - 1)];
+}
+
+bool launcher_model_display_layout_shown(const LauncherModel* m) {
+    if (!m || !m->display_layout_labels || m->num_display_layouts <= 0) return false;
+    const int seats = launcher_model_visible_player_count(m);
+    bool screens = false;   /* the list says which controllers have a screen */
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const RecompLauncherCControllerType* type = &m->controller_types[i];
+        if (!type->second_screen || !type->label) continue;
+        screens = true;
+        for (int p = 0; p < seats; ++p)
+            if ((type->ports & (1u << p)) && m->s.pad_mode[p] == type->mode) return true;
+    }
+    return !screens;
 }
 
 void launcher_model_ws_cells_delta(LauncherModel* m, int delta) {
@@ -6772,14 +6793,52 @@ int launcher_model_pointer_free_for(const LauncherModel* m, int player) {
     return m && pointer_holder(m, clampi(player, 0, LNG_MAX_PLAYERS - 1)) < 0;
 }
 
+/* The other visible seat that has the one controller of this mode, or -1 when
+ * the seat may take it. below: only a lower seat counts. */
+static int exclusive_type_holder(const LauncherModel* m, int player, int mode, bool below) {
+    bool exclusive = false;
+    for (int i = 0; i < m->controller_type_count && !exclusive; ++i) {
+        const RecompLauncherCControllerType* type = &m->controller_types[i];
+        exclusive = type->exclusive && type->mode == mode && (type->ports & (1u << player));
+    }
+    if (!exclusive) return -1;
+    const int seats = below ? player : launcher_model_visible_player_count(m);
+    for (int o = 0; o < seats && o < LNG_MAX_PLAYERS; ++o)
+        if (o != player && m->s.pad_mode[o] == mode) return o;
+    return -1;
+}
+
+/* Saved settings can name an exclusive controller twice, and a first choice
+ * that is one goes to every seat without a setting. The lower seat keeps it. */
+static void settle_exclusive_types(LauncherModel* m) {
+    const int seats = launcher_model_visible_player_count(m);
+    for (int p = 1; p < seats; ++p) {
+        if (exclusive_type_holder(m, p, m->s.pad_mode[p], true) < 0) continue;
+        LauncherPortType t[LNG_PORT_TYPE_MAX];
+        int n = launcher_model_player_port_types(m, p, t, LNG_PORT_TYPE_MAX);
+        if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
+        for (int i = 0; i < n; ++i)
+            if (exclusive_type_holder(m, p, t[i].pad_mode, true) < 0) {
+                m->s.pad_mode[p] = t[i].pad_mode;
+                break;
+            }
+    }
+}
+
 const char* launcher_model_port_type_unavailable(const LauncherModel* m, int player, int index) {
     LauncherPortType t[LNG_PORT_TYPE_MAX];
     int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
     if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
     if (index < 0 || index >= n) return "Not offered for this game.";
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
-    if (m->controller_types)
-        return player < launcher_model_visible_player_count(m) ? NULL : "This port is disabled.";
+    if (m->controller_types) {
+        if (player >= launcher_model_visible_player_count(m)) return "This port is disabled.";
+        const int o = exclusive_type_holder(m, player, t[index].pad_mode, false);
+        if (o < 0) return NULL;
+        static char taken[96];
+        snprintf(taken, sizeof taken, "Player %d already has it; the console takes one.", o + 1);
+        return taken;
+    }
     if (t[index].pointer) {
         static char why[96];
         const int o = pointer_holder(m, player);
@@ -6813,6 +6872,7 @@ void launcher_model_set_port_type(LauncherModel* m, int player, int index) {
     const LauncherPortType e = t[index];
     if (m->controller_types) {
         m->s.pad_mode[player] = e.pad_mode;
+        settle_exclusive_types(m);   /* a choice for Player 1 can bring seats back */
         m->player_tab = launcher_model_player_tab(m);
         return;
     }
