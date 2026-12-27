@@ -5673,7 +5673,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
             if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
                 launcher_model_open_config(m, p);
             ImGui::SameLine(0, wide ? px(16.0f) : gap);
-            const bool missing_pad = m->controller_types && m->s.player_src[p] == 2 && !m->player_pad_id[p];
+            const bool missing_pad = launcher_model_device_missing(m, p) != 0;
             const bool on = gba ? device->ready : !missing_pad &&
                 (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
             const char* st = gba ? ui_text(on ? "Ready" : "Files needed")
@@ -5757,7 +5757,7 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             continue;
         }
         assigned[t] = launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
-            (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
+            !launcher_model_device_missing(m, port));
     }
     const int was = launcher_model_player_tab(m);
     const float width = ImGui::GetContentRegionAvail().x;

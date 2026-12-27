@@ -32,7 +32,7 @@ static const char* const kPanelsSettingsWiiU[] = { "video", "audio", NULL };
 static const char* const kWiiUTitlePatterns[] = { "*.rpx" };
 
 static const SystemProfile kSystemProfileWiiU = {
-    "wiiu", "NINTENDO WII U", NULL, "Game",
+    "wiiu", "NINTENDO WII U", "wiiu", "Game",
     { kWiiUPadButtons, LNG_WIIU_PAD_BUTTON_COUNT,
       "pad_wiiu_gamepad.png", NULL, NULL, 5 /* the GamePad and four others */, 0, 1, NULL, 0, 1,
       NULL, 0, 0, 0, /* player_tabs: Type and Input have their names */ 1 },
@@ -55,7 +55,7 @@ static inline int launcher_console_is_wiiu(const char* name) {
 }
 
 static inline void launcher_profile_apply_wiiu(RecompLauncherCGameInfo* gi) {
-    gi->theme = NULL;
+    gi->theme = "wiiu";
     gi->platform = "NINTENDO WII U";
     gi->rom_noun = "Game";
     gi->num_players = 1;

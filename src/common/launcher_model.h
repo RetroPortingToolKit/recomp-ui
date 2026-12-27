@@ -1512,6 +1512,9 @@ void launcher_model_set_player_tab(LauncherModel* m, int player);
  * the memory cards are tabs. It holds for a one-player title too, which has
  * no player strip (launcher_model_player_tabs is 0) and one card. */
 int  launcher_model_dashboard_tabbed(const LauncherModel* m);
+/* Whether the seat names a controller that is not there now. Only a console
+ * with a Type list or with an Input list of physical devices can tell. */
+int  launcher_model_device_missing(const LauncherModel* m, int player);
 int  launcher_model_dashboard_deadzone(const LauncherModel* m, int player);
 /* Memory-card tabs of the tabbed dashboard: one per card slot of the
  * console's profile (SaveSpec.slots), 0 when the cards are not tabs. */

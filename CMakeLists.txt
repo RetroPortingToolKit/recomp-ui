@@ -1124,8 +1124,10 @@ if(BUILD_TESTING)
     add_test(NAME recomp-ui-wii-profile
         COMMAND $<TARGET_FILE:recomp-ui-wii-profile-test>)
 
-    add_executable(recomp-ui-wiiu-profile-test tests/wiiu_profile_test.c)
-    target_include_directories(recomp-ui-wiiu-profile-test PRIVATE src src/common)
+    add_executable(recomp-ui-wiiu-profile-test tests/wiiu_profile_test.c
+        src/common/launcher_model.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-wiiu-profile-test PRIVATE src src/common src/consoles/psx)
     add_test(NAME recomp-ui-wiiu-profile
         COMMAND $<TARGET_FILE:recomp-ui-wiiu-profile-test>)
 

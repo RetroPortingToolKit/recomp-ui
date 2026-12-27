@@ -1,9 +1,12 @@
 /* The wiiu profile: found by its own names, never by those of the Wii, and the
  * profiles of the Wii and the 3DS are what they were. */
 #include "launcher_profile.h"
+#include "launcher_model.h"
 #include "launcher_system.h"
+#include "launcher_theme.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int fails;
@@ -65,8 +68,39 @@ static void others(void) {
     expect(!wii.native_save_host && !ctr.native_save_host, "saves stay as they were");
 }
 
+/* Its own colours, and those of no other console. */
+static void theme(void) {
+    RecompLauncherCGameInfo game = {0};
+    launcher_profile_apply("wiiu", &game);
+    const LauncherTheme own = launcher_theme_by_name(game.theme), usual = launcher_theme_default();
+    expect(!own.scanlines && own.accent.b > own.accent.r && own.accent.r != usual.accent.r, "a theme of its own");
+    expect(launcher_theme_by_name("wii").accent.r == usual.accent.r, "the Wii keeps the one it has");
+}
+
+/* A controller that was chosen and is away is shown so, also without a Type list. */
+static void away(void) {
+    RecompLauncherCGameInfo game = {0};
+    RecompLauncherCSettings settings = {0};
+    LauncherModel* m = (LauncherModel*)calloc(1, sizeof *m);
+    if (!m) { expect(0, "memory"); return; }
+    launcher_profile_apply("wiiu", &game);
+    settings.player_src[0] = 2;
+    launcher_model_init(m, &settings, &game, NULL);
+    expect(launcher_model_player_port_types(m, 0, NULL, 0) == 0, "no Type list unless the host has one");
+    m->player_pad_id[0] = 0;
+    expect(launcher_model_device_missing(m, 0), "away");
+    m->player_pad_id[0] = 7;
+    expect(!launcher_model_device_missing(m, 0), "there");
+    m->s.player_src[0] = 1; m->player_pad_id[0] = 0;
+    expect(!launcher_model_device_missing(m, 0) && !launcher_model_device_missing(m, -1), "the keyboard is always there");
+    launcher_model_release(m);
+    free(m);
+}
+
 int main(void) {
     wiiu();
+    theme();
+    away();
     others();
     if (fails) { fprintf(stderr, "wiiu_profile_test: %d failure(s)\n", fails); return 1; }
     printf("wiiu_profile_test: all checks passed\n");

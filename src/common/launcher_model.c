@@ -5520,6 +5520,13 @@ void launcher_model_set_player_tab(LauncherModel* m, int player) {
     if (m) m->player_tab = clampi(player, 0, LNG_MAX_PLAYERS - 1);
 }
 
+int launcher_model_device_missing(const LauncherModel* m, int player) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (!m || player < 0 || player >= LNG_MAX_PLAYERS) return 0;
+    if (!m->controller_types && !(prof && prof->id && launcher_console_selects_devices(prof->id))) return 0;
+    return m->s.player_src[player] == 2 && !m->player_pad_id[player];
+}
+
 int launcher_model_dashboard_deadzone(const LauncherModel* m, int player) {
     const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
     return prof && prof->id && !strcmp(prof->id, "psx") &&

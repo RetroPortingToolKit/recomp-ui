@@ -439,7 +439,29 @@ static inline LauncherTheme launcher_theme_xbox360(void) {
     return t;
 }
 
+// Wii U: blue-black slate with the light blue of the console's logo, flat.
+static inline LauncherTheme launcher_theme_wiiu(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(0.035f, 0.055f, 0.071f, 1.0f); // #090E12
+    t.background2     = lng_rgba(0.067f, 0.102f, 0.125f, 1.0f); // #111A20
+    t.panel           = lng_rgba(0.078f, 0.114f, 0.137f, 1.0f); // #141D23
+    t.panel_hovered   = lng_rgba(0.118f, 0.176f, 0.212f, 1.0f); // #1E2D36
+    t.control         = lng_rgba(0.102f, 0.149f, 0.180f, 1.0f); // #1A262E
+    t.control_hovered = lng_rgba(0.145f, 0.216f, 0.259f, 1.0f); // #253742
+    t.border          = lng_rgba(0.184f, 0.275f, 0.325f, 1.0f); // #2F4653
+    t.accent          = lng_rgba(0.000f, 0.588f, 0.784f, 1.0f); // #0096C8
+    t.accent_dim      = lng_rgba(0.000f, 0.427f, 0.576f, 1.0f); // #006D93
+    t.accent_text     = lng_rgba(1.0f, 1.0f, 1.0f, 1.0f);
+    t.accent2         = t.accent;
+    t.text            = lng_rgba(0.925f, 0.953f, 0.965f, 1.0f); // #ECF3F6
+    t.text_muted      = lng_rgba(0.561f, 0.643f, 0.690f, 1.0f); // #8FA4B0
+    t.focus_ring      = lng_rgba(0.478f, 0.839f, 0.965f, 1.0f); // #7AD6F6
+    t.scanlines       = 0;
+    return t;
+}
+
 static inline LauncherTheme launcher_theme_by_name(const char* name) {
+    if (name && !strcmp(name, "wiiu")) return launcher_theme_wiiu();
     if (name && (!strcmp(name, "xbox360") || !strcmp(name, "XBOX 360") || !strcmp(name, "x360")))
         return launcher_theme_xbox360();
     if (name && (!strcmp(name, "xbox") || !strcmp(name, "XBOX") || !strcmp(name, "ogxbox")))
