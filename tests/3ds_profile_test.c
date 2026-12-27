@@ -21,11 +21,12 @@ int main(void) {
     assert(kSystemProfile3ds.hide_audio_freq && kSystemProfile3ds.rom_filter.pattern_count==2);
     {
         uint8_t profile[1536]={0};
-        assert(launcher_rom_header_bytes("3ds",profile,sizeof(profile))==0);
-        assert(launcher_rom_header_bytes("snes",profile,sizeof(profile))==512);
+        const int whole=kSystemProfile3ds.rom_whole_file,snes=kSystemProfileSnes.rom_whole_file,nes=kSystemProfileNes.rom_whole_file;
+        assert(launcher_rom_header_bytes(whole,profile,sizeof(profile))==0);
+        assert(launcher_rom_header_bytes(snes,profile,sizeof(profile))==512);
         memcpy(profile,"NES\032",4);
-        assert(launcher_rom_header_bytes("3ds",profile,sizeof(profile))==0);
-        assert(launcher_rom_header_bytes("nes",profile,sizeof(profile))==16);
+        assert(launcher_rom_header_bytes(whole,profile,sizeof(profile))==0);
+        assert(launcher_rom_header_bytes(nes,profile,sizeof(profile))==16);
     }
     memset(&game,0,sizeof(game));
     assert(launcher_profile_apply("nds",&game));

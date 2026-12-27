@@ -206,6 +206,11 @@ typedef struct SystemProfile {
     // declares (GameInfo.system_files), right below the ROM's. 0: they are
     // only picked in Settings > System. Appended, so the other rows have 0.
     int home_system_files;
+    // 1 when the picked file is identified by every one of its bytes, for a
+    // console whose files have no copier or iNES header: a file whose size is
+    // 512 above a multiple of 1024 is no .smc there (launcher_rom_body.h).
+    // Appended, so the other rows have 0 and lose such a header as before.
+    int rom_whole_file;
 } SystemProfile;                                    // ONE ROW PER CONSOLE
 
 // ---- shared panel composition arrays (NULL-terminated) --------------------------

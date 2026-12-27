@@ -23,7 +23,8 @@ static const SystemProfile kSystemProfile3ds = {
     {1,1,0,0, 0,0,0,0,0,0,0,0,0,0,0,0},
     {0,NULL}, 0,
     kPanelsDashboardCommon,k3dsSettingsPanels,kPanelsControllerCommon,
-    NULL,0,{k3dsRomPatterns,2,"Nintendo 3DS cartridge (.3ds .cci)"},NULL,1,""
+    NULL,0,{k3dsRomPatterns,2,"Nintendo 3DS cartridge (.3ds .cci)"},NULL,1,"",
+    NULL,0,0,/* rom_whole_file */1
 };
 static inline int launcher_console_is_3ds(const char* name) {
     return lps_streq_ci(name,"3ds") || lps_streq_ci(name,"nintendo3ds") || lps_streq_ci(name,"ctr");

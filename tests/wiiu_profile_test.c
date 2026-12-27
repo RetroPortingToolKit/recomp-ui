@@ -4,6 +4,7 @@
 #include "launcher_model.h"
 #include "launcher_system.h"
 #include "launcher_theme.h"
+#include "sha256.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,10 +102,52 @@ static void away(void) {
     free(m);
 }
 
+/* A program is known by all of its bytes, whatever its size: one that is 512
+ * above a multiple of 1024 has no copier header. The SNES page still takes one
+ * off, and so does every console but the 3DS. */
+static void whole_file(void) {
+    static uint8_t file[4096 + 512];
+    static uint8_t all[1][32], body[1][32];
+    static const char path[] = "wiiu_profile_test.rpx";
+    for (size_t i = 0; i < sizeof file; ++i) file[i] = (uint8_t)(i * 7 + i / 256);
+    recompui_sha256_compute(file, sizeof file, all[0]);
+    recompui_sha256_compute(file + 512, sizeof file - 512, body[0]);
+    FILE* f = fopen(path, "wb");
+    const int written = f && fwrite(file, 1, sizeof file, f) == sizeof file;
+    if (f) fclose(f);
+    expect(written, "a file to pick");
+    for (int console = 0; console < 2; ++console) {
+        RecompLauncherCGameInfo game = {0};
+        RecompLauncherCSettings settings = {0};
+        LauncherModel* m = (LauncherModel*)calloc(1, sizeof *m);
+        if (!m) { expect(0, "memory"); return; }
+        launcher_profile_apply(console ? "snes" : "wiiu", &game);
+        game.known_sha256 = all;
+        game.num_known_sha256 = 1;
+        game.host_persists_paths = 1;
+        launcher_model_init(m, &settings, &game, path);
+        expect(launcher_model_rom_verified(m) == !console, console ? "snes: without its header it is another file" : "wiiu: the whole file");
+        m->known_sha256 = body;
+        launcher_model_set_rom(m, path);
+        expect(launcher_model_rom_verified(m) == !!console, console ? "snes: known without its header" : "wiiu: not without its first 512 bytes");
+        launcher_model_release(m);
+        free(m);
+    }
+    remove(path);
+    static const char* const others[] = { "snes", "nes", "gb", "gbc", "gba", "n64", "genesis", "nds", "psx", "ps2", "psp",
+        "psvita", "saturn", "dreamcast", "gamecube", "wii", "cdi", "3do", "xbox", "xbox360", "smsgg", "vb" };
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; ++i) {
+        const SystemProfile* profile = launcher_system_by_id(others[i]);
+        expect(profile && !profile->rom_whole_file, others[i]);
+    }
+    expect(launcher_system_by_id("3ds")->rom_whole_file == 1, "3ds: the whole file, as before");
+}
+
 int main(void) {
     wiiu();
     theme();
     away();
+    whole_file();
     others();
     if (fails) { fprintf(stderr, "wiiu_profile_test: %d failure(s)\n", fails); return 1; }
     printf("wiiu_profile_test: all checks passed\n");

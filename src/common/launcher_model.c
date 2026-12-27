@@ -1661,7 +1661,7 @@ static void lm_identify_rom(LauncherModel* m, const uint8_t* buf, size_t n) {
      * NES .nes images carry a 16-byte iNES/NES 2.0 header.
      * NESRecomp's ROM and package CRCs intentionally cover
      * every byte after that 16-byte header. */
-    size_t hdr = launcher_rom_header_bytes(m->profile ? m->profile->id : NULL, buf, n);
+    size_t hdr = launcher_rom_header_bytes(m->profile && m->profile->rom_whole_file, buf, n);
     const uint8_t* body = buf + hdr;
     size_t blen = n - hdr;
     uint32_t crc = recompui_crc32_compute(body, blen);
