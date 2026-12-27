@@ -9291,36 +9291,6 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
         } end_panel();
     }
 
-    // MOTION card of a player whose controller type has motion sensors. The
-    // rows, their words and their range are those of the 3DS' motion mod.
-    if (launcher_model_motion_offered(m, p)) {
-        if (begin_panel("cfg_player_motion", 0)) {
-            const auto hint = [&](const char* text) {
-                ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
-                ImGui::TextWrapped("%s", ui_text(text));
-                ImGui::PopStyleColor();
-            };
-            eyebrow("MOTION");
-            ImGui::PushID(p);
-            row_label("Motion controls", th);
-            bool on = !m->s.motion_off[p];
-            if (ImGui::Checkbox("##motion", &on)) launcher_model_set_motion(m, p, on);
-            hint("Turn the controller to aim, in games that use the console's motion sensors. "
-                 "Needs a controller with a gyroscope.");
-            ImGui::Spacing();
-            ImGui::BeginDisabled(!on);
-            row_label("Sensitivity (percent)", th);
-            int percent = launcher_model_motion_sensitivity(m, p);
-            ImGui::SetNextItemWidth(px(240));
-            if (ImGui::SliderInt("##motion_sensitivity", &percent, RECOMP_LAUNCHER_MOTION_SENSITIVITY_MIN,
-                                 RECOMP_LAUNCHER_MOTION_SENSITIVITY_MAX, "%d", ImGuiSliderFlags_AlwaysClamp))
-                launcher_model_set_motion_sensitivity(m, p, percent);
-            hint("How far the game turns for a turn of the controller. 100 is as far as the controller itself.");
-            ImGui::EndDisabled();
-            ImGui::PopID();
-        } end_panel();
-    }
-
     /* Voxel/3D camera bindings are feature-driven, not a permanent NES
      * capability. The card appears only while at least one enabled feature
      * advertises camera_controls, and only on Player 1's page because the
