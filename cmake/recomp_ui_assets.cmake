@@ -92,8 +92,7 @@ set(_RUI_CONSOLE_ASSETS_gamecube
     "${RUI_ASSETS}/consoles/gamecube/img/GAMECUBE-PAD-NOTICE.txt")
 set(_RUI_CONSOLE_ASSETS_wii)
 # Photographs of the two controllers, with their sources in the notice.
-set(_RUI_CONSOLE_ASSETS_wiiu)
-set(_RUI_CONSOLE_OPTIONAL_ASSETS_wiiu
+set(_RUI_CONSOLE_ASSETS_wiiu
     "${RUI_ASSETS}/consoles/wiiu/img/pad_wiiu_gamepad.png"
     "${RUI_ASSETS}/consoles/wiiu/img/pad_wiiu_pro.png"
     "${RUI_ASSETS}/consoles/wiiu/img/WIIU-PAD-NOTICE.txt")
