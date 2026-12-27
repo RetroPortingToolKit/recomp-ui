@@ -804,7 +804,6 @@ void launcher_model_init(LauncherModel* m,
         m->start_folder_note = game->start_folder_note;
         m->start_folder_path = game->start_folder_path;
         m->start_folder_capacity = game->start_folder_capacity;
-        if (launcher_model_start_folder_offered(m)) m->start_folder_path[0] = 0;
         m->has_record_replay    = game->has_record_replay != 0;
         m->record_replay_tooltip = game->record_replay_tooltip;
         m->has_shader           = game->has_shader != 0;

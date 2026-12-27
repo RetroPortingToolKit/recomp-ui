@@ -3328,8 +3328,8 @@ typedef struct RecompLauncherCGameInfo {
      * as a save to import. The Game card has a button with this label, which
      * chooses the folder; then it says start_folder_note and the folder, and
      * a button takes it back. The host owns this UTF-8 path buffer through
-     * launcher return; it is never copied into saved settings, and stays empty
-     * unless the player has chosen a folder. */
+     * launcher return; it is never copied into saved settings. What it holds at
+     * the start is chosen already. */
     const char* start_folder_label;
     const char* start_folder_note;
     char* start_folder_path;
