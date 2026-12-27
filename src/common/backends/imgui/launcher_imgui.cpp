@@ -3011,7 +3011,16 @@ static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float wid
     const bool compact=m->system_media_keys_required;
     const bool disc=compact && m->rom_noun && !strcmp(m->rom_noun,"Disc");
     if(m->channel_grid_art || (compact && g_boxart.id)) {
-        if(g_boxart.id)hero_boxart_centered(g_boxart,120.0f,width);
+        if(g_boxart.id) {
+            // Disc covers can fill the unused card above the picker. Reserve
+            // the source, button and a wrapped error even at small sizes.
+            float height=120.0f;
+            if(disc && !m->import_dlc_cb && !m->system_media_folders) {
+                const float card=g_game_visible_h-2.0f*ImGui::GetStyle().WindowPadding.y;
+                height=std::clamp((card-px(196.0f))/px(1.0f),96.0f,420.0f);
+            }
+            hero_boxart_centered(g_boxart,height,width);
+        }
         else channel_grid_art(width,px(120));
         ImGui::Dummy(ImVec2(0,px(16)));
     }

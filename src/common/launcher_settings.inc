@@ -71,6 +71,7 @@ static const Setting kSettings[] = {
     OPTIONAL("Graphics", "InternalResolution", internal_resolution, RESOLUTION, -1, INT_MAX,
              num_internal_resolutions),
     OPTIONAL("Graphics", "FrameInterpolation", frame_interp, BOOLEAN, 0, 1, has_frame_interp),
+    OPTIONAL("Graphics", "FrameInterpolationFPS", frame_interp_fps, NUMBER, 0, 360, has_frame_interp),
     OPTIONAL("Graphics", "FrameBlend", frame_blend, BOOLEAN, 0, 1, has_frame_blend),
     OPTIONAL("Graphics", "VSync", vsync, VSYNC, 1, 3, has_vsync),
     OPTIONAL("Graphics", "Renderer", renderer_id, TEXT, 0, 0, has_renderer),
@@ -128,7 +129,7 @@ static int offered(const Setting* setting, const RecompLauncherCGameInfo* game) 
     /* Host shortcuts and custom game views are persisted here for the Wii
      * host only. SNES hosts already keep those values under their own keys;
      * a second launcher copy would override them on every later launch. */
-    if ((setting->kind == VIEW_MODE || equal(setting->key, "FrameInterpolation") ||
+    if ((setting->kind == VIEW_MODE || setting->capability == offsetof(RecompLauncherCGameInfo, has_frame_interp) ||
          equal(setting->section, "HostShortcuts")) &&
         !equal(game->platform, "NINTENDO WII"))
         return 0;
