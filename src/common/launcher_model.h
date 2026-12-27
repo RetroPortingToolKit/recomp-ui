@@ -1749,14 +1749,6 @@ void launcher_model_set_mouse_bind(LauncherModel* m, int which, int button_index
 // Set the host-owned angular-rate multiplier; clamped to [0.25, 4.00].
 void launcher_model_set_gyro_sensitivity(LauncherModel* m, float value);
 
-// ---- motion sensors of a player's controller (controller type with motion_controls) ----
-// True while this player's selected controller type has them; the rest changes
-// nothing without it. The percentage is one of 25, 30, ... 400.
-bool launcher_model_motion_offered(const LauncherModel* m, int player);
-void launcher_model_set_motion(LauncherModel* m, int player, bool on);
-int  launcher_model_motion_sensitivity(const LauncherModel* m, int player);
-void launcher_model_set_motion_sensitivity(LauncherModel* m, int player, int percent);
-
 // ---- first-run setup wizard ----
 // True when the wizard should ask only for BIOS/disc confirmation: prepare
 // callbacks exist (codegen host) but prepare_required_before_continue is 0

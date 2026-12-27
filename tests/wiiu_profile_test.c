@@ -235,61 +235,8 @@ static void layout(void) {
     }
 }
 
-/* The motion rows are for whoever has the controller with the sensors. A host
- * that knows nothing of them has none and gets its zeroes back. */
-static void motion(void) {
-    static const RecompLauncherCControllerType sensors[] = {
-        { 1, 3u, 0, "GamePad", NULL, NULL, 1, 1 }, { 2, 3u, 0, "Pro", NULL, NULL } };
-    static const RecompLauncherCControllerType plain[] = {
-        { 1, 3u, 0, "GamePad", NULL, NULL, 1 }, { 2, 3u, 0, "Pro", NULL, NULL } };
-    static const struct { int set, kept; } percents[] = { { 150, 150 }, { 152, 150 }, { 153, 155 }, { 1, 25 }, { 26, 25 }, { 999, 400 }, { 100, 100 } };
-    for (int with = 0; with < 2; ++with) {
-        RecompLauncherCGameInfo game = {0};
-        RecompLauncherCSettings settings = {0}, out = {0};
-        LauncherModel* m = (LauncherModel*)calloc(1, sizeof *m);
-        if (!m) { expect(0, "memory"); return; }
-        launcher_profile_apply("wiiu", &game);
-        game.num_players = 2;
-        game.controller_types = with ? sensors : plain;
-        game.controller_type_count = 2;
-        settings.pad_mode[0] = 2;
-        settings.pad_mode[1] = 1;
-        launcher_model_init(m, &settings, &game, NULL);
-        expect(!launcher_model_motion_offered(m, 0) && launcher_model_motion_offered(m, 1) == !!with, "the GamePad has them, a Pro Controller has not");
-        expect(!launcher_model_motion_offered(m, -1) && !launcher_model_motion_offered(m, 2) && !launcher_model_motion_offered(NULL, 0), "nobody else");
-        expect(!m->s.motion_off[1] && launcher_model_motion_sensitivity(m, 1) == 100, "on and as far as the controller, until somebody chooses");
-        launcher_model_set_motion(m, 0, false);
-        launcher_model_set_motion_sensitivity(m, 0, 200);
-        expect(!m->s.motion_off[0] && !m->s.motion_sensitivity[0], "nothing is chosen without the rows");
-        for (size_t i = 0; i < sizeof percents / sizeof percents[0]; ++i) {
-            launcher_model_set_motion_sensitivity(m, 1, percents[i].set);
-            expect(launcher_model_motion_sensitivity(m, 1) == (with ? percents[i].kept : 100), "steps of 5 from 25 to 400");
-        }
-        launcher_model_set_motion_sensitivity(m, 1, 175);
-        launcher_model_set_motion(m, 1, false);
-        launcher_model_commit(m, &out);
-        expect(out.motion_off[1] == with && out.motion_sensitivity[1] == (with ? 175 : 0) && !out.motion_off[0] && !out.motion_sensitivity[0], "the host gets them back");
-        launcher_model_set_motion(m, 1, true);
-        expect(!m->s.motion_off[1], "and on again");
-        launcher_model_set_port_type(m, 1, 1);
-        expect(!launcher_model_motion_offered(m, 1), "gone with the GamePad");
-        launcher_model_release(m);
-        free(m);
-    }
-    RecompLauncherCGameInfo wii = {0};
-    RecompLauncherCSettings settings = {0};
-    LauncherModel* m = (LauncherModel*)calloc(1, sizeof *m);
-    if (!m) { expect(0, "memory"); return; }
-    launcher_profile_apply("wii", &wii);
-    launcher_model_init(m, &settings, &wii, NULL);
-    expect(!launcher_model_motion_offered(m, 0), "a console without such a list has no rows");
-    launcher_model_release(m);
-    free(m);
-}
-
 int main(void) {
     wiiu();
-    motion();
     theme();
     away();
     card();
