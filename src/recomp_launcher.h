@@ -1900,16 +1900,7 @@ struct RecompLauncherCSettings {
      * Only used by hosts supplying GameInfo.msu1_packs. */
     char msu1_pack[64];
     char base_aspect[16]; /* Original picture W:H, independent of view expansion. */
-    /* The motion sensors of the player's own controller, for a controller type
-     * with motion_controls. Zero is what a player has who has chosen nothing:
-     * on, and 100 percent. The host reads the sensors. Appended. */
-    int motion_off[RECOMP_LAUNCHER_MAX_PLAYERS];
-    int motion_sensitivity[RECOMP_LAUNCHER_MAX_PLAYERS]; /* percent, 25..400 */
 };
-/* Range of RecompLauncherCSettings.motion_sensitivity, and what 0 stands for. */
-#define RECOMP_LAUNCHER_MOTION_SENSITIVITY_MIN   25
-#define RECOMP_LAUNCHER_MOTION_SENSITIVITY_MAX  400
-#define RECOMP_LAUNCHER_MOTION_SENSITIVITY_USUAL 100
 #define RECOMP_LAUNCHER_HAS_PLAYER_GAMEPAD_IDENTITY 1
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1
 
@@ -2354,10 +2345,6 @@ typedef struct RecompLauncherCControllerType {
      * greyed while no visible player has such a controller, and says so.
      * Settings.display_layout keeps its value meanwhile. */
     int second_screen;
-    /* Appended; zero keeps what a list without it does. Nonzero: this
-     * controller has motion sensors. Whoever has it finds the MOTION card with
-     * Settings.motion_off and motion_sensitivity on the Controller page. */
-    int motion_controls;
 } RecompLauncherCControllerType;
 
 typedef struct RecompLauncherCGameInfo {
@@ -3332,7 +3319,6 @@ typedef struct RecompLauncherCGameInfo {
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_HOST 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen */
-#define RECOMP_LAUNCHER_HAS_CONTROLLER_MOTION 1 /* RecompLauncherCControllerType.motion_controls */
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1
 #define RECOMP_LAUNCHER_HAS_CAMERA_ZOOM 1
