@@ -355,11 +355,15 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             if (!launcher_model_pick_home_file(m, id, path + 1))
                 fprintf(stderr, "[dbg] Home file refused: %s\n", id);
         }
+    } else if (strcmp(c, "companion-cancel") == 0) {
+        launcher_model_companion_cancel(m);
     } else if (strcmp(c, "home-files") == 0) {
         /* What Home shows for each file, and why Play is off. */
         static const char* const states[] = { "missing", "refused", "verified" };
         char why[2048];
         LngFileRow row;
+        if (launcher_model_companion_row(m, &row))
+            fprintf(stderr, "[dbg] asks for %s: %s\n", row.id, m->companion_ask);
         for (int i = 0; launcher_model_home_file_get(m, i, &row); ++i)
             fprintf(stderr, "[dbg] home file %d %s %s | %s | %s | %s | [%s]\n", i, row.id,
                     states[row.state], row.headline, row.detail, row.name, row.noun);

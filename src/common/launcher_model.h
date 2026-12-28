@@ -734,6 +734,9 @@ typedef struct {
     char     rom_headline[64];       // the host's words for the marked line ("" = ours)
     int (*rom_identify_cb)(void* ctx, const char* path, RecompLauncherCRomIdentity* out);
     void*    rom_identify_ctx;
+    char     companion[64];          // the system file asked for with the picked image ("" = nothing asked)
+    char     companion_ask[512];
+    char     companion_before[1024]; // the image that Cancel brings back ("" = none)
     char     rom_detail[1024];       // player-facing explanation ("" if verified)
 
     // ---- multi-image disc roster (GameInfo.discs) ----
@@ -1462,6 +1465,9 @@ long launcher_native_save_size(const char* path);
 void launcher_model_import_sram(LauncherModel* m, const char* src);
 void launcher_model_clear_sram(LauncherModel* m);
 void launcher_model_export_sram(LauncherModel* m, const char* destination);
+// The prompt for the file a picked image needs: its row (false = nothing is asked), and Cancel.
+bool launcher_model_companion_row(const LauncherModel* m, LngFileRow* out);
+void launcher_model_companion_cancel(LauncherModel* m);
 
 // ---- PSX memory-card slots (SAVE_MEMCARD only; no-op guarded by slot range) ----
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path);

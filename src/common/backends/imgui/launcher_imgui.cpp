@@ -3199,6 +3199,38 @@ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int sour
     return true;
 }
 
+/* A picked image that needs another file (RecompLauncherCRomIdentity.companion):
+ * asked for in the same step, and again after a wrong one, until it fits or the
+ * player cancels. */
+static void draw_companion_prompt(LauncherModel* m, const LauncherTheme& th) {
+    LngFileRow row;
+    if (g_picker.active || m->in_session || !launcher_model_companion_row(m, &row)) return;
+    static const char* const kPopup = "###companion_file";
+    char title[128], line[128];
+    launcher_model_rom_headline(m, line, sizeof(line));
+    std::snprintf(title, sizeof(title), "%s%s", line, kPopup);
+    ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(460));
+    if (row.state == LNG_FILE_REFUSED) {
+        ImGui::TextColored(col(th.warn), "%s", row.status);
+        ImGui::Spacing();
+    }
+    ImGui::TextUnformatted(m->companion_ask[0] ? m->companion_ask : row.status);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(px(460), px(12)));
+    const bool cancel = ImGui::Button(ui_text("Cancel"), ImVec2(px(120), px(32))) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    ImGui::SameLine();
+    std::snprintf(line, sizeof(line), "%s %s", ui_text("Browse For"), ui_text(row.noun));
+    const bool browse = ImGui::Button(line, ImVec2(px(220), px(32)));
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
+    if (cancel || browse) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    if (cancel) launcher_model_companion_cancel(m);
+    else if (browse) request_system_file_picker(m, row, true, false);
+}
+
 static void draw_save_import_confirm(LauncherModel* m) {
     if (m->save_import_confirm_open) ImGui::OpenPopup("Import save?");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -18797,6 +18829,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     draw_netplay_report_modal(m, th);
     draw_restore_defaults_modal(m);
     draw_save_import_confirm(m);
+    draw_companion_prompt(m, th);
     ImGui::End();
     (void)logical_h;
 }

@@ -2043,7 +2043,14 @@ typedef struct RecompLauncherCNativeSaveHost {
 typedef struct RecompLauncherCRomIdentity {
     char headline[64];                 /* "" keeps the launcher's own words */
     char detail[512];
+    /* A refused file that only lacks another one: the id of that system file
+     * (GameInfo.system_files) and what to say. The launcher then asks for it at
+     * once, in the same step as the pick, until the host accepts the pair or
+     * the player cancels, which brings back the file chosen before, if any. */
+    char companion[64];
+    char companion_ask[512];
 } RecompLauncherCRomIdentity;
+#define RECOMP_LAUNCHER_HAS_ROM_COMPANION 1
 
 typedef struct RecompLauncherCCardPaths {
     const RecompLauncherCCardPathSlot* slots;
@@ -3338,7 +3345,8 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional: the host says whether the picked file is the game, for images
      * that are too large to hash or that need another file to be read. Returns 1
      * for the right one. Asked again after a system file was picked, since that
-     * can make the same image readable. NULL keeps the fingerprints above. */
+     * can make the same image readable; with "" when no image is picked any
+     * more. NULL keeps the fingerprints above. */
     int (*rom_identify)(void* ctx, const char* path, RecompLauncherCRomIdentity* out);
     void* rom_identify_ctx;
 } RecompLauncherCGameInfo;

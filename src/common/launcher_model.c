@@ -1878,7 +1878,26 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
         return;
     }
     m->prepare_selection_pending = false;
+    if (m->rom_identify_cb && !m->companion[0])
+        safe_copy(m->companion_before, sizeof(m->companion_before), launcher_model_rom_verified(m) ? m->rom_full : "");
     lm_adopt_rom(m, path);
+}
+
+bool launcher_model_companion_row(const LauncherModel* m, LngFileRow* out) {
+    if (!m || !m->companion[0]) return false;
+    const int count = launcher_model_system_file_count(m);
+    for (int i = 0; i < count; ++i)
+        if (launcher_model_system_file_row(m, i, out) && !strcmp(out->id, m->companion)) return true;
+    return false;
+}
+
+void launcher_model_companion_cancel(LauncherModel* m) {
+    if (!m || !m->companion[0]) return;
+    char before[sizeof(m->companion_before)];
+    safe_copy(before, sizeof(before), m->companion_before);
+    m->companion[0] = '\0';
+    lm_adopt_rom(m, before);
+    m->companion[0] = '\0';  /* (an earlier image that asks too is not asked for again by a Cancel) */
 }
 
 static void lm_adopt_rom(LauncherModel* m, const char* path) {
@@ -1937,6 +1956,12 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
     m->rom_headline[0] = '\0';
     const int disc_verify = m->profile && (m->profile->verify.mode == 1 ||
         (m->profile->id && !strcmp(m->profile->id, "ps2")));
+    if (!m->rom_present && m->rom_identify_cb) {
+        RecompLauncherCRomIdentity none;
+        memset(&none, 0, sizeof(none));
+        m->companion[0] = '\0';
+        m->rom_identify_cb(m->rom_identify_ctx, "", &none);
+    }
     if (m->rom_present && m->rom_identify_cb) {
         RecompLauncherCRomIdentity said;
         memset(&said, 0, sizeof(said));
@@ -1945,6 +1970,9 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
         m->rom_verdict = right ? LNG_ROM_VERIFIED : LNG_ROM_UNRECOGNIZED;
         safe_copy(m->rom_headline, sizeof(m->rom_headline), said.headline);
         safe_copy(m->rom_detail, sizeof(m->rom_detail), said.detail);
+        said.companion[sizeof(said.companion) - 1] = said.companion_ask[sizeof(said.companion_ask) - 1] = '\0';
+        safe_copy(m->companion, sizeof(m->companion), right ? "" : said.companion);
+        safe_copy(m->companion_ask, sizeof(m->companion_ask), said.companion_ask);
         FILE* f = lm_fopen_utf8(m->rom_full, "rb");
         if (f) {
             snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB", (double)lm_file_size(f) / (1024.0 * 1024.0));

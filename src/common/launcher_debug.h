@@ -17,6 +17,7 @@
 //   home-file:ID|PATH                      a pick with Home's own Browse button of file ID
 //                                          ("rom" or a required system file), no OS dialog
 //   home-files                            report Home's file rows and why Play is off (stderr)
+//   companion-cancel                      Cancel in the prompt for a file the picked image needs
 //   wait-ready                            wait for an owned preparation job
 //   play                                  press PLAY through its normal launch gate
 //   import-save:PATH                      preview selected game's native save (legacy: import SRAM)
