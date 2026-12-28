@@ -376,6 +376,11 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             launcher_model_save_import_preview(m, m->rom_source_selected, c + 12);
             if (!m->save_import_request) fprintf(stderr, "[dbg] Save preview refused\n");
         } else launcher_model_import_sram(m, c + 12);
+        if (!m->save_imports) fprintf(stderr, "[dbg] save: %s\n", m->sram_status);
+    } else if (strncmp(c, "export-save:", 12) == 0) {
+        // The Save row's Export, without its file dialog.
+        launcher_model_export_sram(m, c + 12);
+        fprintf(stderr, "[dbg] save: %s\n", m->sram_status);
     } else if (strncmp(c, "import-save-source:", 19) == 0) {
         const int source = atoi(c + 19);
         if (source >= 0 && source < launcher_model_rom_source_count(m) && !m->save_import_confirm_open)

@@ -20,6 +20,7 @@
 //   wait-ready                            wait for an owned preparation job
 //   play                                  press PLAY through its normal launch gate
 //   import-save:PATH                      preview selected game's native save (legacy: import SRAM)
+//   export-save:PATH                      write the native save the Save row shows to PATH
 //   import-save-source:N                  select Home game tab N (0-based)
 //   import-save-file:N                    choose valid host-listed native source N
 //   import-save-review                    open the normal import confirmation
