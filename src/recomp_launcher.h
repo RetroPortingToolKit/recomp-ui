@@ -2285,6 +2285,7 @@ typedef struct {
     int gba_kind; /* positive kind for a GBA cartridge with separate save on a controller tab */
     int off_when_zero; /* kind 0 disables this socket instead of using a pad */
     char cartridge_art[256]; /* optional launcher-relative image of the complete cartridge front */
+    int keyboard_kind; /* positive kind that exclusively owns the host keyboard */
 } RecompLauncherCPeripheral;
 
 /* Additional host-owned firmware/system inputs. The host validates original

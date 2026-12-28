@@ -466,6 +466,23 @@ static void lm_user_dir_from_config(const char* cfg, char* out, size_t cap) {
     }
 }
 
+/* Never assign one keyboard to a guest USB device and a player together.
+ * Use the host's apply transaction so the live attachment follows the UI. */
+static bool claim_player_keyboard(LauncherModel* m) {
+    for(int i=0;m->peripherals && i<m->num_peripherals;++i) {
+        const RecompLauncherCPeripheral* p=&m->peripherals[i];
+        if(p->keyboard_kind>0 && p->config.kind==p->keyboard_kind) {
+            RecompLauncherCPeripheralConfig off={0};
+            off.read_only=1;
+            if(!launcher_model_set_peripheral(m,i,&off))return false;
+        }
+    }
+    return true;
+}
+static bool source_uses_keyboard(int kind) {
+    return kind==1 || kind==RECOMP_LAUNCHER_SRC_BOTH;
+}
+
 void launcher_model_init(LauncherModel* m,
                          const RecompLauncherCSettings* io,
                          const RecompLauncherCGameInfo* game,
@@ -1331,6 +1348,10 @@ void launcher_model_init(LauncherModel* m,
             safe_copy(m->pad_binds[1][b], sizeof(m->pad_binds[1][b]), "(unbound)");
         }
     }
+    /* A legacy conflict keeps the controller, so text entry remains escapable. */
+    for(int p=0;p<m->player_count;++p)
+        if(source_uses_keyboard(m->s.player_src[p]) && !claim_player_keyboard(m))
+            launcher_model_set_source(m,p,0,0,NULL,NULL);
     for (int h = 0; h < LNG_HK_COUNT; ++h)
         m->hotkeys[h][0] = '\0';
 }
@@ -6848,7 +6869,9 @@ void launcher_model_cycle_player_src(LauncherModel* m, int player) {
                                   0, NULL, NULL);
         return;
     }
-    m->s.player_src[player] = (clampi(m->s.player_src[player], 0, 2) + 1) % 3;
+    const int next=(clampi(m->s.player_src[player], 0, 2) + 1) % 3;
+    if(source_uses_keyboard(next) && !claim_player_keyboard(m))return;
+    m->s.player_src[player]=next;
     apply_default_pad_mode_for_source(m, player);
 }
 
@@ -6872,6 +6895,7 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
         kind = 0;
     if (kind == RECOMP_LAUNCHER_SRC_BOTH && !m->combined_input_supported) kind=0;
     kind = clampi(kind, 0, RECOMP_LAUNCHER_SRC_BOTH);
+    if(source_uses_keyboard(kind) && !claim_player_keyboard(m))return;
     const int was = m->s.player_src[player];
     m->s.player_src[player] = kind;
     /* The Mouse as Input carries its pointer Type; a keyboard or a gamepad
@@ -7346,6 +7370,10 @@ bool launcher_model_set_peripheral(LauncherModel* m, int slot,
         return false;
     }
     p->config = *config;
+    if(p->keyboard_kind>0 && config->kind==p->keyboard_kind)
+        for(int player=0;player<m->player_count;++player)
+            if(source_uses_keyboard(m->s.player_src[player]))
+                launcher_model_set_source(m,player,0,0,NULL,NULL);
     if (!p->reader_kind && !p->gba_kind) p->ready = 1;
     return true;
 }
