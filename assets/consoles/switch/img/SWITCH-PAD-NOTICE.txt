@@ -1,4 +1,12 @@
-Controller drawing (pad_switch.png)
-An original illustration made for this project: a generic two-stick controller,
-drawn by a script, not traced or copied from a photo or a manufacturer's image.
-No marks or logos.
+Nintendo Switch Pro Controller (pad_switch.png)
+Photo by Evan-Amos, 19 June 2017.
+The photographer released this photograph into the public domain worldwide on
+its source description page.
+Wikimedia Commons, cut out of the white backdrop, turned level (13 degrees),
+cropped and reduced to 330 x 235 pixels. Colours are unchanged.
+https://commons.wikimedia.org/wiki/File:Nintendo-Switch-Pro-Controller-FL.jpg
+Original file:
+https://upload.wikimedia.org/wikipedia/commons/d/d5/Nintendo-Switch-Pro-Controller-FL.jpg
+SHA256: 8d9ee6499fb29c8887f0b6d6796d28acbb6149ed8b9fb08791e8aea9513e9d90
+
+The controller and its marks belong to their respective owners.
