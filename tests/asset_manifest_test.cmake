@@ -55,6 +55,7 @@ assert_console_asset_names(saturn "pad_saturn.jpg")
 assert_console_asset_names(3DS "")
 assert_console_asset_names(dreamcast "")
 assert_console_asset_names(wii "")
+assert_console_asset_names(switch "SWITCH-PAD-NOTICE.txt;pad_switch.png")
 assert_console_asset_names(wiiu "WIIU-PAD-NOTICE.txt;pad_wiiu_gamepad.png;pad_wiiu_pro.png")
 
 _recomp_ui_resolve_console_assets(_gb_assets gb)
@@ -65,9 +66,9 @@ endif()
 
 _recomp_ui_resolve_console_assets(_all_assets all)
 list(LENGTH _all_assets _all_count)
-if(NOT _all_count EQUAL 34)
+if(NOT _all_count EQUAL 36)
     message(FATAL_ERROR
-        "The explicit all-console manifest should contain 34 assets, got ${_all_count}")
+        "The explicit all-console manifest should contain 36 assets, got ${_all_count}")
 endif()
 
 # Optional assets are declared but NOT required to exist — that is the whole
