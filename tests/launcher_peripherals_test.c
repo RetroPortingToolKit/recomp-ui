@@ -69,18 +69,35 @@ int main(void) {
     assert(import_notified==1 && !strcmp(m->rom_full,"peripheral-import-boot.app"));
     assert(!m->setup_error[0] && launcher_model_can_launch(m));
     assert(!remove("peripheral-import-boot.app"));
-    /* The host's keyboard is in one place. Without keyboard_kind it is as before. */
+    /* One keyboard: a player's Input or the slot. Without keyboard_kind a slot has no part in it. */
     m->player_count=2;m->combined_input_supported=1;next.image_path[0]=0;next.read_only=0;
     next.kind=1;assert(launcher_model_set_peripheral(m,0,&next));launcher_model_set_source(m,0,1,0,NULL,NULL);
-    assert(m->s.player_src[0]==1 && p.config.kind==1 && !p.keyboard_waits);
+    assert(m->s.player_src[0]==1 && p.config.kind==1);
     p.keyboard_kind=1;
+    /* The Wii: whoever picks it has it, and a slot that lost it stays disconnected. */
+    m->profile=launcher_system_by_id("wii");
+    calls=0;keep_player_keyboard(m);assert(calls==1 && m->s.player_src[0]==1 && !p.config.kind && !p.keyboard_waits);
+    keep_player_keyboard(m);assert(calls==1);
+    launcher_model_set_source(m,0,0,0,NULL,NULL);assert(calls==1 && !p.config.kind);
+    assert(launcher_model_set_peripheral(m,0,&next) && p.config.kind==1);
+    launcher_model_set_source(m,1,1,0,NULL,NULL);assert(m->s.player_src[1]==1 && !p.config.kind && !p.keyboard_waits);
+    assert(launcher_model_set_peripheral(m,0,&next) && p.config.kind==1 && !m->s.player_src[1]);
+    launcher_model_cycle_player_src(m,0);assert(m->s.player_src[0]==1 && !p.config.kind);
+    launcher_model_cycle_player_src(m,0);assert(m->s.player_src[0]==2 && !p.config.kind);
+    launcher_model_set_source(m,0,1,0,NULL,NULL);
+    /* The Wii U: the same, and the slot has it back when the last player gives it up. */
+    m->profile=launcher_system_by_id("wiiu");assert(m->profile->keyboard_returns);
+    assert(launcher_model_set_peripheral(m,0,&next) && p.config.kind==1 && !m->s.player_src[0]);
     /* Both had it when the launcher opened: the player keeps it. */
-    calls=0;lm_share_keyboard(m);assert(calls==1 && m->s.player_src[0]==1 && !p.config.kind && p.keyboard_waits);
-    lm_share_keyboard(m);assert(calls==1);
+    m->s.player_src[0]=1;calls=0;keep_player_keyboard(m);assert(calls==1 && m->s.player_src[0]==1 && !p.config.kind && p.keyboard_waits);
+    keep_player_keyboard(m);assert(calls==1);
+    /* A host that kept the wait opens with it: back as soon as nobody plays with the keyboard. */
+    m->s.player_src[0]=0;keep_player_keyboard(m);assert(p.config.kind==1 && !p.keyboard_waits);
     /* Picked in the slot: every player who has it lets go, and whoever has a gamepad too keeps that. */
-    launcher_model_set_source(m,1,RECOMP_LAUNCHER_SRC_BOTH,0,NULL,NULL);assert(!p.config.kind);
+    launcher_model_set_source(m,0,1,0,NULL,NULL);
+    launcher_model_set_source(m,1,RECOMP_LAUNCHER_SRC_BOTH,7,"Pad","guid");assert(!p.config.kind);
     assert(launcher_model_set_peripheral(m,0,&next) && p.config.kind==1 && !p.keyboard_waits);
-    assert(m->s.player_src[0]==0 && m->s.player_src[1]==2);
+    assert(m->s.player_src[0]==0 && m->s.player_src[1]==2 && m->player_pad_id[1]==7 && !strcmp(m->s.player_gamepad_guid[1],"guid"));
     /* Picked by a player, in each way: the slot lets go, and has it back when the last one gives it up. */
     launcher_model_set_source(m,0,1,0,NULL,NULL);assert(!p.config.kind && p.keyboard_waits);
     launcher_model_set_source(m,1,RECOMP_LAUNCHER_SRC_BOTH,0,NULL,NULL);launcher_model_set_source(m,0,0,0,NULL,NULL);assert(!p.config.kind);
@@ -92,10 +109,11 @@ int main(void) {
     /* Disconnected by somebody: it stays so. */
     next.kind=0;assert(launcher_model_set_peripheral(m,0,&next) && !p.keyboard_waits);
     launcher_model_set_source(m,0,0,0,NULL,NULL);assert(!p.config.kind);
-    /* A seat that is not shown has no part in it. */
-    next.kind=1;assert(launcher_model_set_peripheral(m,0,&next));m->s.player_src[4]=1;lm_share_keyboard(m);assert(p.config.kind==1);
-    /* The host cannot let go of it: then no player gets it, and the slot says why. */
+    /* The host cannot let go of it: the player keeps the Input he had, and the slot says why. */
+    next.kind=1;assert(launcher_model_set_peripheral(m,0,&next));launcher_model_set_source(m,0,2,7,"Pad","guid");
     apply_accepted=0;launcher_model_set_source(m,0,1,0,NULL,NULL);
-    assert(!m->s.player_src[0] && p.config.kind==1 && strstr(p.error,"in use") && !p.keyboard_waits);
+    assert(m->s.player_src[0]==2 && p.config.kind==1 && strstr(p.error,"in use") && !p.keyboard_waits);
+    /* A conflict from before that it cannot let go of leaves the player without one. */
+    m->s.player_src[0]=1;keep_player_keyboard(m);assert(!m->s.player_src[0] && p.config.kind==1);
     free(m);return 0;
 }

@@ -7137,6 +7137,15 @@ static bool draw_audio_buffer_slider(const char *id, int *target) {
 static void draw_audio_buffer_setting(LauncherModel*, const LauncherTheme&);
 
 static void content_pick(LauncherModel* m, const RecompLauncherCCustomContentType& type);
+static bool has_remote_audio(const LauncherModel* m) {
+    return m->platform && strcmp(m->platform, "NINTENDO WII") == 0;
+}
+
+static bool audio_card_grows(const LauncherModel* m) {
+    return has_remote_audio(m) || m->managed_music || m->num_msu1_packs > 0 ||
+           m->has_spu_hq || m->num_languages > 0 || m->num_audio_devices > 0;
+}
+
 void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     eyebrow("AUDIO");
     // Labels at the card's left edge, controls at its right (row_label_right),
@@ -7167,10 +7176,15 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     if (dv) launcher_model_volume_delta(m, dv);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adjust the game's output volume.");
 
-    // Output-device pick (host-enumerated names; N64/RT64 hosts) — "(system
-    // default)" first, committing "" so an unplugged device degrades sanely.
-    // A device name is far longer than a setting value, so this row keeps the
-    // full-width combo on its own rather than squeezing into the column.
+    if (has_remote_audio(m)) {
+        bool fallback = m->s.wii_remote_audio_fallback != 0;
+        row_label_right("Wii Remote sounds on PC", th, cb);
+        if (ImGui::Checkbox("##wii_remote_audio_fallback", &fallback))
+            m->s.wii_remote_audio_fallback = fallback ? 1 : 0;
+        ImGui::TextWrapped("If the controller speaker is unavailable, play Wii Remote sounds through the game's audio output.");
+    }
+    // A device name is far longer than a setting value, so keep the
+    // full-width combo on its own line. The empty name follows system audio.
     if (m->num_audio_devices > 0 && m->audio_device_labels) {
         row_label("Output device", th);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
@@ -7331,7 +7345,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
 // panel_video_draw, decided from the same "deep" predicate draw_settings used
 // to compute inline.
 void panel_audio_draw(LauncherModel* m, const LauncherTheme* th) {
-    const bool deep_audio = m->managed_music || m->num_msu1_packs > 0 || m->has_spu_hq || m->num_languages > 0 || m->num_audio_devices > 0;   /* deadzone moved to controller card */
+    const bool deep_audio = audio_card_grows(m);
     if (deep_audio || !g_settings_two_col) {
         if (begin_panel("audio", 0, false)) draw_audio_controls(m, *th);
         end_panel();
@@ -8023,7 +8037,7 @@ void draw_settings(LauncherModel* m, const LauncherTheme& th) {
     g_settings_two_col = two_col;   // read by panel_video_draw/panel_audio_draw
 
     const bool deep_display = video_card_grows(m);   // superset of any_deep_display: folds in NES + widescreen (N64 covered too)
-    const bool deep_audio   = m->managed_music || m->num_msu1_packs > 0 || m->has_spu_hq || m->num_languages > 0 || m->num_audio_devices > 0;   /* deadzone moved to controller card */
+    const bool deep_audio   = audio_card_grows(m);
 
     const LauncherPanel* video_p   = find_composed(prof->panels_settings, "video", m);
     const LauncherPanel* audio_p   = find_composed(prof->panels_settings, "audio", m);

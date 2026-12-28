@@ -216,6 +216,11 @@ typedef struct SystemProfile {
     // be. Appended, so the other rows have 0 and keep the amber cross and the
     // title's region there.
     int neutral_empty_card;
+    // 1 when a peripheral slot whose keyboard went to a player's Input has it
+    // back as soon as no player uses it (RecompLauncherCPeripheral.
+    // keyboard_waits). Appended, so the other rows have 0: there the slot stays
+    // disconnected until somebody picks the keyboard for it.
+    int keyboard_returns;
 } SystemProfile;                                    // ONE ROW PER CONSOLE
 
 // ---- shared panel composition arrays (NULL-terminated) --------------------------

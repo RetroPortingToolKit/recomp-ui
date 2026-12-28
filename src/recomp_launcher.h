@@ -1900,6 +1900,7 @@ struct RecompLauncherCSettings {
      * Only used by hosts supplying GameInfo.msu1_packs. */
     char msu1_pack[64];
     char base_aspect[16]; /* Original picture W:H, independent of view expansion. */
+    int wii_remote_audio_fallback; /* Use normal game output if the controller has no speaker. */
 };
 #define RECOMP_LAUNCHER_HAS_PLAYER_GAMEPAD_IDENTITY 1
 #define RECOMP_LAUNCHER_HAS_ZAPPER_SETTINGS 1
@@ -2302,20 +2303,13 @@ typedef struct {
     int gba_kind; /* positive kind for a GBA cartridge with separate save on a controller tab */
     int off_when_zero; /* kind 0 disables this socket instead of using a pad */
     char cartridge_art[256]; /* optional launcher-relative image of the complete cartridge front */
-    /* Positive kind that is the host's keyboard, which is then in one place at
-     * a time: a player's Input or this slot. Zero (older hosts): no such rule.
-     * A player who picks the keyboard puts the slot at kind 0. Who picks this
-     * kind takes the keyboard from the players: "Keyboard" becomes "None",
-     * "Keyboard + Gamepad" the gamepad alone. Where both have it when the
-     * launcher opens, the player keeps it. */
-    int keyboard_kind;
-    /* Nonzero: a player's pick put the slot at kind 0, and it has keyboard_kind
-     * again once no player has the keyboard. The launcher sets it, and clears it
-     * when somebody picks a kind here. The host can keep it, to tell a slot that
-     * waits from one that somebody disconnected. */
+    int keyboard_kind; /* positive kind that exclusively owns the host keyboard */
+    /* Set by the launcher on a console whose profile has keyboard_returns: a
+     * player's Input took the keyboard, and the slot has keyboard_kind again once
+     * no player has it. Cleared when somebody picks a kind here. The host can keep
+     * it, to tell a slot that waits from one that somebody disconnected. */
     int keyboard_waits;
 } RecompLauncherCPeripheral;
-#define RECOMP_LAUNCHER_HAS_ONE_KEYBOARD 1 /* keyboard_kind, keyboard_waits */
 
 /* Additional host-owned firmware/system inputs. The host validates original
  * files, owns persistence and extraction, and reports the current verdict.
