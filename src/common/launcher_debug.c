@@ -204,6 +204,32 @@ static void synth_pad_axis(int axis, int value) {
     LNG_EVGAXISVAL(e) = (Sint16)value; SDL_PushEvent(&e);
 }
 
+/* A button of a virtual controller, attached at its first use: SDL and the UI's
+ * navigation read its state as they read a real one's. */
+static void virtual_pad_button(int button, bool down) {
+#if defined(LNG_SDL3)
+    static SDL_Joystick* stick;
+    if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT) return;
+    if (!stick) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.vendor_id = 0x1209; desc.product_id = 0x7e57;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT; desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Launcher script pad";
+        const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        stick = id ? SDL_OpenJoystick(id) : NULL;
+        if (!stick) { fprintf(stderr, "[dbg] no virtual controller: %s\n", SDL_GetError()); return; }
+        SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+        SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+    }
+    SDL_SetJoystickVirtualButton(stick, button, down);
+#else
+    (void)button; (void)down;
+    fprintf(stderr, "[dbg] vpad needs SDL3\n");
+#endif
+}
+
 static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     if (!g_active) return false;
 
@@ -231,7 +257,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     /* No model pointer is available on this path. Defer model operations,
      * including unknown future commands, until exclusive provider work ends. */
     if (!m && strncmp(c, "size:", 5) && strncmp(c, "click:", 6) &&
-        strncmp(c, "hover:", 6) && strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
+        strncmp(c, "hover:", 6) && strncmp(c, "vpad:", 5) && strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
         strncmp(c, "wait:", 5) && strncmp(c, "shot:", 5) && strcmp(c, "quit"))
         return false;
     g_cmd_index++;
@@ -497,6 +523,9 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         if (sscanf(c + 6, "%f,%f,%d", &x, &y, &button) >= 2 &&
             button >= SDL_BUTTON_LEFT && button <= SDL_BUTTON_X2)
             synth_click(p, x, y, button);
+    } else if (strncmp(c, "vpad:", 5) == 0) {
+        int button = -1, down = 0;
+        if (sscanf(c + 5, "%d,%d", &button, &down) == 2) virtual_pad_button(button, down != 0);
     } else if (strncmp(c, "hover:", 6) == 0) {
         float x = 0, y = 0;
         if (sscanf(c + 6, "%f,%f", &x, &y) == 2) synth_click(p, x, y, 0);
