@@ -91,11 +91,13 @@ set(_RUI_CONSOLE_ASSETS_gamecube
     "${RUI_ASSETS}/consoles/gamecube/img/pad_gamecube.png"
     "${RUI_ASSETS}/consoles/gamecube/img/GAMECUBE-PAD-NOTICE.txt")
 set(_RUI_CONSOLE_ASSETS_wii)
+# Switch hosts supply their own title artwork.
+set(_RUI_CONSOLE_ASSETS_switch)
 # Xbox hosts supply their own licensed controller photo and title artwork.
 set(_RUI_CONSOLE_ASSETS_xbox)
 # Xbox 360 hosts likewise supply their own controller photo and title artwork.
 set(_RUI_CONSOLE_ASSETS_xbox360)
-set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 3do psvita 3ds smsgg saturn dreamcast gamecube wii xbox xbox360)
+set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 3do psvita 3ds smsgg saturn dreamcast gamecube wii switch xbox xbox360)
 set(_RUI_ACCEPTED_CONSOLE_IDS ${_RUI_CONSOLE_IDS} gbc)
 
 function(_recomp_ui_resolve_console_assets OUT_VAR CONSOLE)

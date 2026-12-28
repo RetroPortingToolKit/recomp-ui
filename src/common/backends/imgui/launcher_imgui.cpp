@@ -2948,6 +2948,9 @@ static void media_help(const char* text) {
     ImGui::SameLine();ImGui::TextDisabled("(?)");
     if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",text);
 }
+static const char* system_key_name(const LauncherModel* m) {
+    return m->system_media_keys_name && *m->system_media_keys_name?m->system_media_keys_name:"common key";
+}
 static void draw_system_media_keys(LauncherModel* m,const LauncherTheme& th) {
     if(!m->system_media_keys_path || !m->system_media_keys_capacity)return;
     const bool required=m->system_media_keys_required;
@@ -2962,7 +2965,7 @@ static void draw_system_media_keys(LauncherModel* m,const LauncherTheme& th) {
     ImGui::TextWrapped("%s",*path?filename:"Not selected");
     if(*path && ImGui::IsItemHovered())ImGui::SetTooltip("%s",path);
     if(ImGui::Button(required?"Select key file...":"Select keys backup...")) {
-        PickRequest req;req.title=required?"Wii common key":"Console keys";
+        PickRequest req;req.title=required?name:"Console keys";
         for(int i=0;m->system_media_keys_patterns && i<m->num_system_media_keys_patterns;++i)
             if(m->system_media_keys_patterns[i])req.patterns.emplace_back(m->system_media_keys_patterns[i]);
         if(req.patterns.empty())req.patterns={"*.bin"};
@@ -3000,7 +3003,7 @@ static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float width
     if(ImGui::Button("Add DLC packs...",ImVec2(width,px(34))))request_dlc_picker(m);
     ImGui::EndDisabled();
     if(key_missing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Select the common key in Settings first.");
+        ImGui::SetTooltip("Select the %s in Settings first.",system_key_name(m));
     if(m->dlc_failed) {
         ImGui::TextColored(col(th.warn),"Some files could not be added");
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_status);
@@ -3039,7 +3042,7 @@ static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float wid
             ImGui::TextWrapped("%s",rui_basename(source));
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",source);
         } else ImGui::TextColored(col(verified?th.good:th.text_muted),"%s",verified?"Ready":"Not selected");
-        if(!disc && m->system_media_pending[0])media_help("Select the common key in Settings to finish importing this WAD.");
+        if(!disc && m->system_media_pending[0])media_help("Select the key file in Settings to finish this import.");
     }
     ImGui::BeginDisabled(m->setup_preparing || m->in_session || !m->prepare_disc_cb);
     const char* label=compact && m->prepare_disc_label?m->prepare_disc_label:"Import NAND backup...";
@@ -17292,7 +17295,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
                 ImGui::EndTooltip();
             } else ImGui::SetTooltip("Player %d requires a controller.", missing_player);
         } else if(m->system_media_keys_required && !m->system_media_keys_ready) {
-            ImGui::SetTooltip("Select the common key in Settings first.");
+            ImGui::SetTooltip("Select the %s in Settings first.",system_key_name(m));
         } else if (!launcher_model_rom_sources_ready(m)) {
             ImGui::SetTooltip("Select and verify every required game image on Home first.");
         } else if (char files[2048]; launcher_model_home_files_blocker(m, files, sizeof(files))) {

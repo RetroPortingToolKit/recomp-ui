@@ -1124,6 +1124,11 @@ if(BUILD_TESTING)
     add_test(NAME recomp-ui-wii-profile
         COMMAND $<TARGET_FILE:recomp-ui-wii-profile-test>)
 
+    add_executable(recomp-ui-switch-profile-test tests/switch_profile_test.c)
+    target_include_directories(recomp-ui-switch-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-switch-profile
+        COMMAND $<TARGET_FILE:recomp-ui-switch-profile-test>)
+
     # Same include-the-TU shape as the other model tests.
     add_executable(recomp-ui-snes-profile-test tests/snes_profile_test.c
         src/common/crc32.c

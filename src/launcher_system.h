@@ -40,6 +40,7 @@
 #include "consoles/nds/nds_profile.h"
 #include "consoles/gamecube/gamecube_profile.h"
 #include "consoles/wii/wii_profile.h"
+#include "consoles/switch/switch_profile.h"
 #include "consoles/3ds/3ds_profile.h"
 #include "consoles/dreamcast/dreamcast_profile.h"
 #include "consoles/xbox/xbox_profile.h"
@@ -113,6 +114,7 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_nds(name))  return &kSystemProfileNds;
     if (launcher_console_is_gamecube(name)) return &kSystemProfileGameCube;
     if (launcher_console_is_wii(name)) return &kSystemProfileWii;
+    if (launcher_console_is_switch(name)) return &kSystemProfileSwitch;
     if (launcher_console_is_3ds(name))  return &kSystemProfile3ds;
     if (launcher_console_is_cdi(name))  return &kSystemProfileCdi;
     if (launcher_console_is_3do(name))  return &kSystemProfile3do;
@@ -137,6 +139,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (launcher_console_is_saturn(gi->platform)) return &kSystemProfileSaturn;
         if (lps_streq_ci(gi->platform, "PHILIPS CD-I")) return &kSystemProfileCdi;
         if (lps_streq_ci(gi->platform, "PLAYSTATION VITA")) return &kSystemProfileVita;
+        if (lps_streq_ci(gi->platform, "NINTENDO SWITCH")) return &kSystemProfileSwitch;
         if (lps_streq_ci(gi->platform, "PSP")) return &kSystemProfilePsp;
         if (lps_streq_ci(gi->platform, "PLAYSTATION 2")) return &kSystemProfilePs2;
         if (lps_streq_ci(gi->platform, "DREAMCAST BIOS")) return &kSystemProfileDreamcastBios;

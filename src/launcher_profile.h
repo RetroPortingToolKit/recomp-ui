@@ -39,6 +39,7 @@
 #include "consoles/nds/nds_profile.h"
 #include "consoles/gamecube/gamecube_profile.h"
 #include "consoles/wii/wii_profile.h"
+#include "consoles/switch/switch_profile.h"
 #include "consoles/3ds/3ds_profile.h"
 #include "consoles/cdi/cdi_profile.h"
 #include "consoles/3do/3do_profile.h"
@@ -93,6 +94,7 @@ static inline int launcher_profile_apply(const char* name, RecompLauncherCGameIn
     if (launcher_console_is_nds(name))  { launcher_profile_apply_nds(gi);  return 1; }
     if (launcher_console_is_gamecube(name)) { launcher_profile_apply_gamecube(gi); return 1; }
     if (launcher_console_is_wii(name)) { launcher_profile_apply_wii(gi); return 1; }
+    if (launcher_console_is_switch(name)) { launcher_profile_apply_switch(gi); return 1; }
     if (launcher_console_is_3ds(name))  { launcher_profile_apply_3ds(gi);  return 1; }
     if (launcher_console_is_3do(name))  { launcher_profile_apply_3do(gi);  return 1; }
     if (launcher_console_is_dreamcast(name)) { launcher_profile_apply_dreamcast(gi); return 1; }
