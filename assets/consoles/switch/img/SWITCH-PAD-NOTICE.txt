@@ -1,0 +1,4 @@
+Controller drawing (pad_switch.png)
+An original illustration made for this project: a generic two-stick controller,
+drawn by a script, not traced or copied from a photo or a manufacturer's image.
+No marks or logos.

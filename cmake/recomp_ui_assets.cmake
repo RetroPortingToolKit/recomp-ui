@@ -96,10 +96,9 @@ set(_RUI_CONSOLE_ASSETS_wiiu
     "${RUI_ASSETS}/consoles/wiiu/img/pad_wiiu_gamepad.png"
     "${RUI_ASSETS}/consoles/wiiu/img/pad_wiiu_pro.png"
     "${RUI_ASSETS}/consoles/wiiu/img/WIIU-PAD-NOTICE.txt")
-# The controller card is without a picture until there is one of its own.
-set(_RUI_CONSOLE_ASSETS_switch)
-set(_RUI_CONSOLE_OPTIONAL_ASSETS_switch
-    "${RUI_ASSETS}/consoles/switch/img/pad_switch.png")
+set(_RUI_CONSOLE_ASSETS_switch
+    "${RUI_ASSETS}/consoles/switch/img/pad_switch.png"
+    "${RUI_ASSETS}/consoles/switch/img/SWITCH-PAD-NOTICE.txt")
 # Xbox hosts supply their own licensed controller photo and title artwork.
 set(_RUI_CONSOLE_ASSETS_xbox)
 # Xbox 360 hosts likewise supply their own controller photo and title artwork.
