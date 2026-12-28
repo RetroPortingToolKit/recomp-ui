@@ -3355,8 +3355,14 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional: what the folder button of rom_directory_entry says. With it that
      * button stands beside Browse, half the width each; NULL keeps its own line. */
     const char* rom_directory_label;
+    /* Optional: when to use Browse and the folder button, and what to look for.
+     * Each puts a "(?)" behind its button that says it while the mouse is on it
+     * or the keyboard or controller has selected it. NULL: no marker. */
+    const char* rom_browse_help;
+    const char* rom_directory_help;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_ROM_DIRECTORY_LABEL 1
+#define RECOMP_LAUNCHER_HAS_ROM_BROWSE_HELP 1
 #define RECOMP_LAUNCHER_HAS_ROM_IDENTIFY 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_HOST 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen */

@@ -108,6 +108,7 @@ bool launcher_capture_png(const char* path, int w, int h) {
 // Synthesize a click at logical window coords: warp the cursor (so backends
 // that sample SDL_GetMouseState see it) and push button events (so backends
 // that consume the event queue see it). Covers both ImGui and Clay.
+/* button 0: the pointer only moves there. */
 static void synth_click(LauncherPlatform* p, float x, float y, int button) {
     const bool hidden=(SDL_GetWindowFlags(p->window)&SDL_WINDOW_HIDDEN)!=0;
 #if defined(LNG_SDL3)
@@ -130,6 +131,7 @@ static void synth_click(LauncherPlatform* p, float x, float y, int button) {
     e.motion.x = event_x; e.motion.y = event_y;
 #endif
     SDL_PushEvent(&e);
+    if (!button) return;
 
     SDL_zero(e);
     e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -229,7 +231,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     /* No model pointer is available on this path. Defer model operations,
      * including unknown future commands, until exclusive provider work ends. */
     if (!m && strncmp(c, "size:", 5) && strncmp(c, "click:", 6) &&
-        strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
+        strncmp(c, "hover:", 6) && strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
         strncmp(c, "wait:", 5) && strncmp(c, "shot:", 5) && strcmp(c, "quit"))
         return false;
     g_cmd_index++;
@@ -305,6 +307,24 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         }
     } else if (strncmp(c, "mod-select:", 11) == 0) {
         m->mod_selected = atoi(c + 11);
+    } else if (strncmp(c, "mod-install:", 12) == 0) {
+        const int done = m->mods && m->mods->install_archive && m->mods->install_archive(m->mods->ctx, c + 12);
+        fprintf(stderr, "[dbg] mod %s\n", done ? "installed" : m->mods && m->mods->last_error ? m->mods->last_error(m->mods->ctx) : "not installed");
+    } else if (strcmp(c, "mods") == 0) {
+        RecompLauncherCModFeature feature;
+        for (int i = 0; m->mods && m->mods->feature_get && m->mods->feature_get(m->mods->ctx, i, &feature); i++)
+            fprintf(stderr, "[dbg] mod %d %s/%s %s \"%s\" %s\n", i, feature.package_id, feature.id, feature.enabled ? "on" : "off", feature.name, feature.status);
+        if (m->mod_status[0]) fprintf(stderr, "[dbg] mods: %s\n", m->mod_status);
+    } else if (strncmp(c, "mod-enable:", 11) == 0) {
+        RecompLauncherCModFeature feature;
+        if (m->mods && m->mods->feature_get && m->mods->feature_enable &&
+            m->mods->feature_get(m->mods->ctx, m->mod_selected, &feature)) {
+            RecompLauncherCModDiagnostic said;
+            if (!m->mods->feature_enable(m->mods->ctx, feature.package_id, feature.id, atoi(c + 11)))
+                fprintf(stderr, "Launcher script: mod refused: %s\n", m->mods->last_error ? m->mods->last_error(m->mods->ctx) : "");
+            for (int i = 0; m->mods->diagnostic_get && m->mods->diagnostic_get(m->mods->ctx, feature.package_id, feature.id, i, &said); i++)
+                fprintf(stderr, "[dbg] %s/%s: %s (%s)\n", feature.package_id, feature.id, said.message, said.resource);
+        }
     } else if (strncmp(c, "mod-option:", 11) == 0) {
         char option[RECOMP_LAUNCHER_MOD_ID_MAX];
         const char* value = strchr(c + 11, ':');
@@ -477,6 +497,9 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         if (sscanf(c + 6, "%f,%f,%d", &x, &y, &button) >= 2 &&
             button >= SDL_BUTTON_LEFT && button <= SDL_BUTTON_X2)
             synth_click(p, x, y, button);
+    } else if (strncmp(c, "hover:", 6) == 0) {
+        float x = 0, y = 0;
+        if (sscanf(c + 6, "%f,%f", &x, &y) == 2) synth_click(p, x, y, 0);
     } else if (strncmp(c, "key:", 4) == 0) {
         if (strcmp(c + 4, "escape") == 0) synth_key(p, SDLK_ESCAPE);
         else {

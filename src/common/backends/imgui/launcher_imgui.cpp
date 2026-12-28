@@ -47,6 +47,7 @@
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "consoles/ps2/ps2_background.hpp"
 #include "consoles/gamecube/gamecube_background.hpp"
 #include "launcher_nav.h"
@@ -1926,6 +1927,53 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
     else    dl->AddCircle(c, r, ImGui::GetColorU32(col(off)), 0, px(1.5f));
     ImGui::Dummy(ImVec2(r * 2, s)); ImGui::SameLine(0, px(8));
 }
+// True while the last item is under the mouse, or selected by keyboard or controller:
+// then a tooltip opens beside the item, as the mouse is somewhere else.
+static bool help_wanted(ImGuiHoveredFlags flags = 0) {
+    if (ImGui::IsItemHovered(flags | ImGuiHoveredFlags_NoNavOverride)) return true;  // (the mouse only)
+    if (!ImGui::IsItemFocused() || !ImGui::GetIO().NavVisible) return false;
+    const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRect(ImVec2(mn.x - px(3), mn.y - px(3)), ImVec2(mx.x + px(3), mx.y + px(3)),
+                                        imcol(g_th->focus_ring), px(g_th->radius_sm), 0, px(g_th->focus_ring_width));
+    ImGui::SetNextWindowPos(ImVec2(mx.x + px(8), mx.y + px(4)));
+    return true;
+}
+// A text that has more to say: drawn and placed as ImGui::TextColored does, but
+// the keyboard and the controller reach it too. `id` tells it from others in
+// the window; `row_h` centres it in a row of that height. True: show the tooltip.
+static const char* const kHelpMark = "(?)";
+static bool help_text(const char* id, const char* text, ImVec4 color, float row_h = 0) {
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window->SkipItems) return false;
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    const float down = row_h > 0 ? (row_h - size.y) * 0.5f : window->DC.CurrLineTextBaseOffset;
+    const ImVec2 at(window->DC.CursorPos.x, window->DC.CursorPos.y + down);
+    ImGui::ItemSize(size, 0.0f);
+    if (!ImGui::ItemAdd(ImRect(at, ImVec2(at.x + size.x, at.y + size.y)), window->GetID(id))) return false;
+    window->DrawList->AddText(at, ImGui::GetColorU32(color), text);
+    return help_wanted();
+}
+static void help_tooltip(const char* text, float wrap) {
+    ImGui::BeginTooltip();
+    if (wrap > 0) ImGui::PushTextWrapPos(wrap);
+    ImGui::TextUnformatted(text);
+    if (wrap > 0) ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+// A button and, with `help`, its marker, together `size` wide.
+static bool button_with_help(const char* label, ImVec2 size, const char* help, bool default_focus = false) {
+    const float gap = px(6);
+    if (help) size.x -= ImGui::CalcTextSize(kHelpMark).x + gap;
+    const bool pressed = ImGui::Button(label, size);
+    // (a default focus inside a card does not take: the arrow keys then start from the header)
+    if (default_focus && !help) ImGui::SetItemDefaultFocus();
+    if (default_focus && help && ImGui::IsWindowAppearing()) ImGui::FocusItem();
+    if (help) {
+        ImGui::SameLine(0, gap);
+        if (help_text(help, kHelpMark, col(g_th->text_muted), size.y)) help_tooltip(ui_text(help), px(360));
+    }
+    return pressed;
+}
 // The primary neon CTA (PLAY): glow + violet gradient + play triangle. Fully
 // custom-drawn over an InvisibleButton so it looks nothing like a stock button.
 // `arrow` draws the ▶. PLAY wants it; a primary action that is not "start the
@@ -3002,8 +3050,8 @@ static void request_system_media(LauncherModel* m, bool folder, bool backup = fa
 }
 
 static void media_help(const char* text) {
-    ImGui::SameLine();ImGui::TextDisabled("(?)");
-    if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",text);
+    ImGui::SameLine();
+    if(help_text(text,kHelpMark,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)))help_tooltip(text,0);
 }
 static void draw_system_media_keys(LauncherModel* m,const LauncherTheme& th) {
     if(!m->system_media_keys_path || !m->system_media_keys_capacity)return;
@@ -3404,11 +3452,11 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
 
 /* The row of Home where the keyboard and the gamepad start: the first file
  * that keeps PLAY off, as ImGui cannot Tab away from a disabled PLAY. -1: PLAY
- * itself, as on every Home without file rows. */
+ * itself, as on every Home without file rows, unless its Browse has a help. */
 static int home_start_row(const LauncherModel* m) {
     LngFileRow row;
     const int count = launcher_model_home_file_count(m);
-    if (count < 2) return -1;
+    if (count < (m->rom_browse_help ? 1 : 2)) return -1;
     for (int i = m->rom_sources ? 1 : 0; i < count; ++i)
         if (launcher_model_home_file_get(m, i, &row) && row.state != LNG_FILE_READY) return i;
     return -1;
@@ -3749,7 +3797,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // A host that names the folder button has it beside this one, half the width each.
     const bool beside = m->rom_directory_label && rom_directory_offered(m);
     const float browse_w = beside ? (availw - px(th.spacing_sm)) * 0.5f : availw;
-    if (ImGui::Button(change_label, ImVec2(browse_w, px(34)))) {
+    if (button_with_help(change_label, ImVec2(browse_w, px(34)), m->rom_browse_help, home_start_row(m) == 0)) {
         // Native file dialog filter comes from the active console's
         // SystemProfile.rom_filter — never a hardcoded per-system set. Every
         // shipped profile supplies one; the fallback is console-NEUTRAL (all
@@ -3769,10 +3817,9 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         else
             request_rom_picker(m, title, NULL, 0, NULL, false);
     }
-    if (home_start_row(m) == 0) ImGui::SetItemDefaultFocus();
     if (beside) {
         ImGui::SameLine(0, px(th.spacing_sm));
-        if (ImGui::Button(ui_text(m->rom_directory_label), ImVec2(browse_w, px(34)))) request_rom_directory(m);
+        if (button_with_help(ui_text(m->rom_directory_label), ImVec2(browse_w, px(34)), m->rom_directory_help)) request_rom_directory(m);
     }
 
     // No desktop file-picker service, or the one this host has just failed:
@@ -3817,7 +3864,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     }
 
     if (rom_directory_offered(m) && !m->rom_directory_label) {
-        if (ImGui::Button(ui_text("Choose extracted folder..."), ImVec2(availw, px(30))))
+        if (button_with_help(ui_text("Choose extracted folder..."), ImVec2(availw, px(30)), m->rom_directory_help))
             request_rom_directory(m);
     }
 
@@ -7315,14 +7362,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
         }
         if (!music && m->msu1_note && m->msu1_note[0]) {
             ImGui::SameLine(0, px(6));
-            ImGui::TextColored(col(th.accent), "(?)");
-            if (ImGui::IsItemHovered()) {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(px(360));
-                ImGui::TextUnformatted(m->msu1_note);
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
-            }
+            if (help_text("msu1_note", kHelpMark, col(th.accent))) help_tooltip(m->msu1_note, px(360));
         }
         if (!m->msu1_managed && m->num_msu1_packs > 0) {
             /* A NULL id or name reads as empty. An empty id can never be the
@@ -12584,7 +12624,7 @@ static void draw_lobby_room_panel(LauncherModel* m, const LauncherTheme& th,
             if (ImGui::Button("?", ImVec2(help_sz, help_sz))) {
                 /* tooltip on hover only */
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            if (help_wanted(ImGuiHoveredFlags_DelayNormal)) {
                 ImGui::BeginTooltip();
                 ImGui::PushTextWrapPos(px(360));
                 ImGui::TextUnformatted(
@@ -15856,8 +15896,7 @@ static void draw_mod_feature_option(LauncherModel* m,
     if (option.type == RECOMP_MOD_OPTION_BOOLEAN && option.description[0] &&
         !g_psx_compact_settings) {
         ImGui::SameLine();
-        ImGui::TextDisabled("(?)");
-        if (ImGui::IsItemHovered()) mod_option_tooltip(option);
+        if (help_text(option.description, kHelpMark, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled))) mod_option_tooltip(option);
     }
     if (hovered) mod_option_tooltip(option);
     /* A disabled control cannot report a change, but guard anyway so a future
@@ -16968,15 +17007,9 @@ void draw_custom_content(LauncherModel* m, const LauncherTheme& th) {
         if (entry.path[0] && ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", entry.path);
         if (entry.notice[0]) {
-            ImGui::TextColored(col(th.warn), "%s%s", entry.notice,
-                               entry.notice_tooltip[0] ? " (?)" : "");
-            if (entry.notice_tooltip[0] && ImGui::IsItemHovered()) {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-                ImGui::TextUnformatted(entry.notice_tooltip);
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
-            }
+            if (!entry.notice_tooltip[0]) ImGui::TextColored(col(th.warn), "%s", entry.notice);
+            else if (help_text("notice", (std::string(entry.notice) + " " + kHelpMark).c_str(), col(th.warn)))
+                help_tooltip(entry.notice_tooltip, ImGui::GetFontSize() * 32.0f);
         }
         if (entry.removable && content->remove_entry) {
             ImGui::BeginDisabled(busy);
@@ -17613,14 +17646,7 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
  * The wizard's disc note is the tallest block on the page and is read once,
  * on a first run; the disc rows underneath it are read every time. */
 static void setup_help_marker(const LauncherTheme& th, const char* text) {
-    ImGui::TextColored(col(th.text_muted), "(?)");
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-        ImGui::TextUnformatted(text);
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
+    if (help_text(text, kHelpMark, col(th.text_muted))) help_tooltip(text, ImGui::GetFontSize() * 32.0f);
 }
 
 /* Multi-disc media section: one row per disc of the set, inside a single
@@ -19835,7 +19861,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             m->view != LNG_VIEW_NETPLAY && m->view != LNG_VIEW_NETPLAY_MODE &&
             m->view != LNG_VIEW_NETPLAY_SIGNIN && m->view != LNG_VIEW_LOBBY &&
             !ImGui::IsAnyItemActive() &&
-            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            !ImGui::IsPopupOpen((const char*)nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
             const auto request = launch_commit.prepare_if_changed(
                 m->mods, m->in_session, launcher_model_effective_rom_path(m));
             if (request == LauncherModPreparation::Request::Failed) {

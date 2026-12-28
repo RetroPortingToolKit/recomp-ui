@@ -385,6 +385,8 @@ typedef struct {
     char prepare_selection_source[1024];
     const char* rom_directory_entry;
     const char* rom_directory_label;
+    const char* rom_browse_help;
+    const char* rom_directory_help;
     /* Host BIOS prepare (RecompLauncherCGameInfo.bios_prepare_with_progress):
      * resolves a needs_regen pick without Generate & rebuild. */
     int (*bios_prepare_with_progress_cb)(const char* bios_path,

@@ -720,6 +720,8 @@ void launcher_model_init(LauncherModel* m,
         m->prepare_with_cancel_cb = game->prepare_with_cancel;
         m->rom_directory_entry = game->rom_directory_entry;
         m->rom_directory_label = game->rom_directory_label;
+        m->rom_browse_help = game->rom_browse_help;
+        m->rom_directory_help = game->rom_directory_help;
         if (m->setup_wizard_supported || m->system_media_title) {
             m->prepare_disc_cb      = game->prepare_disc;
             m->prepare_with_progress_cb = game->prepare_with_progress;
