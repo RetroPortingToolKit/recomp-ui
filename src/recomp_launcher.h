@@ -1363,6 +1363,10 @@ typedef struct RecompLauncherCModProvider {
      * NULL/"" when it is. Borrowed until the next provider call. Appended for
      * ABI stability. */
     const char* (*install_notice)(void* ctx);
+    /* Opt-in: Cancel in the preparation of PLAY leads back to the page PLAY was
+     * pressed on, for a preparation that is not about mods. 0: to the Mods page
+     * with "Preparation canceled.", as before. Appended for ABI stability. */
+    int cancel_keeps_view;
 } RecompLauncherCModProvider;
 #define RECOMP_LAUNCHER_HAS_MOD_INSTALL_NOTICE 1
 #define RECOMP_LAUNCHER_HAS_QUICK_MODS 1

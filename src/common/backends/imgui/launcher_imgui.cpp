@@ -19618,7 +19618,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                 std::snprintf(m->mod_status, sizeof m->mod_status, "%s",
                               launch_commit.error());
                 launcher_model_launch_finish(m, false);
-                launcher_model_set_view(m, LNG_VIEW_MODS);
+                if (launch_commit.job.cancelled() && m->mods && m->mods->cancel_keeps_view) m->mod_status[0] = '\0';
+                else launcher_model_set_view(m, LNG_VIEW_MODS);
             }
             if (p->should_quit || m->action != LNG_ACTION_NONE) break;
         }
