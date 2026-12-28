@@ -497,6 +497,8 @@ void launcher_model_init(LauncherModel* m,
         m->native_save_warning = game->native_save_warning;
         m->native_save_bytes    = game->native_save_bytes;
         m->native_save_host     = game->native_save_host;
+        if (m->native_save_host && m->native_save_host->said)
+            safe_copy(m->sram_status, sizeof(m->sram_status), m->native_save_host->said);
         m->has_solar_sensor     = game->has_solar_sensor != 0;
     m->in_session           = game->in_session != 0;
     m->has_mouse_button_binds = game->has_mouse_button_binds != 0;

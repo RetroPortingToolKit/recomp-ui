@@ -2037,7 +2037,9 @@ typedef struct RecompLauncherCNativeSaveHost {
     const char* filter_description;
     int (*import_file)(void* ctx, const char* source, char* message, size_t message_size);
     int (*clear)(void* ctx, char* message, size_t message_size);
+    const char* said;                  /* the status line that the row begins with, until the player does something there; NULL: none. Appended. */
 } RecompLauncherCNativeSaveHost;
+#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_SAID 1
 
 typedef struct RecompLauncherCCardPaths {
     const RecompLauncherCCardPathSlot* slots;

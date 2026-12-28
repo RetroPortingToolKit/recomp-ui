@@ -174,6 +174,10 @@ static void card(void) {
            !strcmp(launcher_model_region_label(m), "\xE2\x80\x94") && !m->rom_detail[0] && !launcher_model_can_launch(m),
            "no game: the words of the other consoles, a dash and no reason");
     expect(!launcher_model_save_status(m)[0], "nothing is said of the save yet");
+    launcher_model_release(m);
+    save.said = "A save that was cut off was taken back.";
+    launcher_model_init(m, &settings, &game, "");
+    expect(!strcmp(launcher_model_save_status(m), save.said), "what the host has to say of it before anybody does something");
     launcher_model_import_sram(m, "from.sav");
     expect(!strcmp(launcher_model_save_status(m), why), "the whole reason");
     m->rom_present = true;
