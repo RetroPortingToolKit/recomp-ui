@@ -41,6 +41,7 @@
 #include "consoles/gamecube/gamecube_profile.h"
 #include "consoles/wii/wii_profile.h"
 #include "consoles/wiiu/wiiu_profile.h"
+#include "consoles/switch/switch_profile.h"
 #include "consoles/3ds/3ds_profile.h"
 #include "consoles/dreamcast/dreamcast_profile.h"
 #include "consoles/xbox/xbox_profile.h"
@@ -97,7 +98,8 @@ static inline const SystemProfile* launcher_system_segacd_profile(void) {
 // Consoles whose Input list names each connected controller as a device of its
 // own, by its physical identity, and whose hosts keep the bindings.
 static inline int launcher_console_selects_devices(const char* id) {
-    return launcher_console_is_wii(id) || launcher_console_is_gamecube(id) || launcher_console_is_wiiu(id);
+    return launcher_console_is_wii(id) || launcher_console_is_gamecube(id) || launcher_console_is_wiiu(id) ||
+           launcher_console_is_switch(id);
 }
 
 // Resolve a SystemProfile by its short id ("psx", "snes", ...) — same names
@@ -121,6 +123,7 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_gamecube(name)) return &kSystemProfileGameCube;
     if (launcher_console_is_wii(name)) return &kSystemProfileWii;
     if (launcher_console_is_wiiu(name)) return &kSystemProfileWiiU;
+    if (launcher_console_is_switch(name)) return &kSystemProfileSwitch;
     if (launcher_console_is_3ds(name))  return &kSystemProfile3ds;
     if (launcher_console_is_cdi(name))  return &kSystemProfileCdi;
     if (launcher_console_is_3do(name))  return &kSystemProfile3do;
@@ -174,6 +177,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform,"NINTENDO GAMECUBE")) return &kSystemProfileGameCube;
         if (lps_streq_ci(gi->platform,"NINTENDO WII")) return &kSystemProfileWii;
         if (lps_streq_ci(gi->platform,"NINTENDO WII U")) return &kSystemProfileWiiU;
+        if (lps_streq_ci(gi->platform, "NINTENDO SWITCH"))   return &kSystemProfileSwitch;
         if (lps_streq_ci(gi->platform, "NINTENDO 3DS"))      return &kSystemProfile3ds;
         if (lps_streq_ci(gi->platform, "3DO"))               return &kSystemProfile3do;
         if (lps_streq_ci(gi->platform, "MASTER SYSTEM") ||

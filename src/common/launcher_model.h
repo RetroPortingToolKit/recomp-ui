@@ -731,6 +731,9 @@ typedef struct {
     char     rom_sha256_hex[65];     // header-stripped image digests
     char     rom_crc32_hex[9];
     char     rom_identified[128];    // catalog label it matched ("" if none)
+    char     rom_headline[64];       // the host's words for the marked line ("" = ours)
+    int (*rom_identify_cb)(void* ctx, const char* path, RecompLauncherCRomIdentity* out);
+    void*    rom_identify_ctx;
     char     rom_detail[1024];       // player-facing explanation ("" if verified)
 
     // ---- multi-image disc roster (GameInfo.discs) ----
@@ -1458,6 +1461,7 @@ const char* launcher_model_native_save_path(const LauncherModel* m);
 long launcher_native_save_size(const char* path);
 void launcher_model_import_sram(LauncherModel* m, const char* src);
 void launcher_model_clear_sram(LauncherModel* m);
+void launcher_model_export_sram(LauncherModel* m, const char* destination);
 
 // ---- PSX memory-card slots (SAVE_MEMCARD only; no-op guarded by slot range) ----
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path);

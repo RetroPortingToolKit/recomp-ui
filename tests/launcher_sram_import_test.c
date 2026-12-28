@@ -36,6 +36,11 @@ static int host_import(void* ctx,const char* source,char* message,size_t size) {
 static int host_clear(void* ctx,char* message,size_t size) {
     (void)message;(void)size;assert(ctx==&host_calls);++host_calls;return !host_takes;
 }
+static int host_export(void* ctx,const char* destination,char* message,size_t size) {
+    assert(ctx==&host_calls);++host_calls;snprintf(host_source,sizeof(host_source),"%s",destination);
+    if(!host_takes)snprintf(message,size,"There is no save yet.");
+    return !host_takes;
+}
 int main(int argc,char** argv) {
     assert(argc==2);char src[1024],dst[1024],bak[1040],shorter[1024],large[1024];
     snprintf(src,sizeof(src),"%s/source.sav",argv[1]);snprintf(dst,sizeof(dst),"%s/native.sav",argv[1]);
@@ -83,6 +88,14 @@ int main(int argc,char** argv) {
     launcher_model_clear_sram(model);assert(host_calls==3 && strstr(model->sram_status,"it was kept"));
     host_takes=1;launcher_model_clear_sram(model);assert(host_calls==4 && !model->sram_status[0]);
     check_bytes(dst,131072,0x52);
-    model->sram_path=NULL;launcher_model_import_sram(model,src);launcher_model_clear_sram(model);assert(host_calls==4);
+    /* A host without Export has none; one with it writes the file itself. */
+    launcher_model_export_sram(model,src);assert(host_calls==4);
+    RecompLauncherCNativeSaveHost exporter=host;exporter.export_file=host_export;model->native_save_host=&exporter;
+    launcher_model_export_sram(model,"");assert(host_calls==4);
+    launcher_model_export_sram(model,src);
+    assert(host_calls==5 && !strcmp(host_source,src) && !strcmp(model->sram_status,"Save exported."));
+    host_takes=0;launcher_model_export_sram(model,src);
+    assert(host_calls==6 && !strcmp(model->sram_status,"There is no save yet."));check_bytes(src,131072,0xaa);
+    model->sram_path=NULL;launcher_model_import_sram(model,src);launcher_model_clear_sram(model);assert(host_calls==6);
     free(model);return 0;
 }

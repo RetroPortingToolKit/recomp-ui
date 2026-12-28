@@ -543,6 +543,8 @@ void launcher_model_init(LauncherModel* m,
         m->native_save_warning = game->native_save_warning;
         m->native_save_bytes    = game->native_save_bytes;
         m->native_save_host     = game->native_save_host;
+        m->rom_identify_cb      = game->rom_identify;
+        m->rom_identify_ctx     = game->rom_identify_ctx;
         if (m->native_save_host && m->native_save_host->said)
             safe_copy(m->sram_status, sizeof(m->sram_status), m->native_save_host->said);
         m->has_solar_sensor     = game->has_solar_sensor != 0;
@@ -1805,13 +1807,14 @@ static void lm_identify_rom(LauncherModel* m, const uint8_t* buf, size_t n) {
 }
 
 bool launcher_model_rom_has_fingerprint(const LauncherModel* m) {
-    return m && (m->has_expected_crc || m->num_known_sha256 > 0 ||
+    return m && (m->rom_identify_cb || m->has_expected_crc || m->num_known_sha256 > 0 ||
                  m->num_known_sha1 > 0 || lm_has_supported_revision(m));
 }
 
 void launcher_model_rom_headline(const LauncherModel* m, char* out, size_t cap) {
     const char* noun = (m->rom_noun && m->rom_noun[0]) ? m->rom_noun : "ROM";
     const char* fmt = m->rom_present ? "%s not recognized" : "No %s loaded";
+    if (m->rom_headline[0]) { safe_copy(out, cap, m->rom_headline); return; }
     switch (m->rom_verdict) {
     case LNG_ROM_VERIFIED:     fmt = "%s verified"; break;
     case LNG_ROM_UNCHECKED:    fmt = "%s not verified"; break;
@@ -1931,9 +1934,23 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
     m->rom_crc32_hex[0] = '\0';
     m->rom_identified[0] = '\0';
     m->rom_detail[0] = '\0';
+    m->rom_headline[0] = '\0';
     const int disc_verify = m->profile && (m->profile->verify.mode == 1 ||
         (m->profile->id && !strcmp(m->profile->id, "ps2")));
-    if (m->rom_present && !disc_verify && m->rom_read) {
+    if (m->rom_present && m->rom_identify_cb) {
+        RecompLauncherCRomIdentity said;
+        memset(&said, 0, sizeof(said));
+        const int right = m->rom_identify_cb(m->rom_identify_ctx, m->rom_full, &said);
+        said.headline[sizeof(said.headline) - 1] = said.detail[sizeof(said.detail) - 1] = '\0';
+        m->rom_verdict = right ? LNG_ROM_VERIFIED : LNG_ROM_UNRECOGNIZED;
+        safe_copy(m->rom_headline, sizeof(m->rom_headline), said.headline);
+        safe_copy(m->rom_detail, sizeof(m->rom_detail), said.detail);
+        FILE* f = lm_fopen_utf8(m->rom_full, "rb");
+        if (f) {
+            snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB", (double)lm_file_size(f) / (1024.0 * 1024.0));
+            fclose(f);
+        }
+    } else if (m->rom_present && !disc_verify && m->rom_read) {
         uint8_t* bytes = NULL;
         size_t len = 0;
         char error[sizeof(m->rom_detail)] = {0};
@@ -2198,6 +2215,11 @@ bool launcher_model_set_system_file(LauncherModel* m, const char* id,
         if (!have_status)
             safe_copy(m->system_file_error, sizeof(m->system_file_error),
                       "This system file was not accepted.");
+    }
+    if (m->rom_identify_cb && m->rom_present) {
+        char again[sizeof(m->rom_full)];
+        safe_copy(again, sizeof(again), m->rom_full);
+        launcher_model_set_rom(m, again);
     }
     run_verify(m);
     if (m->has_bios) launcher_model_refresh_bios_status(m);
@@ -6095,6 +6117,14 @@ void launcher_model_import_sram(LauncherModel* m, const char* src) {
     }
     snprintf(m->sram_status, sizeof(m->sram_status), "Imported %ld native save bytes.", length);
     fprintf(stderr, "[launcher:save-import] imported source=\"%s\" target=\"%s\" bytes=%ld\n", src, path, length);
+}
+
+void launcher_model_export_sram(LauncherModel* m, const char* destination) {
+    if (!m || !m->native_save_host || !m->native_save_host->export_file || !destination || !destination[0]) return;
+    char message[sizeof(m->sram_status)] = "";
+    const int refused = m->native_save_host->export_file(m->native_save_host->ctx, destination, message, sizeof(message));
+    message[sizeof(message) - 1] = 0;
+    safe_copy(m->sram_status, sizeof(m->sram_status), message[0] ? message : refused ? "Could not export the save." : "Save exported.");
 }
 
 void launcher_model_clear_sram(LauncherModel* m) {

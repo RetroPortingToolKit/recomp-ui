@@ -3720,9 +3720,9 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     }
 
     if (m->rom_directory_entry && m->rom_directory_entry[0] &&
-        !std::strpbrk(m->rom_directory_entry, "/\\:") &&
+        !std::strpbrk(m->rom_directory_entry, "\\:") && m->rom_directory_entry[0] != '/' &&
+        !std::strstr(m->rom_directory_entry, "..") &&
         std::strcmp(m->rom_directory_entry, ".") != 0 &&
-        std::strcmp(m->rom_directory_entry, "..") != 0 &&
         !m->in_session && !m->disc_selection_locked) {
         if (ImGui::Button(ui_text("Choose extracted folder..."), ImVec2(availw, px(30)))) {
             PickRequest request;
@@ -3738,14 +3738,18 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
                 std::error_code ec;
                 if (!fs::is_regular_file(selected, ec)) {
                     /* Retail unpackers may preserve a different filename case
-                     * on case-sensitive hosts. Inspect this folder only. */
+                     * on case-sensitive hosts. Inspect this folder only: the
+                     * picked one, also for an entry in a folder of it, whose
+                     * own folder the player may have picked. */
+                    const size_t slash = entry.find_last_of('/');
+                    const std::string leaf = slash == std::string::npos ? entry : entry.substr(slash + 1);
                     selected.clear();
                     ec.clear();
                     for (fs::directory_iterator it(directory, ec), end;
                          !ec && it != end; it.increment(ec)) {
                         const std::string name = launcher_directory_utf8_bytes(it->path().filename());
                         std::error_code type_error;
-                        if (SDL_strcasecmp(name.c_str(), entry.c_str()) != 0 ||
+                        if (SDL_strcasecmp(name.c_str(), leaf.c_str()) != 0 ||
                             !it->is_regular_file(type_error) || type_error) continue;
                         if (!selected.empty()) {
                             std::snprintf(m->setup_error, sizeof(m->setup_error),
@@ -3916,7 +3920,9 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     long sz = launcher_native_save_size(sp);
     const bool has_save = sz >= 0;
 
-    const float bw = px(84);
+    // A host with Export has three buttons, in a line of their own.
+    const bool exports = m->native_save_host && m->native_save_host->export_file;
+    const float bw = exports ? (ImGui::GetContentRegionAvail().x - px(th.spacing_sm) * 2) / 3 : px(84);
     ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(ui_text("Save"));
@@ -3926,7 +3932,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     if (has_save) {
         // Just the file name (no size annotation) — right-elided with "…" so a
         // long name never runs under the Import/Clear buttons to its right.
-        const float buttons_w = bw * 2 + px(th.spacing_sm);
+        const float buttons_w = exports ? 0.0f : bw * 2 + px(th.spacing_sm);
         const float avail = ImGui::GetContentRegionAvail().x - buttons_w - px(th.spacing_md);
         char shown[128];
         snprintf(shown, sizeof shown, "%s", base);
@@ -3944,7 +3950,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     } else {
         ImGui::TextColored(col(th.text_muted), "no save yet");
     }
-    ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw*2 - px(th.spacing_sm));
+    if (!exports) ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw*2 - px(th.spacing_sm));
     static const char* kSramPatterns[] = { "*.srm", "*.sav" };
     ImGui::BeginDisabled(!sp[0]);
     if (ImGui::Button("Import", ImVec2(bw, px(30)))) {
@@ -3963,6 +3969,21 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     }
     ImGui::SameLine(0, px(th.spacing_sm));
     ImGui::BeginDisabled(!has_save);              // nothing to clear when no save exists
+    if (exports) {
+        if (ImGui::Button(ui_text("Export"), ImVec2(bw, px(30)))) {
+            const auto* host = m->native_save_host;
+            PickRequest req;
+            req.mode = PickMode::SaveFile;
+            req.title = "Export save";
+            if (host->patterns && host->pattern_count > 0)
+                req.patterns.assign(host->patterns, host->patterns + host->pattern_count);
+            if (host->filter_description) req.description = host->filter_description;
+            if (host->export_name) req.start_path = host->export_name;
+            req.on_pick = [m](const char* path) { if (path) launcher_model_export_sram(m, path); };
+            ui_pick(m, std::move(req));
+        }
+        ImGui::SameLine(0, px(th.spacing_sm));
+    }
     if (ImGui::Button(ui_text("Clear"), ImVec2(bw, px(30))))
         launcher_model_clear_sram(m);             // backs up to .bak, then deletes
     ImGui::EndDisabled();

@@ -2030,8 +2030,20 @@ typedef struct RecompLauncherCNativeSaveHost {
     int (*import_file)(void* ctx, const char* source, char* message, size_t message_size);
     int (*clear)(void* ctx, char* message, size_t message_size);
     const char* said;                  /* the status line that the row begins with, until the player does something there; NULL: none. Appended. */
+    /* Optional, appended: adds Export to the row. Writes the save to the file the
+     * player named; 0 on success, message as above. The save is only read. */
+    int (*export_file)(void* ctx, const char* destination, char* message, size_t message_size);
+    const char* export_name;           /* the name offered first */
 } RecompLauncherCNativeSaveHost;
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_SAID 1
+#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_EXPORT 1
+
+/* What a host says of a picked game file that it identifies itself
+ * (GameInfo.rom_identify): the card's marked line and the reason below it. */
+typedef struct RecompLauncherCRomIdentity {
+    char headline[64];                 /* "" keeps the launcher's own words */
+    char detail[512];
+} RecompLauncherCRomIdentity;
 
 typedef struct RecompLauncherCCardPaths {
     const RecompLauncherCCardPathSlot* slots;
@@ -3323,7 +3335,14 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional: the host itself takes in and clears the save of the Save row.
      * See RecompLauncherCNativeSaveHost. NULL keeps the raw file copy. */
     const RecompLauncherCNativeSaveHost* native_save_host;
+    /* Optional: the host says whether the picked file is the game, for images
+     * that are too large to hash or that need another file to be read. Returns 1
+     * for the right one. Asked again after a system file was picked, since that
+     * can make the same image readable. NULL keeps the fingerprints above. */
+    int (*rom_identify)(void* ctx, const char* path, RecompLauncherCRomIdentity* out);
+    void* rom_identify_ctx;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_ROM_IDENTIFY 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_HOST 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen */
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
