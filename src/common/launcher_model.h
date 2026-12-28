@@ -1879,7 +1879,8 @@ bool launcher_model_prepare_can_cancel(const LauncherModel* m);
 bool launcher_model_prepare_cancel_requested(const LauncherModel* m);
 void launcher_model_cancel_prepare(LauncherModel* m);
 /* Validate/apply before changing a host-backed slot. Failure leaves its
- * previous configuration intact and stores the host's actionable error. */
+ * previous configuration intact and stores the host's actionable error.
+ * keyboard_kind takes the keyboard from the players. */
 bool launcher_model_set_peripheral(LauncherModel* m, int slot,
                                   const RecompLauncherCPeripheralConfig* config);
 /* Run the host's bios_prepare_with_progress for the staged BIOS (progress
