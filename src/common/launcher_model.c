@@ -301,7 +301,6 @@ static FILE* lm_fopen_utf8(const char* path, const char* mode);
 static void lm_persist_setup_sidecars(LauncherModel* m);    // fwd; called from launcher_model_finish_setup
 static void lm_persist_cart_rom(const LauncherModel* m);
 static int lm_running_exe_dir(char* out, size_t cap);
-static void lm_share_keyboard(LauncherModel* m);            // fwd; one place for the keyboard, after a player's Input changed
 
 static int lm_path_readable(const char* path) {
     if (!path || !path[0]) return 0;
@@ -465,6 +464,52 @@ static void lm_user_dir_from_config(const char* cfg, char* out, size_t cap) {
     } else if (!n || n + 1 >= cap) {
         out[0] = '\0';
     }
+}
+
+static bool slot_keyboard_returns(const LauncherModel* m) {
+    return m->profile && ((const SystemProfile*)m->profile)->keyboard_returns;
+}
+
+/* Never assign one keyboard to a guest USB device and a player together.
+ * Use the host's apply transaction so the live attachment follows the UI. */
+static bool claim_player_keyboard(LauncherModel* m) {
+    for(int i=0;m->peripherals && i<m->num_peripherals;++i) {
+        const RecompLauncherCPeripheral* p=&m->peripherals[i];
+        if(p->keyboard_kind>0 && p->config.kind==p->keyboard_kind) {
+            RecompLauncherCPeripheralConfig off={0};
+            off.read_only=1;
+            if(!launcher_model_set_peripheral(m,i,&off))return false;
+            m->peripherals[i].keyboard_waits=slot_keyboard_returns(m);
+        }
+    }
+    return true;
+}
+static bool source_uses_keyboard(int kind) {
+    return kind==1 || kind==RECOMP_LAUNCHER_SRC_BOTH;
+}
+/* Where the console's profile says so, the slot that claim_player_keyboard put
+ * at kind 0 has the keyboard again once no player and no other slot has it. */
+static void return_slot_keyboard(LauncherModel* m) {
+    if(!m->peripherals || !slot_keyboard_returns(m))return;
+    for(int p=0;p<m->player_count;++p)if(source_uses_keyboard(m->s.player_src[p]))return;
+    int waits=-1;
+    for(int i=0;i<m->num_peripherals;++i) {
+        const RecompLauncherCPeripheral* p=&m->peripherals[i];
+        if(p->keyboard_kind<=0)continue;
+        if(p->config.kind==p->keyboard_kind)return;
+        if(p->keyboard_waits && waits<0)waits=i;
+    }
+    if(waits<0)return;
+    RecompLauncherCPeripheralConfig on={0};
+    on.kind=m->peripherals[waits].keyboard_kind;on.read_only=1;
+    launcher_model_set_peripheral(m,waits,&on);
+}
+/* A legacy conflict keeps the controller, so text entry remains escapable. */
+static void keep_player_keyboard(LauncherModel* m) {
+    for(int p=0;p<m->player_count;++p)
+        if(source_uses_keyboard(m->s.player_src[p]) && !claim_player_keyboard(m))
+            launcher_model_set_source(m,p,0,0,NULL,NULL);
+    return_slot_keyboard(m);
 }
 
 void launcher_model_init(LauncherModel* m,
@@ -1335,9 +1380,9 @@ void launcher_model_init(LauncherModel* m,
             safe_copy(m->pad_binds[1][b], sizeof(m->pad_binds[1][b]), "(unbound)");
         }
     }
+    keep_player_keyboard(m);
     for (int h = 0; h < LNG_HK_COUNT; ++h)
         m->hotkeys[h][0] = '\0';
-    lm_share_keyboard(m);
 }
 
 void launcher_model_commit(const LauncherModel* m, RecompLauncherCSettings* io) {
@@ -2817,7 +2862,7 @@ void launcher_model_restore_defaults(LauncherModel* m) {
                 lm_memcard_enabled_from_host(m->s.memcard_enabled[slot]);
     lm_inspect_host_card(m, 0);
     lm_inspect_host_card(m, 1);
-    lm_share_keyboard(m);
+    if (slot_keyboard_returns(m)) keep_player_keyboard(m);
     m->defaults_modal_open = false;
 }
 
@@ -6907,9 +6952,11 @@ void launcher_model_cycle_player_src(LauncherModel* m, int player) {
                                   0, NULL, NULL);
         return;
     }
-    m->s.player_src[player] = (clampi(m->s.player_src[player], 0, 2) + 1) % 3;
+    const int next=(clampi(m->s.player_src[player], 0, 2) + 1) % 3;
+    if(source_uses_keyboard(next) && !claim_player_keyboard(m))return;
+    m->s.player_src[player]=next;
     apply_default_pad_mode_for_source(m, player);
-    lm_share_keyboard(m);
+    return_slot_keyboard(m);
 }
 
 void launcher_model_deadzone_delta(LauncherModel* m, int player, int delta) {
@@ -6932,6 +6979,7 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
         kind = 0;
     if (kind == RECOMP_LAUNCHER_SRC_BOTH && !m->combined_input_supported) kind=0;
     kind = clampi(kind, 0, RECOMP_LAUNCHER_SRC_BOTH);
+    if(source_uses_keyboard(kind) && !claim_player_keyboard(m))return;
     const int was = m->s.player_src[player];
     m->s.player_src[player] = kind;
     /* The Mouse as Input carries its pointer Type; a keyboard or a gamepad
@@ -6964,7 +7012,7 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
         m->s.player_gamepad_guid[player][0] = '\0';
     }
     apply_default_pad_mode_for_source(m, player);
-    lm_share_keyboard(m);
+    return_slot_keyboard(m);
 }
 
 // ---- PS1 Mouse + pad --------------------------------------------
@@ -7388,8 +7436,8 @@ const char* launcher_model_relay_error_text(const char* err, bool ice_mode) {
     return NULL;
 }
 
-static bool lm_apply_peripheral(LauncherModel* m, int slot,
-                                const RecompLauncherCPeripheralConfig* config) {
+bool launcher_model_set_peripheral(LauncherModel* m, int slot,
+                                  const RecompLauncherCPeripheralConfig* config) {
     if (!m || !m->peripherals || !m->peripheral_apply_cb || !config ||
         slot < 0 || slot >= m->num_peripherals) return false;
     RecompLauncherCPeripheral* p = &m->peripherals[slot];
@@ -7407,64 +7455,16 @@ static bool lm_apply_peripheral(LauncherModel* m, int slot,
         return false;
     }
     p->config = *config;
-    if (!p->reader_kind && !p->gba_kind) p->ready = 1;
-    return true;
-}
-
-/* The host's keyboard is in one place: a player's Input, or a slot at its
- * keyboard_kind. Hosts without such a slot see none of this. */
-static bool lm_slot_has_keyboard(const RecompLauncherCPeripheral* p) {
-    return p->keyboard_kind > 0 && p->config.kind == p->keyboard_kind;
-}
-
-static bool lm_player_has_keyboard(const LauncherModel* m, int player) {
-    return m->s.player_src[player] == 1 ||
-           m->s.player_src[player] == RECOMP_LAUNCHER_SRC_BOTH;
-}
-
-static void lm_take_keyboard_from_players(LauncherModel* m) {
-    for (int p = 0; p < launcher_model_visible_player_count(m); ++p) {
-        if (!lm_player_has_keyboard(m, p)) continue;
-        /* Whoever has a gamepad beside it goes on with that one. */
-        m->s.player_src[p] = m->s.player_src[p] == RECOMP_LAUNCHER_SRC_BOTH ? 2 : 0;
-        apply_default_pad_mode_for_source(m, p);
-    }
-}
-
-/* After a player's Input changed, and once when the model is filled. */
-static void lm_share_keyboard(LauncherModel* m) {
-    if (!m->peripherals || !m->peripheral_apply_cb) return;
-    bool played = false, held = false;
-    for (int p = 0; p < launcher_model_visible_player_count(m); ++p)
-        played = played || lm_player_has_keyboard(m, p);
-    for (int i = 0; i < m->num_peripherals; ++i) {
-        RecompLauncherCPeripheral* slot = &m->peripherals[i];
-        if (!lm_slot_has_keyboard(slot)) continue;
-        if (played) {
-            RecompLauncherCPeripheralConfig off = slot->config;
-            off.kind = 0;
-            if (lm_apply_peripheral(m, i, &off)) { slot->keyboard_waits = 1; continue; }
-            /* The host cannot let go of it, and says why on the slot. */
-            lm_take_keyboard_from_players(m);
-            played = false;
+    p->keyboard_waits = 0;
+    if(p->keyboard_kind>0 && config->kind==p->keyboard_kind)
+        for(int player=0;player<m->player_count;++player) {
+            if(m->s.player_src[player]==RECOMP_LAUNCHER_SRC_BOTH) {
+                m->s.player_src[player]=2; /* the gamepad beside it stays */
+                apply_default_pad_mode_for_source(m,player);
+            } else if(source_uses_keyboard(m->s.player_src[player]))
+                launcher_model_set_source(m,player,0,0,NULL,NULL);
         }
-        held = true;
-    }
-    for (int i = 0; !played && !held && i < m->num_peripherals; ++i) {
-        RecompLauncherCPeripheral* slot = &m->peripherals[i];
-        if (!slot->keyboard_waits || slot->keyboard_kind <= 0) continue;
-        RecompLauncherCPeripheralConfig back = slot->config;
-        back.kind = slot->keyboard_kind;
-        if (lm_apply_peripheral(m, i, &back)) { slot->keyboard_waits = 0; held = true; }
-    }
-}
-
-bool launcher_model_set_peripheral(LauncherModel* m, int slot,
-                                  const RecompLauncherCPeripheralConfig* config) {
-    if (!lm_apply_peripheral(m, slot, config)) return false;
-    m->peripherals[slot].keyboard_waits = 0;
-    if (lm_slot_has_keyboard(&m->peripherals[slot])) lm_take_keyboard_from_players(m);
-    lm_share_keyboard(m);
+    if (!p->reader_kind && !p->gba_kind) p->ready = 1;
     return true;
 }
 

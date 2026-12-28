@@ -71,6 +71,8 @@ static void others(void) {
            !launcher_console_selects_devices("3ds") && !launcher_console_selects_devices("psx"),
            "the consoles with such a list are the same as before");
     expect(!wii.native_save_host && !ctr.native_save_host, "saves stay as they were");
+    expect(launcher_system_by_id("wiiu")->keyboard_returns && !w->keyboard_returns && !c->keyboard_returns,
+           "a USB port has the keyboard back on this console alone");
 }
 
 /* Its own colours, and those of no other console. */
