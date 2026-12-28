@@ -79,7 +79,7 @@ int main() {
     static uint8_t known[1][32];
     recompui_sha256_compute((const uint8_t*)"abc", 3, known[0]);
     static const RecompLauncherCControllerType types[] = {
-        {1, 1u, 0, "Wii U GamePad", nullptr, nullptr, 1, 1}, {2, 1u, 0, "Wii U Pro Controller", nullptr, nullptr, 0, 0}};
+        {1, 1u, 0, "Wii U GamePad", nullptr, nullptr, 1}, {2, 1u, 0, "Wii U Pro Controller", nullptr, nullptr, 0}};
     static const char* const layouts[] = {"Side by side", "Stacked window", "Separate windows"};
 
     RecompLauncherCGameInfo game{};
@@ -173,22 +173,9 @@ int main() {
     CHECK(same(display.Min.y, audio.Min.y) && same(display.Max.y, audio.Max.y));
     CHECK(window("/disp_")->ContentSize.y <= window("/disp_")->InnerRect.GetHeight());   // and all rows are in it
 
-    // ---- the motion rows stand on the controller page of the GamePad, and of nothing else ----
-    for (int pro = 0; pro < 2; ++pro) {
-        m.s.pad_mode[0] = pro ? 2 : 1;
-        launcher_model_open_config(&m, 0);
-        text = page_text(m);
-        CHECK(has(text, "Deadzone"));
-        for (const char* part : {"Motion controls", "Sensitivity (percent)", "Needs a controller with a gyroscope.",
-                                 "100 is as far as the controller itself."})
-            CHECK(has(text, part) == (pro == 0));
-        CHECK(!has(text, "Gyro sensitivity") && ImGui::FindWindowByName("##launcher")->ScrollMax.x == 0);
-    }
-    m.s.pad_mode[0] = 1;
-
     launcher_model_release(&m);
     ImGui::DestroyContext();
     std::remove(game_file);
-    std::puts("PASS: Wii U game card, save refusal, Screen layout row, Settings cards, motion rows");
+    std::puts("PASS: Wii U game card, save refusal, Screen layout row, Settings cards");
     return 0;
 }
