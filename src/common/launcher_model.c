@@ -719,6 +719,7 @@ void launcher_model_init(LauncherModel* m,
                                game->prepare_with_cancel && !m->in_session;
         m->prepare_with_cancel_cb = game->prepare_with_cancel;
         m->rom_directory_entry = game->rom_directory_entry;
+        m->rom_directory_label = game->rom_directory_label;
         if (m->setup_wizard_supported || m->system_media_title) {
             m->prepare_disc_cb      = game->prepare_disc;
             m->prepare_with_progress_cb = game->prepare_with_progress;
@@ -1900,6 +1901,15 @@ void launcher_model_companion_cancel(LauncherModel* m) {
     m->companion[0] = '\0';  /* (an earlier image that asks too is not asked for again by a Cancel) */
 }
 
+static void lm_name_rom(LauncherModel* m, const char* path) {
+    safe_copy(m->rom_full, sizeof(m->rom_full), m->rom_present ? path : "");
+    // Display just the basename (handles both / and \ separators).
+    const char* base = m->rom_full;
+    for (const char* q = m->rom_full; *q; ++q)
+        if (*q == '/' || *q == '\\') base = q + 1;
+    safe_copy(m->rom_file, sizeof(m->rom_file), m->rom_present ? base : "(none)");
+}
+
 static void lm_adopt_rom(LauncherModel* m, const char* path) {
     if (lm_is_sbi_path(path)) {
         char mounted[sizeof(m->rom_full)] = {0};
@@ -1928,16 +1938,10 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
     const bool same_refused_file = m->disc_refused_by_setup && m->rom_present &&
                                    path && strcmp(m->rom_full, path) == 0;
     m->rom_present = path && path[0] != '\0';
-    safe_copy(m->rom_full, sizeof(m->rom_full), m->rom_present ? path : "");
     m->rom_sha1_hex[0] = '\0';
     m->rom_patch_prepared_path[0] = '\0';
     m->rom_patch_prepared_sha1[0] = '\0';
-
-    // Display just the basename (handles both / and \ separators).
-    const char* base = m->rom_full;
-    for (const char* q = m->rom_full; *q; ++q)
-        if (*q == '/' || *q == '\\') base = q + 1;
-    safe_copy(m->rom_file, sizeof(m->rom_file), m->rom_present ? base : "(none)");
+    lm_name_rom(m, path);
 
     /* Cartridge consoles: read the ROM once for size + CRC32/SHA over the
      * body (SMC header stripped) vs expected fingerprints.
@@ -1973,6 +1977,8 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
         said.companion[sizeof(said.companion) - 1] = said.companion_ask[sizeof(said.companion_ask) - 1] = '\0';
         safe_copy(m->companion, sizeof(m->companion), right ? "" : said.companion);
         safe_copy(m->companion_ask, sizeof(m->companion_ask), said.companion_ask);
+        said.path[sizeof(said.path) - 1] = '\0';
+        if (right && said.path[0]) lm_name_rom(m, said.path);
         FILE* f = lm_fopen_utf8(m->rom_full, "rb");
         if (f) {
             snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB", (double)lm_file_size(f) / (1024.0 * 1024.0));
@@ -2146,7 +2152,7 @@ static int lm_home_system_index(const LauncherModel* m, int row) {
     const int count = launcher_model_system_file_count(m);
     for (int i = 0; i < count; ++i) {
         RecompLauncherCSystemFile file;
-        if (launcher_model_system_file_get(m, i, &file) && file.required && --row == 0) return i;
+        if (launcher_model_system_file_get(m, i, &file) && file.required && !file.asked_only && --row == 0) return i;
     }
     return -1;
 }
@@ -6145,14 +6151,6 @@ void launcher_model_import_sram(LauncherModel* m, const char* src) {
     }
     snprintf(m->sram_status, sizeof(m->sram_status), "Imported %ld native save bytes.", length);
     fprintf(stderr, "[launcher:save-import] imported source=\"%s\" target=\"%s\" bytes=%ld\n", src, path, length);
-}
-
-void launcher_model_export_sram(LauncherModel* m, const char* destination) {
-    if (!m || !m->native_save_host || !m->native_save_host->export_file || !destination || !destination[0]) return;
-    char message[sizeof(m->sram_status)] = "";
-    const int refused = m->native_save_host->export_file(m->native_save_host->ctx, destination, message, sizeof(message));
-    message[sizeof(message) - 1] = 0;
-    safe_copy(m->sram_status, sizeof(m->sram_status), message[0] ? message : refused ? "Could not export the save." : "Save exported.");
 }
 
 void launcher_model_clear_sram(LauncherModel* m) {

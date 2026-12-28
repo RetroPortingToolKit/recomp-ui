@@ -355,6 +355,10 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             if (!launcher_model_pick_home_file(m, id, path + 1))
                 fprintf(stderr, "[dbg] Home file refused: %s\n", id);
         }
+    } else if (strncmp(c, "companion-file:", 15) == 0) {
+        LngFileRow row;
+        if (!launcher_model_companion_row(m, &row)) fprintf(stderr, "[dbg] Nothing is asked for\n");
+        else launcher_model_set_system_file(m, row.id, c + 15);
     } else if (strcmp(c, "companion-cancel") == 0) {
         launcher_model_companion_cancel(m);
     } else if (strcmp(c, "home-files") == 0) {
@@ -363,7 +367,8 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         char why[2048];
         LngFileRow row;
         if (launcher_model_companion_row(m, &row))
-            fprintf(stderr, "[dbg] asks for %s: %s\n", row.id, m->companion_ask);
+            fprintf(stderr, "[dbg] asks for %s: %s%s%s\n", row.id, row.state == LNG_FILE_REFUSED ? row.status : "",
+                    row.state == LNG_FILE_REFUSED ? " | " : "", m->companion_ask);
         for (int i = 0; launcher_model_home_file_get(m, i, &row); ++i)
             fprintf(stderr, "[dbg] home file %d %s %s | %s | %s | %s | [%s]\n", i, row.id,
                     states[row.state], row.headline, row.detail, row.name, row.noun);
@@ -381,10 +386,6 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             if (!m->save_import_request) fprintf(stderr, "[dbg] Save preview refused\n");
         } else launcher_model_import_sram(m, c + 12);
         if (!m->save_imports) fprintf(stderr, "[dbg] save: %s\n", m->sram_status);
-    } else if (strncmp(c, "export-save:", 12) == 0) {
-        // The Save row's Export, without its file dialog.
-        launcher_model_export_sram(m, c + 12);
-        fprintf(stderr, "[dbg] save: %s\n", m->sram_status);
     } else if (strncmp(c, "import-save-source:", 19) == 0) {
         const int source = atoi(c + 19);
         if (source >= 0 && source < launcher_model_rom_source_count(m) && !m->save_import_confirm_open)

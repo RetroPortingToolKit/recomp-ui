@@ -19,7 +19,10 @@ static int identify(void* ctx, const char* path, RecompLauncherCRomIdentity* out
     assert(ctx == &asked && path);
     if (!path[0]) { ++dropped; return 0; }
     ++asked;
-    if (!encrypted || have_key) return 1;
+    if (!encrypted || have_key) {
+        if (strstr(path, "romfs")) snprintf(out->path, sizeof(out->path), "game/exefs/main");
+        return 1;
+    }
     snprintf(out->headline, sizeof(out->headline), "Game is encrypted");
     snprintf(out->detail, sizeof(out->detail), "Provide your prod.keys, or try again with a decrypted copy.");
     snprintf(out->companion, sizeof(out->companion), "keys");
@@ -33,7 +36,7 @@ static int get(void* ctx, int index, RecompLauncherCSystemFile* out) {
     snprintf(out->id, sizeof(out->id), "keys");
     snprintf(out->label, sizeof(out->label), "key file");
     snprintf(out->noun, sizeof(out->noun), "Key File");
-    out->required = 1, out->verified = have_key;
+    out->required = 1, out->verified = have_key, out->asked_only = 1;
     if (have_key) snprintf(out->path, sizeof(out->path), "prod.keys");
     return 1;
 }
@@ -75,12 +78,17 @@ int main(void) {
     launcher_model_rom_headline(m, line, sizeof(line));
     assert(!strcmp(line, "Game verified"));
 
-    /* An encrypted one says so and brings the key file's row; the key file makes the same image right. */
+    /* One part of an extracted game stands for its main. */
+    launcher_model_set_rom(m, "game/romfs/a.bin");
+    assert(launcher_model_rom_verified(m) && !strcmp(m->rom_full, "game/exefs/main") && !strcmp(m->rom_file, "main"));
+    launcher_model_set_rom(m, "switch-game.nsp");
+
+    /* An encrypted one says so and asks for the key file, which has no row; the key file makes the same image right. */
     encrypted = 1;
     launcher_model_set_rom(m, "switch-game.nsp");
     launcher_model_rom_headline(m, line, sizeof(line));
     assert(!strcmp(line, "Game is encrypted") && strstr(m->rom_detail, "prod.keys"));
-    assert(!launcher_model_can_launch(m) && launcher_model_home_file_count(m) == 2);
+    assert(!launcher_model_can_launch(m) && launcher_model_home_file_count(m) == 1);
     /* It asks for the file at once; Cancel brings back the image chosen before. */
     LngFileRow row;
     assert(launcher_model_companion_row(m, &row) && !strcmp(row.id, "keys") && strstr(m->companion_ask, "or cancel"));
@@ -103,7 +111,7 @@ int main(void) {
     assert(launcher_model_set_system_file(m, "keys", "prod.keys") && asked > before);
     launcher_model_rom_headline(m, line, sizeof(line));
     assert(!strcmp(line, "Game verified") && !m->rom_detail[0] && launcher_model_can_launch(m));
-    assert(!launcher_model_companion_row(m, &row));
+    assert(!launcher_model_companion_row(m, &row) && launcher_model_home_file_count(m) == 1);
     free(m);
     remove("switch-game.nsp");
     return 0;

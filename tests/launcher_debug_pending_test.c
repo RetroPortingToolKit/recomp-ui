@@ -59,7 +59,6 @@ void launcher_model_import_mod_resource(LauncherModel* m, const char* pkg,
 
 void launcher_model_set_rom(LauncherModel* m, const char* path) { (void)m; (void)path; ++mutations; }
 void launcher_model_import_sram(LauncherModel* m, const char* src) { (void)m; (void)src; ++mutations; }
-void launcher_model_export_sram(LauncherModel* m, const char* destination) { (void)m; (void)destination; ++mutations; }
 void launcher_model_start_prepare_disc(LauncherModel* m, const char* path) { (void)m; (void)path; ++mutations; }
 bool launcher_model_set_peripheral(LauncherModel* m, int slot,
     const RecompLauncherCPeripheralConfig* config) {

@@ -3228,7 +3228,7 @@ static void draw_companion_prompt(LauncherModel* m, const LauncherTheme& th) {
     if (cancel || browse) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
     if (cancel) launcher_model_companion_cancel(m);
-    else if (browse) request_system_file_picker(m, row, true, false);
+    else if (browse) request_system_file_picker(m, row, false, false);
 }
 
 static void draw_save_import_confirm(LauncherModel* m) {
@@ -3486,6 +3486,64 @@ static float draw_home_files(LauncherModel* m, const LauncherTheme& th, float av
     return height;
 }
 
+/* The image of an extracted game, picked by its folder (GameInfo.rom_directory_entry). */
+static bool rom_directory_offered(const LauncherModel* m) {
+    return m->rom_directory_entry && m->rom_directory_entry[0] &&
+        !std::strpbrk(m->rom_directory_entry, "\\:") && m->rom_directory_entry[0] != '/' &&
+        !std::strstr(m->rom_directory_entry, "..") &&
+        std::strcmp(m->rom_directory_entry, ".") != 0 &&
+        !m->in_session && !m->disc_selection_locked;
+}
+static void request_rom_directory(LauncherModel* m) {
+    PickRequest request;
+    request.mode = PickMode::Folder;
+    request.title = "Select extracted game folder";
+    request.start_path = m->rom_full;
+    const std::string entry = m->rom_directory_entry;
+    request.on_pick = [m, entry](const char* folder) {
+        if (!folder || !folder[0]) return;
+        namespace fs = std::filesystem;
+        const fs::path directory = fs::u8path(folder);
+        fs::path selected = directory / fs::u8path(entry);
+        std::error_code ec;
+        if (!fs::is_regular_file(selected, ec)) {
+            /* Retail unpackers may preserve a different filename case
+             * on case-sensitive hosts. Inspect this folder only: the
+             * picked one, also for an entry in a folder of it, whose
+             * own folder the player may have picked. */
+            const size_t slash = entry.find_last_of('/');
+            const std::string leaf = slash == std::string::npos ? entry : entry.substr(slash + 1);
+            selected.clear();
+            ec.clear();
+            for (fs::directory_iterator it(directory, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                const std::string name = launcher_directory_utf8_bytes(it->path().filename());
+                std::error_code type_error;
+                if (SDL_strcasecmp(name.c_str(), leaf.c_str()) != 0 ||
+                    !it->is_regular_file(type_error) || type_error) continue;
+                if (!selected.empty()) {
+                    std::snprintf(m->setup_error, sizeof(m->setup_error),
+                        "This folder contains more than one file named %s. Select the intended file directly.", entry.c_str());
+                    return;
+                }
+                selected = it->path();
+            }
+            if (ec || selected.empty()) {
+                if (ec)
+                    std::snprintf(m->setup_error, sizeof(m->setup_error), "%s",
+                        "The extracted folder could not be read.");
+                else
+                    std::snprintf(m->setup_error, sizeof(m->setup_error),
+                        "The extracted folder does not contain %s.", entry.c_str());
+                return;
+            }
+        }
+        const std::string path = launcher_directory_utf8_bytes(selected);
+        launcher_model_set_rom(m, path.c_str());
+    };
+    ui_pick(m, std::move(request));
+}
+
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
     if (!begin_panel("game", 0, fill_h)) { end_panel(); return; }
     // No "GAME" eyebrow: the box art itself tells the user this is the game.
@@ -3688,7 +3746,10 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
                  ui_text("Browse For"), ui_text(noun));
     if (m->import_sbi_cb)
         std::strncat(change_label, " / SBI", sizeof(change_label) - std::strlen(change_label) - 1);
-    if (ImGui::Button(change_label, ImVec2(availw, px(34)))) {
+    // A host that names the folder button has it beside this one, half the width each.
+    const bool beside = m->rom_directory_label && rom_directory_offered(m);
+    const float browse_w = beside ? (availw - px(th.spacing_sm)) * 0.5f : availw;
+    if (ImGui::Button(change_label, ImVec2(browse_w, px(34)))) {
         // Native file dialog filter comes from the active console's
         // SystemProfile.rom_filter — never a hardcoded per-system set. Every
         // shipped profile supplies one; the fallback is console-NEUTRAL (all
@@ -3709,6 +3770,10 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
             request_rom_picker(m, title, NULL, 0, NULL, false);
     }
     if (home_start_row(m) == 0) ImGui::SetItemDefaultFocus();
+    if (beside) {
+        ImGui::SameLine(0, px(th.spacing_sm));
+        if (ImGui::Button(ui_text(m->rom_directory_label), ImVec2(browse_w, px(34)))) request_rom_directory(m);
+    }
 
     // No desktop file-picker service, or the one this host has just failed:
     // say so and give the in-app browser its own control, rather than leaving
@@ -3751,60 +3816,9 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         ImGui::PopTextWrapPos();
     }
 
-    if (m->rom_directory_entry && m->rom_directory_entry[0] &&
-        !std::strpbrk(m->rom_directory_entry, "\\:") && m->rom_directory_entry[0] != '/' &&
-        !std::strstr(m->rom_directory_entry, "..") &&
-        std::strcmp(m->rom_directory_entry, ".") != 0 &&
-        !m->in_session && !m->disc_selection_locked) {
-        if (ImGui::Button(ui_text("Choose extracted folder..."), ImVec2(availw, px(30)))) {
-            PickRequest request;
-            request.mode = PickMode::Folder;
-            request.title = "Select extracted game folder";
-            request.start_path = m->rom_full;
-            const std::string entry = m->rom_directory_entry;
-            request.on_pick = [m, entry](const char* folder) {
-                if (!folder || !folder[0]) return;
-                namespace fs = std::filesystem;
-                const fs::path directory = fs::u8path(folder);
-                fs::path selected = directory / fs::u8path(entry);
-                std::error_code ec;
-                if (!fs::is_regular_file(selected, ec)) {
-                    /* Retail unpackers may preserve a different filename case
-                     * on case-sensitive hosts. Inspect this folder only: the
-                     * picked one, also for an entry in a folder of it, whose
-                     * own folder the player may have picked. */
-                    const size_t slash = entry.find_last_of('/');
-                    const std::string leaf = slash == std::string::npos ? entry : entry.substr(slash + 1);
-                    selected.clear();
-                    ec.clear();
-                    for (fs::directory_iterator it(directory, ec), end;
-                         !ec && it != end; it.increment(ec)) {
-                        const std::string name = launcher_directory_utf8_bytes(it->path().filename());
-                        std::error_code type_error;
-                        if (SDL_strcasecmp(name.c_str(), leaf.c_str()) != 0 ||
-                            !it->is_regular_file(type_error) || type_error) continue;
-                        if (!selected.empty()) {
-                            std::snprintf(m->setup_error, sizeof(m->setup_error),
-                                "This folder contains more than one file named %s. Select the intended file directly.", entry.c_str());
-                            return;
-                        }
-                        selected = it->path();
-                    }
-                    if (ec || selected.empty()) {
-                        if (ec)
-                            std::snprintf(m->setup_error, sizeof(m->setup_error), "%s",
-                                "The extracted folder could not be read.");
-                        else
-                            std::snprintf(m->setup_error, sizeof(m->setup_error),
-                                "The extracted folder does not contain %s.", entry.c_str());
-                        return;
-                    }
-                }
-                const std::string path = launcher_directory_utf8_bytes(selected);
-                launcher_model_set_rom(m, path.c_str());
-            };
-            ui_pick(m, std::move(request));
-        }
+    if (rom_directory_offered(m) && !m->rom_directory_label) {
+        if (ImGui::Button(ui_text("Choose extracted folder..."), ImVec2(availw, px(30))))
+            request_rom_directory(m);
     }
 
     // Disc to boot: which image of a multi-disc set PLAY boots, in an inset of
@@ -3952,9 +3966,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     long sz = launcher_native_save_size(sp);
     const bool has_save = sz >= 0;
 
-    // A host with Export has three buttons, in a line of their own.
-    const bool exports = m->native_save_host && m->native_save_host->export_file;
-    const float bw = exports ? (ImGui::GetContentRegionAvail().x - px(th.spacing_sm) * 2) / 3 : px(84);
+    const float bw = px(84);
     ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(ui_text("Save"));
@@ -3964,7 +3976,7 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     if (has_save) {
         // Just the file name (no size annotation) — right-elided with "…" so a
         // long name never runs under the Import/Clear buttons to its right.
-        const float buttons_w = exports ? 0.0f : bw * 2 + px(th.spacing_sm);
+        const float buttons_w = bw * 2 + px(th.spacing_sm);
         const float avail = ImGui::GetContentRegionAvail().x - buttons_w - px(th.spacing_md);
         char shown[128];
         snprintf(shown, sizeof shown, "%s", base);
@@ -3982,10 +3994,11 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     } else {
         ImGui::TextColored(col(th.text_muted), "no save yet");
     }
-    if (!exports) ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw*2 - px(th.spacing_sm));
+    ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw*2 - px(th.spacing_sm));
     static const char* kSramPatterns[] = { "*.srm", "*.sav" };
     ImGui::BeginDisabled(!sp[0]);
-    if (ImGui::Button("Import", ImVec2(bw, px(30)))) {
+    const char* import_label = m->native_save_host ? m->native_save_host->import_label : nullptr;
+    if (ImGui::Button(ui_text(import_label ? import_label : "Import"), ImVec2(bw, px(30)))) {
         std::vector<std::string> patterns = {"*.srm", "*.sav"};
         const char* title = "Import SRAM save";
         const char* description = "Battery save (.srm .sav)";
@@ -4001,21 +4014,6 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     }
     ImGui::SameLine(0, px(th.spacing_sm));
     ImGui::BeginDisabled(!has_save);              // nothing to clear when no save exists
-    if (exports) {
-        if (ImGui::Button(ui_text("Export"), ImVec2(bw, px(30)))) {
-            const auto* host = m->native_save_host;
-            PickRequest req;
-            req.mode = PickMode::SaveFile;
-            req.title = "Export save";
-            if (host->patterns && host->pattern_count > 0)
-                req.patterns.assign(host->patterns, host->patterns + host->pattern_count);
-            if (host->filter_description) req.description = host->filter_description;
-            if (host->export_name) req.start_path = host->export_name;
-            req.on_pick = [m](const char* path) { if (path) launcher_model_export_sram(m, path); };
-            ui_pick(m, std::move(req));
-        }
-        ImGui::SameLine(0, px(th.spacing_sm));
-    }
     if (ImGui::Button(ui_text("Clear"), ImVec2(bw, px(30))))
         launcher_model_clear_sram(m);             // backs up to .bak, then deletes
     ImGui::EndDisabled();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Nintendo Switch launcher composition: a game image picked like a ROM, its save
-// behind the Save row, and the key file asked for only by an image that needs it.
+// behind the Save row. A key file, asked for only by an image that needs it, has no row.
 // Hosts identify the image (GameInfo.rom_identify) and read it in place.
 #ifndef RUI_CONSOLE_SWITCH_PROFILE_H
 #define RUI_CONSOLE_SWITCH_PROFILE_H
@@ -27,7 +27,7 @@ static const ButtonDef kSwitchPadButtons[] = {
 #define LNG_SWITCH_PAD_BUTTON_COUNT ((int)(sizeof(kSwitchPadButtons) / sizeof(kSwitchPadButtons[0])))
 
 static const char* const kPanelsSettingsSwitch[] = { "video", "audio", NULL };
-static const char* const kSwitchImagePatterns[] = { "*.nsp", "*.nca", "main" };
+static const char* const kSwitchImagePatterns[] = { "*.nsp", "*.nca", "main", "main.npdm", "romfs.bin" };
 
 static const SystemProfile kSystemProfileSwitch = {
     "switch", "NINTENDO SWITCH", NULL, "Game",
@@ -40,7 +40,7 @@ static const SystemProfile kSystemProfileSwitch = {
     0, // Hosts expose only the hotkeys their runtime actually consumes.
     kPanelsDashboardCommon, kPanelsSettingsSwitch, kPanelsControllerCommon,
     NULL, 0,
-    { kSwitchImagePatterns, 3, "Nintendo Switch game (.nsp .nca, or main of an extracted one)" },
+    { kSwitchImagePatterns, 5, "Nintendo Switch game" },
     NULL, 1, "",
     NULL, 0, /* home_system_files */ 1, /* rom_whole_file */ 1, /* neutral_empty_card */ 1,
 };

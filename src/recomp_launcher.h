@@ -2030,13 +2030,10 @@ typedef struct RecompLauncherCNativeSaveHost {
     int (*import_file)(void* ctx, const char* source, char* message, size_t message_size);
     int (*clear)(void* ctx, char* message, size_t message_size);
     const char* said;                  /* the status line that the row begins with, until the player does something there; NULL: none. Appended. */
-    /* Optional, appended: adds Export to the row. Writes the save to the file the
-     * player named; 0 on success, message as above. The save is only read. */
-    int (*export_file)(void* ctx, const char* destination, char* message, size_t message_size);
-    const char* export_name;           /* the name offered first */
+    const char* import_label;          /* what the row's first button says; NULL: Import. Appended. */
 } RecompLauncherCNativeSaveHost;
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_SAID 1
-#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_EXPORT 1
+#define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_LABEL 1
 
 /* What a host says of a picked game file that it identifies itself
  * (GameInfo.rom_identify): the card's marked line and the reason below it. */
@@ -2049,6 +2046,9 @@ typedef struct RecompLauncherCRomIdentity {
      * the player cancels, which brings back the file chosen before, if any. */
     char companion[64];
     char companion_ask[512];
+    /* An accepted pick that stands for another file, such as one part of an
+     * extracted game: the file to remember and to launch. "" keeps the pick. */
+    char path[1024];
 } RecompLauncherCRomIdentity;
 #define RECOMP_LAUNCHER_HAS_ROM_COMPANION 1
 
@@ -2346,6 +2346,9 @@ typedef struct RecompLauncherCSystemFile {
     /* Optional: what the Browse button calls this file, as rom_noun does for
      * the ROM ("Patch" gives "Browse For Patch"). "" => "File". Appended. */
     char noun[32];
+    /* Nonzero: the player meets this file only when a picked image asks for it
+     * (RecompLauncherCRomIdentity.companion); it has no row. Appended. */
+    int asked_only;
 } RecompLauncherCSystemFile;
 #define RECOMP_LAUNCHER_HAS_SYSTEM_FILE_NOUN 1
 typedef struct RecompLauncherCSystemFiles {
@@ -3349,7 +3352,11 @@ typedef struct RecompLauncherCGameInfo {
      * more. NULL keeps the fingerprints above. */
     int (*rom_identify)(void* ctx, const char* path, RecompLauncherCRomIdentity* out);
     void* rom_identify_ctx;
+    /* Optional: what the folder button of rom_directory_entry says. With it that
+     * button stands beside Browse, half the width each; NULL keeps its own line. */
+    const char* rom_directory_label;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_ROM_DIRECTORY_LABEL 1
 #define RECOMP_LAUNCHER_HAS_ROM_IDENTIFY 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_HOST 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_SCREENS 1 /* RecompLauncherCControllerType.second_screen */

@@ -384,6 +384,7 @@ typedef struct {
     bool prepare_selection_pending;
     char prepare_selection_source[1024];
     const char* rom_directory_entry;
+    const char* rom_directory_label;
     /* Host BIOS prepare (RecompLauncherCGameInfo.bios_prepare_with_progress):
      * resolves a needs_regen pick without Generate & rebuild. */
     int (*bios_prepare_with_progress_cb)(const char* bios_path,
@@ -1464,7 +1465,6 @@ const char* launcher_model_native_save_path(const LauncherModel* m);
 long launcher_native_save_size(const char* path);
 void launcher_model_import_sram(LauncherModel* m, const char* src);
 void launcher_model_clear_sram(LauncherModel* m);
-void launcher_model_export_sram(LauncherModel* m, const char* destination);
 // The prompt for the file a picked image needs: its row (false = nothing is asked), and Cancel.
 bool launcher_model_companion_row(const LauncherModel* m, LngFileRow* out);
 void launcher_model_companion_cancel(LauncherModel* m);
