@@ -236,6 +236,8 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
 
     if(strncmp(c,"media-key:",10)==0) {
         launcher_model_set_system_media_key_path(m,c+10);
+    } else if(strncmp(c,"media-folder:",13)==0) {
+        launcher_model_set_system_media_folder(m,c[13]?c+13:NULL);
     } else if(strncmp(c,"media-options:",14)==0) {
         if(m->system_media_advanced_set)m->system_media_advanced_set(atoi(c+14)!=0);
     } else if(strncmp(c,"dlcs:",5)==0) {

@@ -332,6 +332,8 @@ typedef struct {
     bool system_media_keys_ready;
     int (*system_media_keys_set)(const char*,char*,size_t);
     char system_media_keys_error[256];
+    const RecompLauncherCSystemMediaOptions* system_media_options;
+    char system_media_folder_error[256];
     char system_media_pending[512];
     char system_media_source[512];
     const char* system_media_source_path;
@@ -1009,6 +1011,8 @@ void launcher_model_save_import_cancel(LauncherModel* m);
 void launcher_model_import_dlc(LauncherModel* m, const char* path);
 void launcher_model_import_dlcs(LauncherModel* m,const char* const* paths,size_t count);
 bool launcher_model_set_system_media_key_path(LauncherModel* m,const char* path);
+/* NULL selects the host's default folder. */
+bool launcher_model_set_system_media_folder(LauncherModel* m,const char* path);
 
 /* Online play needs an account, but a player already in a room is never moved
  * out of it to sign in. */

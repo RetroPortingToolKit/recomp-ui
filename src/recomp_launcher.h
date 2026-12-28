@@ -1980,6 +1980,23 @@ typedef struct RecompLauncherCBiosVerify {
     int  not_needed;
 } RecompLauncherCBiosVerify;
 
+/* system_media_options: every field is optional; NULL or 0 keeps the default. */
+typedef struct RecompLauncherCSystemMediaOptions {
+    const char* pick_title;    /* file dialog for the game image */
+    const char* keys_missing;  /* why Play and Import wait, e.g. "Select your key file in Settings first." */
+    const char* keys_pending;  /* help beside a picked image that waits for its keys */
+    int show_error_text;       /* write the reason of a failed import on Home, not only in a tooltip */
+    int cancelable;            /* import through prepare_with_cancel and offer Cancel */
+    /* Where imported content is kept, shown in Settings. The host owns the path
+     * text and samples it live; folder_set gets NULL for the default folder. */
+    const char* folder_title;
+    const char* folder_note;
+    const char* folder_path;
+    const char* folder_status; /* e.g. free space; host-owned, sampled live */
+    const char* folder_image;  /* the imported image in that folder; re-verified after a change */
+    int (*folder_set)(const char* path, char* error, size_t capacity);
+} RecompLauncherCSystemMediaOptions;
+
 /* Optional progress callback for prepare_with_progress (worker thread).
  * pct is 0..1 when known; negative means indeterminate. message may be NULL. */
 typedef void (*RecompLauncherCPrepareProgressFn)(void* ctx, float pct,
@@ -3291,6 +3308,9 @@ typedef struct RecompLauncherCGameInfo {
      * until the player sets one, saved in config.ini [PadMap] and read back
      * with recomp_pad_hotkeys_load(). */
     const char* const* pad_hotkey_actions;
+    /* Optional wording and controls for system media that is not a Wii image.
+     * NULL keeps the existing media rows, texts and behaviour exactly. */
+    const struct RecompLauncherCSystemMediaOptions* system_media_options;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_COMBINED_INPUT 1
 #define RECOMP_LAUNCHER_HAS_VOLUME_MAX 1

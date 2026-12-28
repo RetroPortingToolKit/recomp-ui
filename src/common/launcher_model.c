@@ -656,6 +656,7 @@ void launcher_model_init(LauncherModel* m,
         m->system_media_keys_required = game->system_media_keys_required != 0;
         m->system_media_keys_ready = game->system_media_keys_ready != 0;
         m->system_media_keys_set = game->system_media_keys_set;
+        m->system_media_options = game->system_media_options;
         m->system_media_advanced = game->system_media_advanced;
         m->system_media_advanced_set = game->system_media_advanced_set;
         m->system_media_source_path = game->system_media_source_path;
@@ -4539,6 +4540,7 @@ typedef struct {
     int  kind;          /* PREP_JOB_* */
     int  result;        /* 0 fail, 1 ok */
     int  selection;     /* original-media pick: publish only on success */
+    int  cancelable;    /* a system-media import the host lets the player stop */
     int  cancel_requested; /* protected by g_prep_lock */
     int  import_queued; /* UI-thread only: start after provider reads finish */
     PrepDlcItem* dlc_items;
@@ -4592,7 +4594,7 @@ static int prep_report_cb(void* ctx, float pct, const char* message) {
 
 bool launcher_model_prepare_can_cancel(const LauncherModel* m) {
     return m && m->setup_preparing && g_prep_job.m == m &&
-           g_prep_job.selection && m->prepare_with_cancel_cb;
+           (g_prep_job.selection || g_prep_job.cancelable) && m->prepare_with_cancel_cb;
 }
 
 bool launcher_model_prepare_cancel_requested(const LauncherModel* m) {
@@ -4716,7 +4718,7 @@ static void* prep_thread_main(void* arg) {
         } else {
             safe_copy(j->err, sizeof(j->err), "No FMV timing optimize callback.");
         }
-    } else if (j->selection && j->m && j->m->prepare_with_cancel_cb) {
+    } else if ((j->selection || j->cancelable) && j->m && j->m->prepare_with_cancel_cb) {
         j->result = j->m->prepare_with_cancel_cb(
                         j->source, j->out_path, sizeof(j->out_path),
                         j->err, sizeof(j->err), prep_report_cb, j) ? 1 : 0;
@@ -4899,6 +4901,8 @@ void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path
     g_prep_job.m = m;
     g_prep_job.kind = PREP_JOB_PREPARE;
     g_prep_job.selection = m->prepare_on_select;
+    g_prep_job.cancelable = m->system_media_title && m->system_media_options &&
+                            m->system_media_options->cancelable;
     g_prep_job.progress_pct = -1.0f;
     safe_copy(g_prep_job.source, sizeof(g_prep_job.source), source_path);
     m->setup_preparing = true;
@@ -5175,6 +5179,11 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
         return;
     }
 
+    if (!result && cancelled) {
+        safe_copy(m->setup_status, sizeof(m->setup_status), "Import canceled.");
+        m->setup_error[0] = '\0';
+        return;
+    }
     if (result && out_path[0]) {
         if(m->system_media_imported) {
             m->system_media_imported(out_path);
@@ -7375,6 +7384,17 @@ bool launcher_model_set_peripheral(LauncherModel* m, int slot,
             if(source_uses_keyboard(m->s.player_src[player]))
                 launcher_model_set_source(m,player,0,0,NULL,NULL);
     if (!p->reader_kind && !p->gba_kind) p->ready = 1;
+    return true;
+}
+
+bool launcher_model_set_system_media_folder(LauncherModel* m,const char* path) {
+    const RecompLauncherCSystemMediaOptions* o=m?m->system_media_options:NULL;
+    if(!o || !o->folder_set || m->setup_preparing || m->in_session)return false;
+    m->system_media_folder_error[0]=0;
+    if(!o->folder_set(path,m->system_media_folder_error,sizeof m->system_media_folder_error))return false;
+    m->setup_error[0]=m->setup_status[0]=0;
+    safe_copy(m->system_media_source,sizeof m->system_media_source,m->system_media_source_path);
+    if(o->folder_image)launcher_model_set_rom(m,o->folder_image);
     return true;
 }
 
