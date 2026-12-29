@@ -79,7 +79,9 @@ set(_RUI_CONSOLE_ASSETS_ps2
     "${RUI_ASSETS}/consoles/ps2/img/pad_ps2.png")
 set(_RUI_CONSOLE_ASSETS_3do "")
 set(_RUI_CONSOLE_ASSETS_psvita "")
-set(_RUI_CONSOLE_ASSETS_3ds "")
+set(_RUI_CONSOLE_ASSETS_3ds
+    "${RUI_ASSETS}/consoles/3ds/img/pad_3ds.png"
+    "${RUI_ASSETS}/consoles/3ds/img/brand_3ds.png")
 set(_RUI_CONSOLE_ASSETS_smsgg "")
 set(_RUI_CONSOLE_ASSETS_psp)
 set(_RUI_CONSOLE_OPTIONAL_ASSETS_psp

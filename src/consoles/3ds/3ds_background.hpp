@@ -30,31 +30,4 @@ inline void background(ImDrawList* dl, ImVec2 p, ImVec2 size, double time,
     }
     dl->PopClipRect();
 }
-
-// An open clamshell with a wide upper screen and a smaller touch display.
-inline void badge(ImDrawList* dl, ImVec2 p, float scale) {
-    const auto at = [&](float x, float y) { return ImVec2(p.x + scale*x, p.y + scale*y); };
-    const ImU32 shell = IM_COL32(239,248,252,255);
-    const ImU32 dark = IM_COL32(20,36,50,255);
-    const ImU32 red = IM_COL32(249,55,79,255);
-    dl->AddRectFilled(at(0,0),at(44,21),shell,4*scale);
-    dl->AddRectFilled(at(5,3),at(39,19),dark,2*scale);
-    dl->AddRectFilled(at(0,22),at(44,40),shell,4*scale);
-    dl->AddRectFilled(at(10,24),at(34,38),dark,scale);
-    dl->AddCircleFilled(at(5,28),3*scale,dark);
-    dl->AddRectFilled(at(2,34),at(8,36),dark);
-    dl->AddRectFilled(at(4,32),at(6,38),dark);
-    dl->AddCircleFilled(at(39,27),1.4f*scale,dark);
-    dl->AddCircleFilled(at(36,30),1.4f*scale,dark);
-    dl->AddCircleFilled(at(42,30),1.4f*scale,red);
-    dl->AddCircleFilled(at(39,33),1.4f*scale,dark);
-    dl->AddRectFilled(at(13,26),at(31,36),IM_COL32(53,204,228,255),scale);
-    const float height = 15 * scale;
-    const float width = ImGui::GetFont()->CalcTextSizeA(height,10000,0,"3DS").x;
-    ImVec2 pen = at(22,3);
-    pen.x -= width * .5f;
-    dl->AddText(ImGui::GetFont(),height,pen,red,"3");
-    pen.x += ImGui::GetFont()->CalcTextSizeA(height,10000,0,"3").x;
-    dl->AddText(ImGui::GetFont(),height,pen,shell,"DS");
-}
 } // namespace handheld3ds

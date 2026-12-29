@@ -14,16 +14,16 @@ static const ButtonDef k3dsPadButtons[] = {
 static const char* const k3dsSettingsPanels[] = {"video","audio",NULL};
 static const char* const k3dsRomPatterns[] = {"*.3ds","*.cci"};
 
-/* The shared renderer draws the handheld badge. Enhancements,
+/* Use the shared controller and header artwork slots. Enhancements,
  * firmware import and touch layouts are host-owned capabilities. */
 static const SystemProfile kSystemProfile3ds = {
     "3ds", "NINTENDO 3DS", "3ds", "Cartridge",
-    {k3dsPadButtons,16,"",NULL,NULL,1,0,0,NULL,0,0},
+    {k3dsPadButtons,16,"pad_3ds.png",NULL,NULL,1,0,0,NULL,0,0},
     {SAVE_NONE,0,NULL},
     {1,1,0,0, 0,0,0,0,0,0,0,0,0,0,0,0},
     {0,NULL}, 0,
     kPanelsDashboardCommon,k3dsSettingsPanels,kPanelsControllerCommon,
-    NULL,0,{k3dsRomPatterns,2,"Nintendo 3DS cartridge (.3ds .cci)"},NULL,1,"",
+    NULL,0,{k3dsRomPatterns,2,"Nintendo 3DS cartridge (.3ds .cci)"},NULL,1,"brand_3ds.png",
     NULL,0,0,/* rom_whole_file */1
 };
 static inline int launcher_console_is_3ds(const char* name) {

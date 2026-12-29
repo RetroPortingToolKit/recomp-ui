@@ -18639,16 +18639,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     // console that ships its OWN (typically wide) wordmark (SystemProfile.brand
     // — the NES pill, the Genesis logo) draws it larger, sized to a target
     // HEIGHT with proportional width so the logo reads clearly.
-    if (m->profile && m->profile->id && !strcmp(m->profile->id, "3ds")) {
-        const float line = ImGui::GetTextLineHeight();
-        float block = line*2.55f + ImGui::GetStyle().ItemSpacing.y;
-        if (recomp_launcher_get_game_version()[0]) block += line + ImGui::GetStyle().ItemSpacing.y;
-        ImGui::SetCursorPosY(hdr_top + (block-px(40))*0.5f);
-        handheld3ds::badge(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), px(1.f));
-        ImGui::Dummy(ImVec2(px(44),px(40)));
-        ImGui::SameLine(0,px(12));
-        ImGui::SetCursorPosY(hdr_top);
-    } else if (is_ps2_host(m)) {
+    if (is_ps2_host(m)) {
         const float line_h=ImGui::GetTextLineHeight();
         const float block_h=line_h*1.55f+ImGui::GetStyle().ItemSpacing.y+line_h;
         ImGui::SetCursorPosY(hdr_top+(block_h-px(34.0f))*0.5f);
