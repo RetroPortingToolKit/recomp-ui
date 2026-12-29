@@ -178,6 +178,7 @@ static void draw_psx_presets(LauncherModel* m) {
 static const char* psx_option_group(const char* id) {
     if (!strncmp(id,"audio.",6)) return "Audio";
     if (!strncmp(id,"controller.",11)) return "Input";
+    if (!strcmp(id,"video.internal_resolution")) return "Picture";
     if (!strcmp(id,"video.geometry_correction") || !strcmp(id,"video.perspective_texturing")) return "Picture";
     if (!strncmp(id,"video.pgxp_",11)) return "Display";
     if (!strcmp(id,"video.fast_boot") || !strcmp(id,"video.bios_hle") ||
