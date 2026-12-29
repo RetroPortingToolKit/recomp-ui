@@ -384,6 +384,9 @@ typedef struct {
     bool prepare_selection_pending;
     char prepare_selection_source[1024];
     const char* rom_directory_entry;
+    const char* rom_directory_label;
+    const char* rom_browse_help;
+    const char* rom_directory_help;
     /* Host BIOS prepare (RecompLauncherCGameInfo.bios_prepare_with_progress):
      * resolves a needs_regen pick without Generate & rebuild. */
     int (*bios_prepare_with_progress_cb)(const char* bios_path,
@@ -731,6 +734,12 @@ typedef struct {
     char     rom_sha256_hex[65];     // header-stripped image digests
     char     rom_crc32_hex[9];
     char     rom_identified[128];    // catalog label it matched ("" if none)
+    char     rom_headline[64];       // the host's words for the marked line ("" = ours)
+    int (*rom_identify_cb)(void* ctx, const char* path, RecompLauncherCRomIdentity* out);
+    void*    rom_identify_ctx;
+    char     companion[64];          // the system file asked for with the picked image ("" = nothing asked)
+    char     companion_ask[512];
+    char     companion_before[1024]; // the image that Cancel brings back ("" = none)
     char     rom_detail[1024];       // player-facing explanation ("" if verified)
 
     // ---- multi-image disc roster (GameInfo.discs) ----
@@ -1458,6 +1467,9 @@ const char* launcher_model_native_save_path(const LauncherModel* m);
 long launcher_native_save_size(const char* path);
 void launcher_model_import_sram(LauncherModel* m, const char* src);
 void launcher_model_clear_sram(LauncherModel* m);
+// The prompt for the file a picked image needs: its row (false = nothing is asked), and Cancel.
+bool launcher_model_companion_row(const LauncherModel* m, LngFileRow* out);
+void launcher_model_companion_cancel(LauncherModel* m);
 
 // ---- PSX memory-card slots (SAVE_MEMCARD only; no-op guarded by slot range) ----
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path);

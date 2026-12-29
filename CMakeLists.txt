@@ -1145,6 +1145,13 @@ if(BUILD_TESTING)
     add_test(NAME recomp-ui-wiiu-profile
         COMMAND $<TARGET_FILE:recomp-ui-wiiu-profile-test>)
 
+    add_executable(recomp-ui-switch-profile-test tests/switch_profile_test.c
+        src/common/launcher_model.c src/common/crc32.c src/common/sha1.c
+        src/common/sha256.c src/common/ips_patch.c src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-switch-profile-test PRIVATE src src/common src/consoles/psx)
+    add_test(NAME recomp-ui-switch-profile COMMAND recomp-ui-switch-profile-test
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
     # Same include-the-TU shape as the other model tests.
     add_executable(recomp-ui-snes-profile-test tests/snes_profile_test.c
         src/common/crc32.c

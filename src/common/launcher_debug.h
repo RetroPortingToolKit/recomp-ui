@@ -17,6 +17,8 @@
 //   home-file:ID|PATH                      a pick with Home's own Browse button of file ID
 //                                          ("rom" or a required system file), no OS dialog
 //   home-files                            report Home's file rows and why Play is off (stderr)
+//   companion-file:PATH                   the pick in that prompt, without its file dialog
+//   companion-cancel                      Cancel in the prompt for a file the picked image needs
 //   wait-ready                            wait for an owned preparation job
 //   play                                  press PLAY through its normal launch gate
 //   import-save:PATH                      preview selected game's native save (legacy: import SRAM)
@@ -41,6 +43,10 @@
 //   dlc:PATH                             import a prefilled optional DLC pack
 //   size:WxH                             resize the window (tests live reflow)
 //   click:X,Y[,BUTTON]                   synthetic SDL click (default left)
+//   hover:X,Y                            moves the pointer there
+//   vpad:BUTTON,0|1                      a virtual controller's button, up or down (SDL3)
+//   mod-install:PATH, mods                a package from a file; prints the features
+//   mod-enable:0|1                       the feature that mod-select:N chose
 //   key:escape                           synthetic key press
 //   capassist:ACTION,PAD                 capture named host shortcut (PAD=0/1)
 //   padbutton:BUTTON                     synthetic gamepad button press

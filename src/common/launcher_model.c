@@ -543,6 +543,8 @@ void launcher_model_init(LauncherModel* m,
         m->native_save_warning = game->native_save_warning;
         m->native_save_bytes    = game->native_save_bytes;
         m->native_save_host     = game->native_save_host;
+        m->rom_identify_cb      = game->rom_identify;
+        m->rom_identify_ctx     = game->rom_identify_ctx;
         if (m->native_save_host && m->native_save_host->said)
             safe_copy(m->sram_status, sizeof(m->sram_status), m->native_save_host->said);
         m->has_solar_sensor     = game->has_solar_sensor != 0;
@@ -717,6 +719,9 @@ void launcher_model_init(LauncherModel* m,
                                game->prepare_with_cancel && !m->in_session;
         m->prepare_with_cancel_cb = game->prepare_with_cancel;
         m->rom_directory_entry = game->rom_directory_entry;
+        m->rom_directory_label = game->rom_directory_label;
+        m->rom_browse_help = game->rom_browse_help;
+        m->rom_directory_help = game->rom_directory_help;
         if (m->setup_wizard_supported || m->system_media_title) {
             m->prepare_disc_cb      = game->prepare_disc;
             m->prepare_with_progress_cb = game->prepare_with_progress;
@@ -1805,13 +1810,14 @@ static void lm_identify_rom(LauncherModel* m, const uint8_t* buf, size_t n) {
 }
 
 bool launcher_model_rom_has_fingerprint(const LauncherModel* m) {
-    return m && (m->has_expected_crc || m->num_known_sha256 > 0 ||
+    return m && (m->rom_identify_cb || m->has_expected_crc || m->num_known_sha256 > 0 ||
                  m->num_known_sha1 > 0 || lm_has_supported_revision(m));
 }
 
 void launcher_model_rom_headline(const LauncherModel* m, char* out, size_t cap) {
     const char* noun = (m->rom_noun && m->rom_noun[0]) ? m->rom_noun : "ROM";
     const char* fmt = m->rom_present ? "%s not recognized" : "No %s loaded";
+    if (m->rom_headline[0]) { safe_copy(out, cap, m->rom_headline); return; }
     switch (m->rom_verdict) {
     case LNG_ROM_VERIFIED:     fmt = "%s verified"; break;
     case LNG_ROM_UNCHECKED:    fmt = "%s not verified"; break;
@@ -1875,7 +1881,35 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
         return;
     }
     m->prepare_selection_pending = false;
+    if (m->rom_identify_cb && !m->companion[0])
+        safe_copy(m->companion_before, sizeof(m->companion_before), launcher_model_rom_verified(m) ? m->rom_full : "");
     lm_adopt_rom(m, path);
+}
+
+bool launcher_model_companion_row(const LauncherModel* m, LngFileRow* out) {
+    if (!m || !m->companion[0]) return false;
+    const int count = launcher_model_system_file_count(m);
+    for (int i = 0; i < count; ++i)
+        if (launcher_model_system_file_row(m, i, out) && !strcmp(out->id, m->companion)) return true;
+    return false;
+}
+
+void launcher_model_companion_cancel(LauncherModel* m) {
+    if (!m || !m->companion[0]) return;
+    char before[sizeof(m->companion_before)];
+    safe_copy(before, sizeof(before), m->companion_before);
+    m->companion[0] = '\0';
+    lm_adopt_rom(m, before);
+    m->companion[0] = '\0';  /* (an earlier image that asks too is not asked for again by a Cancel) */
+}
+
+static void lm_name_rom(LauncherModel* m, const char* path) {
+    safe_copy(m->rom_full, sizeof(m->rom_full), m->rom_present ? path : "");
+    // Display just the basename (handles both / and \ separators).
+    const char* base = m->rom_full;
+    for (const char* q = m->rom_full; *q; ++q)
+        if (*q == '/' || *q == '\\') base = q + 1;
+    safe_copy(m->rom_file, sizeof(m->rom_file), m->rom_present ? base : "(none)");
 }
 
 static void lm_adopt_rom(LauncherModel* m, const char* path) {
@@ -1906,16 +1940,10 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
     const bool same_refused_file = m->disc_refused_by_setup && m->rom_present &&
                                    path && strcmp(m->rom_full, path) == 0;
     m->rom_present = path && path[0] != '\0';
-    safe_copy(m->rom_full, sizeof(m->rom_full), m->rom_present ? path : "");
+    lm_name_rom(m, path);
     m->rom_sha1_hex[0] = '\0';
     m->rom_patch_prepared_path[0] = '\0';
     m->rom_patch_prepared_sha1[0] = '\0';
-
-    // Display just the basename (handles both / and \ separators).
-    const char* base = m->rom_full;
-    for (const char* q = m->rom_full; *q; ++q)
-        if (*q == '/' || *q == '\\') base = q + 1;
-    safe_copy(m->rom_file, sizeof(m->rom_file), m->rom_present ? base : "(none)");
 
     /* Cartridge consoles: read the ROM once for size + CRC32/SHA over the
      * body (SMC header stripped) vs expected fingerprints.
@@ -1931,9 +1959,34 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
     m->rom_crc32_hex[0] = '\0';
     m->rom_identified[0] = '\0';
     m->rom_detail[0] = '\0';
+    m->rom_headline[0] = '\0';
     const int disc_verify = m->profile && (m->profile->verify.mode == 1 ||
         (m->profile->id && !strcmp(m->profile->id, "ps2")));
-    if (m->rom_present && !disc_verify && m->rom_read) {
+    if (!m->rom_present && m->rom_identify_cb) {
+        RecompLauncherCRomIdentity none;
+        memset(&none, 0, sizeof(none));
+        m->companion[0] = '\0';
+        m->rom_identify_cb(m->rom_identify_ctx, "", &none);
+    }
+    if (m->rom_present && m->rom_identify_cb) {
+        RecompLauncherCRomIdentity said;
+        memset(&said, 0, sizeof(said));
+        const int right = m->rom_identify_cb(m->rom_identify_ctx, m->rom_full, &said);
+        said.headline[sizeof(said.headline) - 1] = said.detail[sizeof(said.detail) - 1] = '\0';
+        m->rom_verdict = right ? LNG_ROM_VERIFIED : LNG_ROM_UNRECOGNIZED;
+        safe_copy(m->rom_headline, sizeof(m->rom_headline), said.headline);
+        safe_copy(m->rom_detail, sizeof(m->rom_detail), said.detail);
+        said.companion[sizeof(said.companion) - 1] = said.companion_ask[sizeof(said.companion_ask) - 1] = '\0';
+        safe_copy(m->companion, sizeof(m->companion), right ? "" : said.companion);
+        safe_copy(m->companion_ask, sizeof(m->companion_ask), said.companion_ask);
+        said.path[sizeof(said.path) - 1] = '\0';
+        if (right && said.path[0]) lm_name_rom(m, said.path);
+        FILE* f = lm_fopen_utf8(m->rom_full, "rb");
+        if (f) {
+            snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB", (double)lm_file_size(f) / (1024.0 * 1024.0));
+            fclose(f);
+        }
+    } else if (m->rom_present && !disc_verify && m->rom_read) {
         uint8_t* bytes = NULL;
         size_t len = 0;
         char error[sizeof(m->rom_detail)] = {0};
@@ -2101,7 +2154,7 @@ static int lm_home_system_index(const LauncherModel* m, int row) {
     const int count = launcher_model_system_file_count(m);
     for (int i = 0; i < count; ++i) {
         RecompLauncherCSystemFile file;
-        if (launcher_model_system_file_get(m, i, &file) && file.required && --row == 0) return i;
+        if (launcher_model_system_file_get(m, i, &file) && file.required && !file.asked_only && --row == 0) return i;
     }
     return -1;
 }
@@ -2198,6 +2251,11 @@ bool launcher_model_set_system_file(LauncherModel* m, const char* id,
         if (!have_status)
             safe_copy(m->system_file_error, sizeof(m->system_file_error),
                       "This system file was not accepted.");
+    }
+    if (m->rom_identify_cb && m->rom_present) {
+        char again[sizeof(m->rom_full)];
+        safe_copy(again, sizeof(again), m->rom_full);
+        launcher_model_set_rom(m, again);
     }
     run_verify(m);
     if (m->has_bios) launcher_model_refresh_bios_status(m);

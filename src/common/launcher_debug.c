@@ -108,6 +108,7 @@ bool launcher_capture_png(const char* path, int w, int h) {
 // Synthesize a click at logical window coords: warp the cursor (so backends
 // that sample SDL_GetMouseState see it) and push button events (so backends
 // that consume the event queue see it). Covers both ImGui and Clay.
+/* button 0: the pointer only moves there. */
 static void synth_click(LauncherPlatform* p, float x, float y, int button) {
     const bool hidden=(SDL_GetWindowFlags(p->window)&SDL_WINDOW_HIDDEN)!=0;
 #if defined(LNG_SDL3)
@@ -130,6 +131,7 @@ static void synth_click(LauncherPlatform* p, float x, float y, int button) {
     e.motion.x = event_x; e.motion.y = event_y;
 #endif
     SDL_PushEvent(&e);
+    if (!button) return;
 
     SDL_zero(e);
     e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -202,6 +204,32 @@ static void synth_pad_axis(int axis, int value) {
     LNG_EVGAXISVAL(e) = (Sint16)value; SDL_PushEvent(&e);
 }
 
+/* A button of a virtual controller, attached at its first use: SDL and the UI's
+ * navigation read its state as they read a real one's. */
+static void virtual_pad_button(int button, bool down) {
+#if defined(LNG_SDL3)
+    static SDL_Joystick* stick;
+    if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT) return;
+    if (!stick) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.vendor_id = 0x1209; desc.product_id = 0x7e57;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT; desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Launcher script pad";
+        const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        stick = id ? SDL_OpenJoystick(id) : NULL;
+        if (!stick) { fprintf(stderr, "[dbg] no virtual controller: %s\n", SDL_GetError()); return; }
+        SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+        SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+    }
+    SDL_SetJoystickVirtualButton(stick, button, down);
+#else
+    (void)button; (void)down;
+    fprintf(stderr, "[dbg] vpad needs SDL3\n");
+#endif
+}
+
 static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     if (!g_active) return false;
 
@@ -229,7 +257,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     /* No model pointer is available on this path. Defer model operations,
      * including unknown future commands, until exclusive provider work ends. */
     if (!m && strncmp(c, "size:", 5) && strncmp(c, "click:", 6) &&
-        strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
+        strncmp(c, "hover:", 6) && strncmp(c, "vpad:", 5) && strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
         strncmp(c, "wait:", 5) && strncmp(c, "shot:", 5) && strcmp(c, "quit"))
         return false;
     g_cmd_index++;
@@ -305,6 +333,24 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         }
     } else if (strncmp(c, "mod-select:", 11) == 0) {
         m->mod_selected = atoi(c + 11);
+    } else if (strncmp(c, "mod-install:", 12) == 0) {
+        const int done = m->mods && m->mods->install_archive && m->mods->install_archive(m->mods->ctx, c + 12);
+        fprintf(stderr, "[dbg] mod %s\n", done ? "installed" : m->mods && m->mods->last_error ? m->mods->last_error(m->mods->ctx) : "not installed");
+    } else if (strcmp(c, "mods") == 0) {
+        RecompLauncherCModFeature feature;
+        for (int i = 0; m->mods && m->mods->feature_get && m->mods->feature_get(m->mods->ctx, i, &feature); i++)
+            fprintf(stderr, "[dbg] mod %d %s/%s %s \"%s\" %s\n", i, feature.package_id, feature.id, feature.enabled ? "on" : "off", feature.name, feature.status);
+        if (m->mod_status[0]) fprintf(stderr, "[dbg] mods: %s\n", m->mod_status);
+    } else if (strncmp(c, "mod-enable:", 11) == 0) {
+        RecompLauncherCModFeature feature;
+        if (m->mods && m->mods->feature_get && m->mods->feature_enable &&
+            m->mods->feature_get(m->mods->ctx, m->mod_selected, &feature)) {
+            RecompLauncherCModDiagnostic said;
+            if (!m->mods->feature_enable(m->mods->ctx, feature.package_id, feature.id, atoi(c + 11)))
+                fprintf(stderr, "Launcher script: mod refused: %s\n", m->mods->last_error ? m->mods->last_error(m->mods->ctx) : "");
+            for (int i = 0; m->mods->diagnostic_get && m->mods->diagnostic_get(m->mods->ctx, feature.package_id, feature.id, i, &said); i++)
+                fprintf(stderr, "[dbg] %s/%s: %s (%s)\n", feature.package_id, feature.id, said.message, said.resource);
+        }
     } else if (strncmp(c, "mod-option:", 11) == 0) {
         char option[RECOMP_LAUNCHER_MOD_ID_MAX];
         const char* value = strchr(c + 11, ':');
@@ -355,11 +401,20 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             if (!launcher_model_pick_home_file(m, id, path + 1))
                 fprintf(stderr, "[dbg] Home file refused: %s\n", id);
         }
+    } else if (strncmp(c, "companion-file:", 15) == 0) {
+        LngFileRow row;
+        if (!launcher_model_companion_row(m, &row)) fprintf(stderr, "[dbg] Nothing is asked for\n");
+        else launcher_model_set_system_file(m, row.id, c + 15);
+    } else if (strcmp(c, "companion-cancel") == 0) {
+        launcher_model_companion_cancel(m);
     } else if (strcmp(c, "home-files") == 0) {
         /* What Home shows for each file, and why Play is off. */
         static const char* const states[] = { "missing", "refused", "verified" };
         char why[2048];
         LngFileRow row;
+        if (launcher_model_companion_row(m, &row))
+            fprintf(stderr, "[dbg] asks for %s: %s%s%s\n", row.id, row.state == LNG_FILE_REFUSED ? row.status : "",
+                    row.state == LNG_FILE_REFUSED ? " | " : "", m->companion_ask);
         for (int i = 0; launcher_model_home_file_get(m, i, &row); ++i)
             fprintf(stderr, "[dbg] home file %d %s %s | %s | %s | %s | [%s]\n", i, row.id,
                     states[row.state], row.headline, row.detail, row.name, row.noun);
@@ -376,6 +431,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             launcher_model_save_import_preview(m, m->rom_source_selected, c + 12);
             if (!m->save_import_request) fprintf(stderr, "[dbg] Save preview refused\n");
         } else launcher_model_import_sram(m, c + 12);
+        if (!m->save_imports) fprintf(stderr, "[dbg] save: %s\n", m->sram_status);
     } else if (strncmp(c, "import-save-source:", 19) == 0) {
         const int source = atoi(c + 19);
         if (source >= 0 && source < launcher_model_rom_source_count(m) && !m->save_import_confirm_open)
@@ -467,6 +523,12 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         if (sscanf(c + 6, "%f,%f,%d", &x, &y, &button) >= 2 &&
             button >= SDL_BUTTON_LEFT && button <= SDL_BUTTON_X2)
             synth_click(p, x, y, button);
+    } else if (strncmp(c, "vpad:", 5) == 0) {
+        int button = -1, down = 0;
+        if (sscanf(c + 5, "%d,%d", &button, &down) == 2) virtual_pad_button(button, down != 0);
+    } else if (strncmp(c, "hover:", 6) == 0) {
+        float x = 0, y = 0;
+        if (sscanf(c + 6, "%f,%f", &x, &y) == 2) synth_click(p, x, y, 0);
     } else if (strncmp(c, "key:", 4) == 0) {
         if (strcmp(c + 4, "escape") == 0) synth_key(p, SDLK_ESCAPE);
         else {

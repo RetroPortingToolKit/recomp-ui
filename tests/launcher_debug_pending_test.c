@@ -34,6 +34,10 @@ bool launcher_model_pick_home_file(LauncherModel* m, const char* id, const char*
 bool launcher_model_home_file_get(const LauncherModel* m, int index, LngFileRow* out) {
     (void)m; (void)index; (void)out; unexpected_provider(); return false;
 }
+bool launcher_model_companion_row(const LauncherModel* m, LngFileRow* out) {
+    (void)m; (void)out; unexpected_provider(); return false;
+}
+void launcher_model_companion_cancel(LauncherModel* m) { (void)m; unexpected_provider(); }
 bool launcher_model_can_launch(const LauncherModel* m) { (void)m; unexpected_provider(); return false; }
 bool launcher_model_home_files_blocker(const LauncherModel* m, char* out, size_t cap) {
     (void)m; (void)out; (void)cap; unexpected_provider(); return false;
