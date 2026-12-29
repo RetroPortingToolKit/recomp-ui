@@ -50,6 +50,7 @@
 #include "imgui_internal.h"
 #include "consoles/ps2/ps2_background.hpp"
 #include "consoles/gamecube/gamecube_background.hpp"
+#include "consoles/3ds/3ds_background.hpp"
 #include "launcher_nav.h"
 #include "launcher_mod_button.h"
 #include "launcher_player_tabs.h" // the dashboard tab strips
@@ -1824,6 +1825,10 @@ ImU32 imcol(const LngColor& c, float a = 1.0f) {
 void draw_crt_background(ImVec2 origin, ImVec2 size) {
     const LauncherTheme& th = *g_th;
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    if (th.background_style == 4) {
+        handheld3ds::background(bg,origin,size,ImGui::GetTime(),imcol(th.background),imcol(th.background2));
+        return;
+    }
     if (th.background_style == 2) {
         draw_gamecube_background(bg,origin,size,ImGui::GetTime());
         return;

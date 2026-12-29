@@ -45,7 +45,7 @@ typedef struct {
     float row_height;
     float font_body, font_title, font_small;
     float focus_ring_width;
-    int   background_style; // 0=plain,1=original procedural PS2 towers,2=PSP waves,3=Dreamcast spiral
+    int   background_style; // 0=plain,1=original procedural PS2 towers,2=PSP waves,3=Dreamcast spiral,4=3DS tiles
     int   scanlines;      // 1 = draw the CRT scanline overlay, 0 = flat (e.g. PSX)
 } LauncherTheme;
 
@@ -394,6 +394,7 @@ static inline LauncherTheme launcher_theme_dreamcast(void) {
 }
 
 #include "consoles/gamecube/gamecube_theme.h"
+#include "consoles/3ds/3ds_theme.h"
 
 // Original Xbox: black shell, charcoal surfaces and the bright green identity.
 // Dark CTA text stays legible on green; keyboard/gamepad focus uses the same
@@ -466,6 +467,7 @@ static inline LauncherTheme launcher_theme_by_name(const char* name) {
         return launcher_theme_xbox360();
     if (name && (!strcmp(name, "xbox") || !strcmp(name, "XBOX") || !strcmp(name, "ogxbox")))
         return launcher_theme_xbox();
+    if(name && !strcmp(name,"3ds")) return launcher_theme_3ds();
     if(name && !strcmp(name,"gamecube")) return launcher_theme_gamecube();
     if (name && strcmp(name, "saturn") == 0)
         return launcher_theme_saturn();
