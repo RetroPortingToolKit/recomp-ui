@@ -3676,6 +3676,11 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         const float card_h = g_game_visible_h - ImGui::GetStyle().WindowPadding.y * 2.0f;
         float art_h = card_h - reserve;
         if (art_h > px(368.0f)) art_h = px(368.0f);   // allow a larger hero box art (~15% bigger than before)
+        // Compact PSX windows still have a scrolling dashboard. Keep
+        // the disc cover visible above the verification and file controls.
+        if (disc_verdict && g_boxart.id && card_h >= px(340.0f) &&
+            m->profile->id && !strcmp(m->profile->id, "psx"))
+            art_h = std::max(art_h, px(128.0f));
         // Artwork yields to controls when the card is short.
         if (art_h >= px(96.0f)) {
             if (linked_ps2 && !g_boxart.id) {
