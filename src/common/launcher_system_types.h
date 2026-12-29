@@ -221,6 +221,10 @@ typedef struct SystemProfile {
     // keyboard_waits). Appended, so the other rows have 0: there the slot stays
     // disconnected until somebody picks the keyboard for it.
     int keyboard_returns;
+    // 1 when the "(?)" marks are stops for the keyboard and the controller, which
+    // then open what the mouse opens. Appended, so the other rows have 0: there
+    // only the mouse reads them, and navigation has no additional stops.
+    int help_marks_in_nav;
 } SystemProfile;                                    // ONE ROW PER CONSOLE
 
 // ---- shared panel composition arrays (NULL-terminated) --------------------------

@@ -58,6 +58,7 @@ int main(void) {
         for (int button = 0; button < profile->controller.button_count; ++button)
             assert(profile->controller.buttons[button].code == button);
         assert(profile->save.kind == SAVE_SRAM && profile->verify.mode == 0 && profile->home_system_files);
+        assert(profile->help_marks_in_nav && !launcher_system_by_id("snes")->help_marks_in_nav && !launcher_system_by_id("wiiu")->help_marks_in_nav);
         assert(launcher_console_selects_devices(profile->id) && game.settings_bindings);
         assert(!strcmp(game.rom_noun, "Game") && !game.has_bios && !game.widescreen_supported);
     }

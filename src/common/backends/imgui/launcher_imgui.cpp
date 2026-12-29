@@ -1929,7 +1929,10 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
 }
 // True while the last item is under the mouse, or selected by keyboard or controller:
 // then a tooltip opens beside the item, as the mouse is somewhere else.
-static bool help_wanted(ImGuiHoveredFlags flags = 0) {
+// Only for a console whose profile says so (help_marks_in_nav); else the mouse alone.
+static bool g_help_in_nav = false;
+static bool help_wanted(ImGuiHoveredFlags flags = 0, bool in_nav = g_help_in_nav) {
+    if (!in_nav) return ImGui::IsItemHovered(flags);
     if (ImGui::IsItemHovered(flags | ImGuiHoveredFlags_NoNavOverride)) return true;  // (the mouse only)
     if (!ImGui::IsItemFocused() || !ImGui::GetIO().NavVisible) return false;
     const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
@@ -1940,9 +1943,14 @@ static bool help_wanted(ImGuiHoveredFlags flags = 0) {
 }
 // A text that has more to say: drawn and placed as ImGui::TextColored does, but
 // the keyboard and the controller reach it too. `id` tells it from others in
-// the window; `row_h` centres it in a row of that height. True: show the tooltip.
+// the window; `row_h` centres it in a row of that height (a mark a host asked for,
+// always reachable). True: show the tooltip.
 static const char* const kHelpMark = "(?)";
 static bool help_text(const char* id, const char* text, ImVec4 color, float row_h = 0) {
+    if (!g_help_in_nav && row_h <= 0) {
+        ImGui::TextColored(color, "%s", text);
+        return ImGui::IsItemHovered();
+    }
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     const ImVec2 size = ImGui::CalcTextSize(text);
@@ -1951,7 +1959,7 @@ static bool help_text(const char* id, const char* text, ImVec4 color, float row_
     ImGui::ItemSize(size, 0.0f);
     if (!ImGui::ItemAdd(ImRect(at, ImVec2(at.x + size.x, at.y + size.y)), window->GetID(id))) return false;
     window->DrawList->AddText(at, ImGui::GetColorU32(color), text);
-    return help_wanted();
+    return help_wanted(0, true);
 }
 static void help_tooltip(const char* text, float wrap) {
     ImGui::BeginTooltip();
@@ -18577,6 +18585,7 @@ static void draw_provider_job_progress(const LauncherTheme& th, const char* titl
 
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
     launcher_model_custom_content_poll(m);
+    g_help_in_nav = m->profile && ((const SystemProfile*)m->profile)->help_marks_in_nav;
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);

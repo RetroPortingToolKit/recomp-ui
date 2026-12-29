@@ -1940,10 +1940,10 @@ static void lm_adopt_rom(LauncherModel* m, const char* path) {
     const bool same_refused_file = m->disc_refused_by_setup && m->rom_present &&
                                    path && strcmp(m->rom_full, path) == 0;
     m->rom_present = path && path[0] != '\0';
+    lm_name_rom(m, path);
     m->rom_sha1_hex[0] = '\0';
     m->rom_patch_prepared_path[0] = '\0';
     m->rom_patch_prepared_sha1[0] = '\0';
-    lm_name_rom(m, path);
 
     /* Cartridge consoles: read the ROM once for size + CRC32/SHA over the
      * body (SMC header stripped) vs expected fingerprints.

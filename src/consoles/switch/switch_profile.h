@@ -43,6 +43,7 @@ static const SystemProfile kSystemProfileSwitch = {
     { kSwitchImagePatterns, 5, "Nintendo Switch game" },
     NULL, 1, "",
     NULL, 0, /* home_system_files */ 1, /* rom_whole_file */ 1, /* neutral_empty_card */ 1,
+    /* keyboard_returns */ 0, /* help_marks_in_nav */ 1,
 };
 
 static inline int launcher_console_is_switch(const char* name) {
