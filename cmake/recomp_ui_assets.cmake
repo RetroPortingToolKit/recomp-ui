@@ -75,6 +75,7 @@ set(_RUI_CONSOLE_ASSETS_nds
 
 # CD-i uses host-owned title artwork and text branding; common chrome only.
 set(_RUI_CONSOLE_ASSETS_cdi "")
+set(_RUI_CONSOLE_ASSETS_ps3 "")
 set(_RUI_CONSOLE_ASSETS_ps2
     "${RUI_ASSETS}/consoles/ps2/img/pad_ps2.png")
 set(_RUI_CONSOLE_ASSETS_3do "")
@@ -105,7 +106,7 @@ set(_RUI_CONSOLE_ASSETS_switch
 set(_RUI_CONSOLE_ASSETS_xbox)
 # Xbox 360 hosts likewise supply their own controller photo and title artwork.
 set(_RUI_CONSOLE_ASSETS_xbox360)
-set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 3do psvita 3ds smsgg saturn dreamcast gamecube wii wiiu switch xbox xbox360)
+set(_RUI_CONSOLE_IDS psp snes psx gba n64 nes genesis gb nds vb cdi ps2 ps3 3do psvita 3ds smsgg saturn dreamcast gamecube wii wiiu switch xbox xbox360)
 set(_RUI_ACCEPTED_CONSOLE_IDS ${_RUI_CONSOLE_IDS} gbc)
 
 function(_recomp_ui_resolve_console_assets OUT_VAR CONSOLE)
