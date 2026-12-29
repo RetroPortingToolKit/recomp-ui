@@ -1179,6 +1179,10 @@ if(BUILD_TESTING)
     target_include_directories(recomp-ui-dreamcast-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-dreamcast-profile COMMAND $<TARGET_FILE:recomp-ui-dreamcast-profile-test>)
 
+    add_executable(recomp-ui-ps3-profile-test tests/ps3_profile_test.c)
+    target_include_directories(recomp-ui-ps3-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-ps3-profile COMMAND $<TARGET_FILE:recomp-ui-ps3-profile-test>)
+
     add_executable(recomp-ui-xbox360-profile-test tests/xbox360_profile_test.c)
     target_include_directories(recomp-ui-xbox360-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-xbox360-profile COMMAND $<TARGET_FILE:recomp-ui-xbox360-profile-test>)

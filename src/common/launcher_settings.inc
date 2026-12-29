@@ -1,4 +1,4 @@
-/* Settings edited by the SNES and Wii launchers belong to the launcher, including
+/* Settings edited by the SNES, Wii and PS3 launchers belong to the launcher, including
  * when an older host returns immediately on Quit. Use the runtime's existing
  * INI keys so direct-ROM / SkipLauncher boots see the same saved preferences.
  * Do not serialize the ABI struct: it also contains transient netplay state
@@ -119,10 +119,33 @@ int launcher_settings_supported(const RecompLauncherCGameInfo* game) {
      * decide that an unknown console's settings.toml is a SNES INI file. */
     return game && game->platform &&
         (equal(game->platform, "SUPER NINTENDO") ||
-         equal(game->platform, "NINTENDO WII"));
+         equal(game->platform, "NINTENDO WII") ||
+         equal(game->platform, "PLAYSTATION 3"));
+}
+
+/* Only the host controls exposed by the PS3 profile belong in this file.
+ * System settings selected inside a title have their own storage. */
+static int ps3_offered(const Setting* setting, const RecompLauncherCGameInfo* game) {
+    size_t at = setting->offset;
+    if (at == offsetof(RecompLauncherCSettings, window_scale) ||
+        at == offsetof(RecompLauncherCSettings, fullscreen) ||
+        at == offsetof(RecompLauncherCSettings, enable_audio) ||
+        at == offsetof(RecompLauncherCSettings, volume)) return 1;
+    for (int p = 0; p < game->num_players && p < 7; ++p) {
+#define PS3_FIELD(field) (offsetof(RecompLauncherCSettings, field) + p * sizeof(((RecompLauncherCSettings*)0)->field[0]))
+        if (at == PS3_FIELD(player_src) || at == PS3_FIELD(deadzone) ||
+            at == PS3_FIELD(player_gamepad_guid) || at == PS3_FIELD(player_gamepad_identity) ||
+            at == PS3_FIELD(player_gamepad_name)) return 1;
+        if (game->settings_bindings &&
+            ((at >= PS3_FIELD(player_key_bind) && at < PS3_FIELD(player_key_bind) + 16 * sizeof(int)) ||
+             (at >= PS3_FIELD(player_pad_bind) && at < PS3_FIELD(player_pad_bind) + 16 * sizeof(int)))) return 1;
+#undef PS3_FIELD
+    }
+    return 0;
 }
 
 static int offered(const Setting* setting, const RecompLauncherCGameInfo* game) {
+    if (equal(game->platform, "PLAYSTATION 3")) return ps3_offered(setting, game);
     /* Extra seats and stable physical-device names belong to the Wii INI
      * contract. Keep the existing two-player SNES keys unchanged. */
     if (setting->capability == WII_ONLY)
@@ -147,6 +170,13 @@ static int offered(const Setting* setting, const RecompLauncherCGameInfo* game) 
 
 static int maximum(const Setting* setting, const RecompLauncherCGameInfo* game) {
     return setting->kind == VIEW_MODE ? game->num_aspect_labels - 1 : setting->maximum;
+}
+
+static int valid_number(const Setting* setting, const RecompLauncherCGameInfo* game, long n) {
+    if (n == RECOMP_LAUNCHER_SRC_BOTH && game->combined_input_supported &&
+        equal(game->platform, "PLAYSTATION 3") && equal(setting->section, "Controller") &&
+        !strncmp(setting->key, "SourceP", 7)) return 1;
+    return n >= setting->minimum && n <= maximum(setting, game);
 }
 
 static const char* config_path(const RecompLauncherCGameInfo* game) {
@@ -191,8 +221,7 @@ static void read_value(const Setting* setting, char* value,
         char* end;
         errno = 0;
         long number = strtol(value, &end, 10);
-        if (errno || end == value || *end || number < setting->minimum ||
-            number > maximum(setting, game)) return;
+        if (errno || end == value || *end || !valid_number(setting, game, number)) return;
         parsed = (int)number;
     }
     if (setting->kind == RESOLUTION) {
@@ -267,8 +296,7 @@ void launcher_settings_save(const RecompLauncherCSettings* settings,
             int current, previous;
             memcpy(&current, value, sizeof(current));
             memcpy(&previous, old, sizeof(previous));
-            if (current == previous || current < setting->minimum ||
-                current > maximum(setting, game)) continue;
+            if (current == previous || !valid_number(setting, game, current)) continue;
             if (setting->kind == RESOLUTION) {
                 int found = 0;
                 for (int j = 0; j < game->num_internal_resolutions; ++j)
@@ -291,6 +319,7 @@ void launcher_settings_save(const RecompLauncherCSettings* settings,
         }
         launcher_ini_kv_write(path, setting->section, setting->key, value);
     }
+    if (equal(game->platform, "PLAYSTATION 3")) return;
     /* Legacy hosts parse these booleans before the UI. The canonical source
      * keys above additionally preserve Keyboard vs None across UI restarts. */
     for (int p = 0; p < 2; ++p) {

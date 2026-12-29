@@ -30,6 +30,7 @@
 #include "consoles/snes/snes_profile.h"
 #include "consoles/psx/psx_profile.h"
 #include "consoles/ps2/ps2_profile.h"
+#include "consoles/ps3/ps3_profile.h"
 #include "consoles/psp/psp_profile.h"
 #include "consoles/psvita/psvita_profile.h"
 #include "consoles/gba/gba_profile.h"
@@ -110,6 +111,7 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_psp(name)) return &kSystemProfilePsp;
     if (launcher_console_is_saturn(name)) return &kSystemProfileSaturn;
     if (launcher_console_is_ps2(name)) return &kSystemProfilePs2;
+    if (launcher_console_is_ps3(name)) return &kSystemProfilePs3;
     if (lps_streq_ci(name, "dreamcast-bios")) return &kSystemProfileDreamcastBios;
     if (launcher_console_is_psx(name))  return &kSystemProfilePsx;
     if (launcher_console_is_snes(name)) return &kSystemProfileSnes;
@@ -150,6 +152,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform, "PLAYSTATION VITA")) return &kSystemProfileVita;
         if (lps_streq_ci(gi->platform, "PSP")) return &kSystemProfilePsp;
         if (lps_streq_ci(gi->platform, "PLAYSTATION 2")) return &kSystemProfilePs2;
+        if (launcher_console_is_ps3(gi->platform)) return &kSystemProfilePs3;
         if (lps_streq_ci(gi->platform, "DREAMCAST BIOS")) return &kSystemProfileDreamcastBios;
         if (lps_streq_ci(gi->platform, "PLAYSTATION"))       return &kSystemProfilePsx;
         if (lps_streq_ci(gi->platform, "SUPER NINTENDO"))    return &kSystemProfileSnes;
