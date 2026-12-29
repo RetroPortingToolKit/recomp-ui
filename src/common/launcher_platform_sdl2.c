@@ -291,7 +291,8 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     Uint32 window_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
                           SDL_WINDOW_ALLOW_HIGHDPI;
     /* Automated launcher checks must not steal the user's desktop/focus. */
-    if (s_hidden_window || launcher_test_hidden()) window_flags |= SDL_WINDOW_HIDDEN;
+    const bool hidden = s_hidden_window || launcher_test_hidden();
+    if (hidden) window_flags |= SDL_WINDOW_HIDDEN;
 #if defined(__ANDROID__)
     window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
 #endif
@@ -317,7 +318,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     SDL_GL_MakeCurrent(p->window, p->gl);
     SDL_GL_SetSwapInterval(1);
 
-    if (!test_hidden)
+    if (!hidden)
         SDL_RaiseWindow(p->window);   // foreground + keyboard focus (gamepad/kbd nav)
 
     launcher_platform_refresh_metrics(p);
