@@ -9,11 +9,16 @@ static const ButtonDef kPspButtons[] = {
 };
 static const char* const kPspFiles[]={"*.iso","*.prx"};
 static const char* const kPspDashboard[]={"game","controller",NULL};
-static const char* const kPspSettings[]={"system","audio",NULL};
+// The host reads the renderer and nothing else of the DISPLAY card, so the card has only that row, and is not there
+// when the host offers no renderers (GameInfo.renderer_ids).
+static const char* const kPspSettings[]={"video","system","audio",NULL};
 static const char* const kPspController[]={"controller_config",NULL};
 static const SystemProfile kSystemProfilePsp={
     "psp","PSP","psp","Game / VSH",{kPspButtons,12,"pad_psp.png",NULL,NULL,1,0},
-    {SAVE_FOLDER,1,NULL}, {0}, {1,NULL,1}, 0, // the Save row, once the host names its save folder
+    {SAVE_FOLDER,1,NULL}, // the Save row, once the host names its save folder
+    {0,0,0,0, 1,0,0,0,0,0,0,0,0,0,0,0, 0,0, 1,1,1,
+     "The graphics system that draws the game. The first one is right for most PCs."},
+    {1,NULL,1}, 0,
     kPspDashboard,kPspSettings,kPspController,NULL,0,
     {kPspFiles,2,"PSP ISO / VSH module"},NULL,1,"",NULL,
 };

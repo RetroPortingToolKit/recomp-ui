@@ -163,6 +163,8 @@ typedef struct {                                 // capability flags for the vid
   int renderer, supersampling, screen_kind, frame_interp, aspect, texture_filter,
       antialiasing, spu_hq, skip_fmv, turbo_loads, bios, deadzone; // PSX-ish
   int  widescreen_cells;                         // Genesis: "extra cells / side" stepper
+  int  hide_legacy_filter, hide_window_scale, hide_fullscreen;  // rows every card has, for a host that reads none of them
+  const char* renderer_help;                     // the Renderer label's tooltip (NULL => the shared text)
 } VideoSpec;
 
 typedef struct { int mode; /* 0 rom-hash, 1 disc-verdict */ VerifyProbeFn probe; } VerifySpec;

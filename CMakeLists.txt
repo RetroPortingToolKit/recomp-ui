@@ -133,6 +133,20 @@ if(BUILD_TESTING)
                 $<TARGET_FILE_DIR:recomp-ui-wiiu-page-draw>)
     endif()
     add_test(NAME recomp-ui-wiiu-page-draw COMMAND recomp-ui-wiiu-page-draw)
+    # The PSP Settings page, in the same way.
+    add_executable(recomp-ui-psp-settings-draw tests/psp_settings_draw_test.cpp)
+    target_link_libraries(recomp-ui-psp-settings-draw PRIVATE ${RUI_SDL_TARGET} ${RUI_GL_LIBS})
+    recomp_target_launcher_ui(recomp-ui-psp-settings-draw CONSOLE all)
+    get_target_property(_psp_sources recomp-ui-psp-settings-draw SOURCES)
+    list(FILTER _psp_sources EXCLUDE REGEX "common/(backends/imgui/launcher_imgui.cpp|launcher_files.c)$")
+    set_property(TARGET recomp-ui-psp-settings-draw PROPERTY SOURCES "${_psp_sources}")
+    if(WIN32 AND RUI_SDL_RUNTIME_TARGET)
+        add_custom_command(TARGET recomp-ui-psp-settings-draw POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:${RUI_SDL_RUNTIME_TARGET}>
+                $<TARGET_FILE_DIR:recomp-ui-psp-settings-draw>)
+    endif()
+    add_test(NAME recomp-ui-psp-settings-draw COMMAND recomp-ui-psp-settings-draw)
     add_executable(recomp-ui-unmapped-pad-test tests/launcher_unmapped_pad_test.c
         src/common/launcher_input.c src/common/sha256.c)
     target_include_directories(recomp-ui-unmapped-pad-test PRIVATE src src/common)
@@ -1195,6 +1209,10 @@ if(BUILD_TESTING)
     add_executable(recomp-ui-ps3-profile-test tests/ps3_profile_test.c)
     target_include_directories(recomp-ui-ps3-profile-test PRIVATE src src/common)
     add_test(NAME recomp-ui-ps3-profile COMMAND $<TARGET_FILE:recomp-ui-ps3-profile-test>)
+
+    add_executable(recomp-ui-psp-profile-test tests/psp_profile_test.c)
+    target_include_directories(recomp-ui-psp-profile-test PRIVATE src src/common)
+    add_test(NAME recomp-ui-psp-profile COMMAND $<TARGET_FILE:recomp-ui-psp-profile-test>)
 
     add_executable(recomp-ui-xbox360-profile-test tests/xbox360_profile_test.c)
     target_include_directories(recomp-ui-xbox360-profile-test PRIVATE src src/common)

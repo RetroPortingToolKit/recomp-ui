@@ -2176,7 +2176,7 @@ static void draw_psx_picture_controls(LauncherModel* m);
 static float settings_label_width() {
     return std::min(px(190), ImGui::GetContentRegionAvail().x * 0.48f);
 }
-void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
+void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w, const char* own_help = nullptr) {
     if (g_psx_compact_settings) {
         const float x = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
         const float label_w = settings_label_width();
@@ -2193,8 +2193,9 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     ImGui::TextColored(col(th.text_muted), "%s", ui_text(text));
     // Label help also covers compound widgets (steppers and device pickers).
     if (ImGui::IsItemHovered()) {
-        const char* help = nullptr;
-        if (!strcmp(text, "Volume")) help = "Adjust output volume without changing game speed.";
+        const char* help = own_help;
+        if (help) {}
+        else if (!strcmp(text, "Volume")) help = "Adjust output volume without changing game speed.";
         else if (!strcmp(text, "Sample rate")) help = "Choose the host audio output sample rate; game speed is unchanged.";
         else if (!strcmp(text, "High-quality SPU")) help = "Enhanced audio processing where supported; audible differences can be subtle.";
         else if (!strcmp(text, "VSync")) help = "Synchronize presentation with the display to reduce tearing. This does not increase game simulation speed.";
@@ -2368,6 +2369,7 @@ static float screen_layout_w(const LauncherModel* m, const LauncherTheme& th) {
 /* The three rows those lists drive, so the legacy and deep Display surfaces
  * cannot drift apart in what they offer. */
 void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
+    if (m->profile && m->profile->video.hide_window_scale) return;
     ImGui::BeginDisabled(m->s.fullscreen != 0);
     const int picked = settings_combo_row("Window scale", th, "##window_scale",
                                           kScaleChoices, LNG_WINDOW_SCALE_MAX,
@@ -2380,6 +2382,7 @@ void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
 }
 
 void row_fullscreen(LauncherModel* m, const LauncherTheme& th) {
+    if (m->profile && m->profile->video.hide_fullscreen) return;
     const int n = (int)(sizeof kFullscreenChoices / sizeof kFullscreenChoices[0]);
     const float w = std::max(screen_layout_w(m, th), settings_fit_w("Fullscreen", th, settings_widest_text(n,
         [](int i) { return kFullscreenChoices[i].label; }), true));
@@ -6537,6 +6540,13 @@ bool video_card_grows(const LauncherModel* m) {
     return false;
 }
 
+// Always, but for a profile that hides the rows every card has: then only when the game offers something else.
+int avail_video(const LauncherModel* m) {
+    const VideoSpec* v = m->profile ? &m->profile->video : nullptr;
+    if (!v || !v->hide_window_scale || !v->hide_fullscreen || !v->hide_legacy_filter) return 1;
+    return video_card_grows(m) || m->num_display_layouts > 0;
+}
+
 void draw_shader_row(LauncherModel* m, const LauncherTheme& th, float col_w = 0.0f) {
     if (!m || !m->has_shader) return;
     row_label("Shader", th, col_w);
@@ -6823,7 +6833,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float rw = settings_fit_w("Renderer", th, settings_widest_text(
             launcher_model_renderer_count(m),
             [&](int i) { return launcher_model_renderer_label_at(m, i); }), true);
-        row_label_right("Renderer", th, rw);
+        row_label_right("Renderer", th, rw, m->profile ? m->profile->video.renderer_help : nullptr);
         ImGui::SetNextItemWidth(rw);
         if (ImGui::BeginCombo("##renderer",
                               ui_text(launcher_model_renderer_label(m)))) {
@@ -17044,7 +17054,7 @@ const LauncherPanel kPanelRegistry[] = {
     { "identity",          LNG_VIEW_DASHBOARD,  LNG_SLOT_SIDE, avail_identity, panel_identity_draw },
     { "save",              LNG_VIEW_DASHBOARD,  LNG_SLOT_WIDE, avail_save,   panel_save_draw },
     { "tpak",              LNG_VIEW_DASHBOARD,  LNG_SLOT_SIDE, avail_tpak,   panel_tpak_draw },
-    { "video",             LNG_VIEW_SETTINGS,   LNG_SLOT_MAIN, nullptr,      panel_video_draw },
+    { "video",             LNG_VIEW_SETTINGS,   LNG_SLOT_MAIN, avail_video,  panel_video_draw },
     { "audio",             LNG_VIEW_SETTINGS,   LNG_SLOT_SIDE, nullptr,      panel_audio_draw },
     { "input",             LNG_VIEW_SETTINGS,   LNG_SLOT_SIDE, avail_input,  panel_input_draw },
     { "system",            LNG_VIEW_SETTINGS,   LNG_SLOT_SIDE, avail_system, panel_system_draw },
