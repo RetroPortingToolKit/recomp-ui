@@ -2035,12 +2035,19 @@ typedef struct RecompLauncherCNativeSaveHost {
     int (*clear)(void* ctx, char* message, size_t message_size);
     const char* said;                  /* the status line that the row begins with, until the player does something there; NULL: none. Appended. */
     const char* import_label;          /* what the row's first button says; NULL: Import. Appended. */
+    /* For a console whose save is a folder of files, and a game may have several
+     * (SystemProfile save kind SAVE_FOLDER): what the row says of the saves that
+     * are there, such as "3 saves"; NULL or "": no save yet. The first button
+     * picks a folder, and import_file gets that folder. Appended. */
+    const char* (*shown)(void* ctx);
 } RecompLauncherCNativeSaveHost;
+#define RECOMP_LAUNCHER_HAS_SAVE_FOLDER 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_SAID 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_LABEL 1
 
 /* What a host says of a picked game file that it identifies itself
- * (GameInfo.rom_identify): the card's marked line and the reason below it. */
+ * (GameInfo.rom_identify): the card's marked line and the reason below it. On a
+ * disc console the two stand with disc_verify's checklist. */
 typedef struct RecompLauncherCRomIdentity {
     char headline[64];                 /* "" keeps the launcher's own words */
     char detail[512];

@@ -2676,7 +2676,8 @@ void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
         v.verdict == 2   ? "Disc verified (warnings)" :
         v.verdict == 3   ? "Disc verification failed" :
                            "Disc not recognized";
-    const char* headline_text = ui_text(headline);
+    // A host that identifies the picked file itself (GameInfo.rom_identify) names it.
+    const char* headline_text = !pending && m->rom_headline[0] ? m->rom_headline : ui_text(headline);
     // th has no dedicated "bad"/error slot (only good/warn) — reuse warn for
     // the warn AND none cases (both are cautionary, matching the ROM-hash
     // line's existing amber-for-"not recognized" convention) and fall back to
@@ -4028,8 +4029,13 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     // delete) read as "broken". Stat the file each frame: show its size when it
     // exists, "no save yet" when it doesn't, and disable Clear when empty so the
     // button's effect is always visible.
-    long sz = launcher_native_save_size(sp);
-    const bool has_save = sz >= 0;
+    // Saves that are folders are counted by the host, which says what is there.
+    const bool folder = launcher_model_save_is_folder(m);
+    if (folder) {
+        base = m->saves_supported ? m->native_save_host->shown(m->native_save_host->ctx) : nullptr;
+        if (!base) base = "";
+    }
+    const bool has_save = folder ? base[0] != 0 : launcher_native_save_size(sp) >= 0;
 
     const float bw = px(84);
     ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
@@ -4072,10 +4078,12 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
             patterns.assign(host->patterns, host->patterns + host->pattern_count);
             description = host->filter_description;
         }
-        ui_pick_file(m, title, patterns, description, [m](const char* path) {
-                         if (path)
-                             launcher_model_import_sram(m, path);   // backs up existing to .bak, then copies in
-                     });
+        const auto import = [m](const char* path) {
+            if (path)
+                launcher_model_import_sram(m, path);   // backs up existing to .bak, then copies in
+        };
+        if (folder) ui_pick_folder(m, "Choose a save folder, or a folder with several", import);
+        else ui_pick_file(m, title, patterns, description, import);
     }
     ImGui::SameLine(0, px(th.spacing_sm));
     ImGui::BeginDisabled(!has_save);              // nothing to clear when no save exists
@@ -4341,7 +4349,7 @@ int avail_save(const LauncherModel* m) {
     const SaveKind kind = prof ? prof->save.kind : SAVE_NONE;
     if (kind == SAVE_HOST_MEMCARD) return launcher_model_host_card_slot_count(m) > 0;
     if (kind == SAVE_MEMCARD) return 1;
-    if (kind == SAVE_SRAM)    return m->saves_supported;
+    if (kind == SAVE_SRAM || kind == SAVE_FOLDER) return m->saves_supported;
     return 0;
 }
 

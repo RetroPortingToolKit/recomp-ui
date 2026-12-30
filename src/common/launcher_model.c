@@ -1024,6 +1024,10 @@ void launcher_model_init(LauncherModel* m,
     // ---- infer the SystemProfile this game belongs to (panel composition +
     // per-system specs) from the ABI caps launcher_profile_apply() already set ----
     m->profile = launcher_system_infer(game);
+    // Saves that are folders are the host's: there is no file to copy or delete here.
+    if (launcher_model_save_is_folder(m))
+        m->saves_supported = m->saves_supported && m->native_save_host && m->native_save_host->import_file &&
+                             m->native_save_host->clear && m->native_save_host->shown;
     /* Host-defined gameplay rows after the profile's buttons. Host-owned
      * binding arrays only, and only on a profile without pad modes (a mode
      * list already decides the visible row count per player). Bounded so
@@ -2518,6 +2522,11 @@ const char* launcher_model_disc_note(const LauncherModel* m, char* buf, size_t c
     }
     if (m->netplay_supported && v->netplay_detail[0] && !v->netplay_ok)
         safe_copy(buf, cap, v->netplay_detail);
+    else if (m->rom_identify_cb && m->rom_detail[0]) {
+        /* The host's own reason (GameInfo.rom_identify). */
+        if (wrong_disc) *wrong_disc = !(v->verdict == 1 || v->verdict == 2);
+        safe_copy(buf, cap, m->rom_detail);
+    }
     return buf;
 }
 
@@ -6117,11 +6126,18 @@ const char* launcher_model_native_save_path(const LauncherModel* m) {
         : m->sram_path;
 }
 
+bool launcher_model_save_is_folder(const LauncherModel* m) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    return prof && prof->save.kind == SAVE_FOLDER;
+}
+
 void launcher_model_import_sram(LauncherModel* m, const char* src) {
     const char* path = launcher_model_native_save_path(m);
     if (!path || !path[0] || !src || !src[0]) return;
+    if (launcher_model_save_is_folder(m) && !m->saves_supported) return;
     if (!strcmp(src, path)) {
-        safe_copy(m->sram_status, sizeof(m->sram_status), "That file is already the current save.");
+        safe_copy(m->sram_status, sizeof(m->sram_status), launcher_model_save_is_folder(m) ?
+                  "That folder already holds the current saves." : "That file is already the current save.");
         return;
     }
     if (m->native_save_host && m->native_save_host->import_file) {
@@ -6158,6 +6174,7 @@ void launcher_model_import_sram(LauncherModel* m, const char* src) {
 void launcher_model_clear_sram(LauncherModel* m) {
     const char* path = launcher_model_native_save_path(m);
     if (!path || !path[0]) return;
+    if (launcher_model_save_is_folder(m) && !m->saves_supported) return;
     if (m->native_save_host && m->native_save_host->clear) {
         char message[sizeof(m->sram_status)] = "";
         const int refused = m->native_save_host->clear(m->native_save_host->ctx, message, sizeof(message));

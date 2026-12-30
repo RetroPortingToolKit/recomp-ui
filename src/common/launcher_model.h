@@ -1463,6 +1463,8 @@ const char* launcher_model_bios_prepare_button(const LauncherModel* m);
 
 // ---- SRAM save management (Import/Clear; both back up to "<sram>.bak" first) ----
 const char* launcher_model_native_save_path(const LauncherModel* m);
+// The console keeps a save as a folder of files (SAVE_FOLDER): the host owns the saves behind the row.
+bool launcher_model_save_is_folder(const LauncherModel* m);
 // Inspect an already resolved UTF-8 path without querying/invalidation again.
 long launcher_native_save_size(const char* path);
 void launcher_model_import_sram(LauncherModel* m, const char* src);
