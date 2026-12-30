@@ -48,9 +48,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
-#include "consoles/ps2/ps2_background.hpp"
-#include "consoles/gamecube/gamecube_background.hpp"
-#include "consoles/3ds/3ds_background.hpp"
+#include "backends/imgui/launcher_backdrop.hpp"
 #include "launcher_nav.h"
 #include "launcher_mod_button.h"
 #include "launcher_player_tabs.h" // the dashboard tab strips
@@ -1820,75 +1818,9 @@ ImU32 imcol(const LngColor& c, float a = 1.0f) {
     return ImGui::GetColorU32(ImVec4(c.r, c.g, c.b, c.a * a));
 }
 
-// Vertical center-bright gradient (CRT ground) + faint scanlines. Drawn on the
-// background/foreground draw lists so it sits behind/over the whole UI.
 void draw_crt_background(ImVec2 origin, ImVec2 size) {
-    const LauncherTheme& th = *g_th;
-    ImDrawList* bg = ImGui::GetBackgroundDrawList();
-    if (th.background_style == 4) {
-        handheld3ds::background(bg,origin,size,ImGui::GetTime(),imcol(th.background),imcol(th.background2));
-        return;
-    }
-    if (th.background_style == 2) {
-        draw_gamecube_background(bg,origin,size,ImGui::GetTime());
-        return;
-    }
-    if (th.background_style == 1) {
-        draw_ps2_startup_background(bg, origin, size, (float)ImGui::GetTime());
-        return;
-    }
-    ImU32 ink = imcol(th.background), lift = imcol(th.background2);
-    float midY = origin.y + size.y * 0.42f;
-    // top: ink -> lift, bottom: lift -> ink  (soft horizontal glow band)
-    bg->AddRectFilledMultiColor(origin, ImVec2(origin.x + size.x, midY),
-                                ink, ink, lift, lift);
-    bg->AddRectFilledMultiColor(ImVec2(origin.x, midY), ImVec2(origin.x + size.x, origin.y + size.y),
-                                lift, lift, ink, ink);
-    // a soft violet bloom behind the header (arcade marquee glow)
-    bg->AddRectFilledMultiColor(origin, ImVec2(origin.x + size.x, origin.y + px(90)),
-                                imcol(th.accent, 0.10f), imcol(th.accent, 0.10f),
-                                imcol(th.accent, 0.0f),  imcol(th.accent, 0.0f));
-    if(th.background_style==2){
-        const float t=(float)ImGui::GetTime();
-        for(int band=0;band<4;++band){
-            ImVec2 last(origin.x,origin.y+size.y*.48f);
-            for(int i=0;i<=96;++i){float x=(float)i/96;
-                ImVec2 next(origin.x+x*size.x,origin.y+size.y*(.48f+.085f*std::sin(x*5.4f+t*.16f+band*.35f)+band*.028f));
-                if(i)bg->AddLine(last,next,IM_COL32(155,210,242,48-band*8),14.0f-band*2.0f);last=next;
-            }
-        }
-    }
-
-    if (th.background_style == 3) {
-        // Like the PSP's ambient waves, this is native vector presentation:
-        // resolution independent, behind the UI, and independent of gameplay.
-        const float phase = (float)ImGui::GetTime() * .035f;
-        const float radius = std::min(size.x, size.y) * .43f;
-        const ImVec2 center(origin.x + size.x * .81f, origin.y + size.y * .47f);
-        for (int band = 0; band < 3; ++band) {
-            ImVec2 last;
-            for (int i = 0; i <= 160; ++i) {
-                const float u = (float)i / 160.f;
-                const float a = u * 13.4f + phase + band * .12f;
-                const float r = radius * (.05f + .95f * u);
-                const ImVec2 next(center.x + std::cos(a) * r,
-                                  center.y + std::sin(a) * r);
-                if (i) bg->AddLine(last, next, imcol(th.accent, .045f - band * .011f),
-                                  px(10.f - band * 2.f));
-                last = next;
-            }
-        }
-    }
-
-    // scanlines over everything, very subtle — only for CRT-style themes (the PSX
-    // theme sets scanlines = 0 for a flat, disc-era look).
-    if (th.scanlines) {
-        ImDrawList* fg = ImGui::GetForegroundDrawList();
-        float step = px(3.0f); if (step < 2.0f) step = 2.0f;
-        ImU32 sl = imcol(th.scanline);
-        for (float y = origin.y; y < origin.y + size.y; y += step)
-            fg->AddLine(ImVec2(origin.x, y), ImVec2(origin.x + size.x, y), sl, 1.0f);
-    }
+    draw_launcher_backdrop(ImGui::GetBackgroundDrawList(), ImGui::GetForegroundDrawList(),
+                           *g_th, origin, size, ImGui::GetTime(), px(1.0f));
 }
 
 // Neon glow: concentric rounded rects fading outward behind [min,max].

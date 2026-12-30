@@ -588,6 +588,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME recomp-ui-launcher-mod-button COMMAND recomp-ui-launcher-mod-button-test)
 
+    add_executable(recomp-ui-launcher-backdrop-test
+        tests/launcher_backdrop_test.cpp
+        src/third_party/imgui/imgui.cpp src/third_party/imgui/imgui_draw.cpp
+        src/third_party/imgui/imgui_tables.cpp src/third_party/imgui/imgui_widgets.cpp)
+    target_include_directories(recomp-ui-launcher-backdrop-test PRIVATE
+        src src/common src/third_party/imgui)
+    if(MSVC)
+        target_compile_options(recomp-ui-launcher-backdrop-test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(recomp-ui-launcher-backdrop-test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME recomp-ui-launcher-backdrop COMMAND recomp-ui-launcher-backdrop-test)
+
     add_executable(recomp-ui-launcher-option-extensions-test
         tests/launcher_option_extensions_test.cpp
         src/common/launcher_launch_options.c src/common/launcher_mod_text_path.c
