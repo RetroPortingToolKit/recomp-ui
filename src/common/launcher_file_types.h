@@ -5,6 +5,22 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Copy the next glob out of a list separated by commas or semicolons, both in
+ * use by title and mod manifests. Returns 0 at the end of the list. */
+static inline int launcher_next_file_pattern(const char** list, char* out, size_t cap) {
+    const char* p = list ? *list : NULL;
+    if (!p || !out || !cap) return 0;
+    p += strspn(p, ",; \t");
+    size_t n = strcspn(p, ",;");
+    if (!n) return 0;
+    *list = p + n;
+    while (p[n - 1] == ' ' || p[n - 1] == '\t') --n;
+    if (n >= cap) n = cap - 1;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    return 1;
+}
+
 /* Describe the actual picker filter, including providers that also accept
  * other filenames. Shared by native dialogs and the in-app file controls. */
 static inline void launcher_file_types_text(const char* const* patterns,

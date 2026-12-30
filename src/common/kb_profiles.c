@@ -24,6 +24,7 @@ static int kbp_mkdir(const char* path) { return _mkdir(path); }
 #else
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #define KBP_SEP '/'
 static int kbp_mkdir(const char* path) { return mkdir(path, 0755); }
 #endif
@@ -108,9 +109,9 @@ static int kbp_order(const void* a, const void* b) {
     return folded ? folded : strcmp((const char*)a, (const char*)b);
 }
 
-/* The profiles the folder holds, as their files spell them, in alphabetical
+/* The profiles one folder holds, as their files spell them, in alphabetical
  * order. An absent folder holds none. */
-static int kbp_files(const char* dir, char names[][KBP_NAME]) {
+static int kbp_own_files(const char* dir, char names[][KBP_NAME]) {
     int count = 0;
     if (!dir || !dir[0]) return 0;
 #ifdef _WIN32
@@ -136,13 +137,41 @@ static int kbp_files(const char* dir, char names[][KBP_NAME]) {
     return count;
 }
 
-/* The path of the profile `name`, whatever letter case its file has. */
-static int kbp_find(const char* dir, const char* name, char* path, size_t cap) {
+/* rui_kbp_also_read: the folder `s_also_for` reads as well. */
+static char s_also_for[KBP_PATH], s_also[KBP_PATH];
+
+static const char* kbp_also(const char* dir) {
+    return dir && s_also[0] && !strcmp(dir, s_also_for) ? s_also : NULL;
+}
+
+/* The profiles of the folder and of the one it reads as well. */
+static int kbp_files(const char* dir, char names[][KBP_NAME]) {
+    char also[KBP_MAX][KBP_NAME];
+    int count = kbp_own_files(dir, names);
+    const int own = count;
+    const int more = kbp_also(dir) ? kbp_own_files(kbp_also(dir), also) : 0;
+    for (int i = 0; i < more && count < KBP_MAX; ++i) {
+        int hidden = 0;
+        for (int k = 0; k < own && !hidden; ++k) hidden = kbp_compare(names[k], also[i]) == 0;
+        if (!hidden) memcpy(names[count++], also[i], KBP_NAME);
+    }
+    if (count > own) qsort(names, (size_t)count, KBP_NAME, kbp_order);
+    return count;
+}
+
+/* The path of the profile `name` in this very folder, whatever letter case
+ * its file has. */
+static int kbp_find_own(const char* dir, const char* name, char* path, size_t cap) {
     char names[KBP_MAX][KBP_NAME];
-    const int count = kbp_files(dir, names);
+    const int count = kbp_own_files(dir, names);
     for (int i = 0; i < count; ++i)
         if (kbp_compare(names[i], name) == 0) return kbp_file_of(dir, names[i], path, cap);
     return 0;
+}
+
+static int kbp_find(const char* dir, const char* name, char* path, size_t cap) {
+    return kbp_find_own(dir, name, path, cap) ||
+           (kbp_also(dir) && kbp_find_own(kbp_also(dir), name, path, cap));
 }
 
 static void kbp_make_dirs(const char* dir) {
@@ -172,8 +201,59 @@ static int kbp_replace(const char* tmp, const char* dst) {
 
 /* ---- folder ------------------------------------------------------------- */
 
-int rui_kbp_dir(const RuiKbAdapter* a, char* out, int cap) {
+static int kbp_absolute(const char* path) {
+#ifdef _WIN32
+    const char drive = kbp_fold(path[0]);
+    if (drive >= 'a' && drive <= 'z' && path[1] == ':')
+        return path[2] == '\\' || path[2] == '/';
+    return (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/');
+#else
+    return path[0] == '/';
+#endif
+}
+
+/* 1 when a file can be created in the folder. Nothing is created but the
+ * probe, which is removed. */
+static int kbp_writable(const char* dir) {
+    char probe[KBP_PATH + 48];
+    if (strlen(dir) >= KBP_PATH) return 0;
+#ifdef _WIN32
+    snprintf(probe, sizeof(probe), "%s\\.write-test-%lu-%lu", dir,
+             (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
+#else
+    snprintf(probe, sizeof(probe), "%s/.write-test-%ld", dir, (long)getpid());
+#endif
+    FILE* f = fopen(probe, "wb");   /* fails as well when the folder is not there */
+    if (!f) return 0;
+    fclose(f);
+    remove(probe);
+    return 1;
+}
+
+/* The run's data folder, or NULL. The rule of psxrecomp's host_data_dir.h: the
+ * first variable that names an absolute, existing, writable folder. Asked on
+ * every frame, so each variable's answer is kept while its value stands. */
+static const char* kbp_data_dir(void) {
+    static const char* const names[] = { RUI_KBP_ENV_DATA, RUI_KBP_ENV_LAUNCHER_DATA };
+    static struct { char value[KBP_PATH]; int usable; } known[2];
+    for (int i = 0; i < 2; ++i) {
+        const char* value = getenv(names[i]);
+        if (!value || !value[0] || strlen(value) >= KBP_PATH) continue;
+        if (strcmp(known[i].value, value) != 0) {
+            snprintf(known[i].value, sizeof(known[i].value), "%s", value);
+            known[i].usable = kbp_absolute(value) && kbp_writable(value);
+        }
+        if (known[i].usable) return known[i].value;
+    }
+    return NULL;
+}
+
+/* Under the settings folder of the user. */
+static int kbp_settings_dir(const RuiKbAdapter* a, char* out, int cap);
+
+static int kbp_dir(const RuiKbAdapter* a, char* out, int cap, int* from_data) {
     int n = 0;
+    *from_data = 0;
     if (!out || cap < 1) return 0;
     out[0] = '\0';
     if (!a || !a->id || !a->id[0]) return 0;
@@ -184,6 +264,45 @@ int rui_kbp_dir(const RuiKbAdapter* a, char* out, int cap) {
     } else if (root && root[0]) {
         n = snprintf(out, (size_t)cap, "%s%c%s", root, KBP_SEP, a->id);
     } else {
+        const char* data = kbp_data_dir();
+        if (!data) return kbp_settings_dir(a, out, cap);
+        *from_data = 1;
+        n = snprintf(out, (size_t)cap, "%s%ckeyboard-profiles%c%s", data, KBP_SEP,
+                     KBP_SEP, a->id);
+    }
+    if (n < 1 || n >= cap) { out[0] = '\0'; return 0; }
+    return 1;
+}
+
+int rui_kbp_dir(const RuiKbAdapter* a, char* out, int cap) {
+    int from_data;
+    return kbp_dir(a, out, cap, &from_data);
+}
+
+int rui_kbp_usual_dir(const RuiKbAdapter* a, char* out, int cap) {
+    char dir[KBP_PATH];
+    int from_data = 0;
+    if (!out || cap < 1) return 0;
+    out[0] = '\0';
+    if (!kbp_dir(a, dir, (int)sizeof(dir), &from_data) || !from_data) return 0;
+    return kbp_settings_dir(a, out, cap);
+}
+
+void rui_kbp_also_read(const char* dir, const char* usual) {
+    if (!dir || !dir[0] || !usual || strlen(dir) >= KBP_PATH || strlen(usual) >= KBP_PATH ||
+        !strcmp(dir, usual))
+        usual = "";
+    if (!usual[0]) dir = "";
+    if (!strcmp(s_also_for, dir) && !strcmp(s_also, usual)) return;
+    snprintf(s_also_for, sizeof(s_also_for), "%s", dir);
+    snprintf(s_also, sizeof(s_also), "%s", usual);
+    ++s_generation;
+}
+
+static int kbp_settings_dir(const RuiKbAdapter* a, char* out, int cap) {
+    int n = 0;
+    out[0] = '\0';
+    {
         char under[300];
         const char* base;
         if (a->legacy_subdir && a->legacy_subdir[0])
@@ -423,9 +542,8 @@ int rui_kbp_save_as(const RuiKbAdapter* a, const char* dir, const char* name,
     if (!kbp_adapter_ok(a, player) || !dir || !dir[0]) return RUI_KBP_IO;
     /* A profile that is there keeps the spelling its file has: "wasd" over
      * "WASD" is one profile, not two. */
-    if (kbp_find(dir, name, path, sizeof(path))) {
-        if (!replace) return RUI_KBP_EXISTS;
-    } else {
+    if (!replace && kbp_find(dir, name, path, sizeof(path))) return RUI_KBP_EXISTS;
+    if (!kbp_find_own(dir, name, path, sizeof(path))) {
         if (!kbp_file_of(dir, name, path, sizeof(path))) return RUI_KBP_IO;
         kbp_make_dirs(dir);
     }
@@ -474,7 +592,8 @@ int rui_kbp_rename(const char* dir, const char* from, const char* to) {
     const int checked = kbp_check_name(to);
     if (checked != RUI_KBP_OK) return checked;
     if (kbp_check_name(from) != RUI_KBP_OK) return RUI_KBP_BAD_NAME;
-    if (!kbp_find(dir, from, old_path, sizeof(old_path))) return RUI_KBP_NOT_FOUND;
+    if (!kbp_find_own(dir, from, old_path, sizeof(old_path)))
+        return kbp_find(dir, from, old_path, sizeof(old_path)) ? RUI_KBP_SHARED : RUI_KBP_NOT_FOUND;
     /* Another spelling of its own name is a rename; any other profile's name is taken. */
     if (kbp_compare(from, to) != 0 && kbp_find(dir, to, taken, sizeof(taken)))
         return RUI_KBP_EXISTS;
@@ -489,7 +608,8 @@ int rui_kbp_delete(const char* dir, const char* name) {
     char path[KBP_PATH];
     if (name && kbp_is_default(name)) return RUI_KBP_PROTECTED;
     if (kbp_check_name(name) != RUI_KBP_OK) return RUI_KBP_BAD_NAME;
-    if (!kbp_find(dir, name, path, sizeof(path))) return RUI_KBP_NOT_FOUND;
+    if (!kbp_find_own(dir, name, path, sizeof(path)))
+        return kbp_find(dir, name, path, sizeof(path)) ? RUI_KBP_SHARED : RUI_KBP_NOT_FOUND;
     const int ok = remove(path) == 0;
     ++s_generation;
     return ok ? RUI_KBP_OK : RUI_KBP_IO;
@@ -528,7 +648,7 @@ int rui_kbp_in_use(const RuiKbAdapter* a, const char* dir, const char* keys_path
         } else {
             const int count = kbp_files(dir, names);
             for (int i = 0; i < count && !found[0]; ++i)
-                if (kbp_file_of(dir, names[i], path, sizeof(path)) &&
+                if (kbp_find(dir, names[i], path, sizeof(path)) &&
                     kbp_op_matches_file(a, keys_path, player, path))
                     snprintf(found, sizeof(found), "%s", names[i]);
         }

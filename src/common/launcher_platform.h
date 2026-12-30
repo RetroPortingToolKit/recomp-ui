@@ -30,6 +30,12 @@ extern "C" {
 typedef struct LauncherPlatform {
     SDL_Window*   window;
     SDL_GLContext gl;
+    // A composed host may lend its persistent window. Only our GL context and
+    // SDL subsystems initialized for this call are released on that path.
+    bool borrowed_window;
+    Uint32 borrowed_subsystems;
+    SDL_Window* previous_gl_window;
+    SDL_GLContext previous_gl;
 
     // Logical (DPI-independent) UI size — what layout & hit-testing use.
     int   logical_w, logical_h;
@@ -57,6 +63,10 @@ typedef struct LauncherPlatform {
 bool launcher_platform_open(LauncherPlatform* p, const char* title,
                             int logical_w, int logical_h);
 
+// Attach to a host-owned, already initialized SDL OpenGL window without
+// changing its caption, size, visibility or focus. Creates our own GL context.
+bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window);
+
 // Apply an image file as the window / taskbar icon. The launcher and the game
 // it boots are one product to the player, so the launcher must not sit in the
 // task switcher under the toolkit's default placeholder while the game beside
@@ -76,8 +86,10 @@ void launcher_platform_refresh_metrics(LauncherPlatform* p);
 // Present the current GL framebuffer.
 void launcher_platform_present(LauncherPlatform* p);
 
-// Tear down GL context + window and reset GL attributes, so the game runtime's
+// Tear down our GL context + owned window and reset GL attributes, so the game runtime's
 // SDL layer starts from a clean slate afterward.
+// A borrowed window is never destroyed and SDL_Quit is never called for it;
+// any previous host GL context is restored after releasing the launcher's.
 // By default this also calls SDL_Quit(). Hosts that already initialized SDL and
 // will continue using it after the launcher (typical in-process game boot)
 // should call launcher_platform_set_quit_sdl(false) first so subsystems stay up.

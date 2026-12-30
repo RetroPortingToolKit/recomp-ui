@@ -42,11 +42,13 @@ typedef struct { const char* label; int code; } ButtonDef;
 // rows). A profile that leaves ControllerSpec.modes NULL keeps the legacy
 // PSX-shaped selector (Analog/D-Pad) with the
 // full button set in every mode — PSX itself is untouched by this concept.
-typedef struct { int mode; const char* label; int button_count; } PadModeDef;
+// `help` (appended; NULL in older initializers) is the Type list's tooltip:
+// what the console sees in the port when this mode is chosen.
+typedef struct { int mode; const char* label; int button_count; const char* help; } PadModeDef;
 
 typedef struct {
     const ButtonDef* buttons; int button_count;   // per-system base set (rebind page)
-    const char* image;                             // base pad art (fallback / no pad-mode)
+    const char* image;                             // base pad art; NULL legacy fallback, empty hides
     const char* image_analog, *image_digital;       // optional mode-swap pair (PSX-style)
     int  max_players;                              // 1..RECOMP_LAUNCHER_MAX_PLAYERS
     int  has_pad_mode;                              // analog/digital selector offered
@@ -91,6 +93,14 @@ typedef struct {
     // adding this changed no console until it opted in. See
     // launcher_model_dashboard_tabbed().
     int  player_tabs;
+    // ---- title-locked pad types ---------------------------------------------
+    // What the Type list shows for a title that locks its pad type
+    // (pad_mode_selectable 0) to a mode the player does not otherwise choose
+    // from: PSX lists one automatic DualShock, but a locked title fixes a
+    // DualShock in analog mode or a plain digital pad, and the list names
+    // that device. NULL (the zero-fill of every older positional initializer)
+    // looks the locked mode up in `modes` / the legacy set, as before.
+    const PadModeDef* locked_modes; int locked_mode_count;
 } ControllerSpec;
 
 // ---- Save module --------------------------------------------------------------
@@ -112,6 +122,7 @@ typedef struct {
     // appended additively (older positional initializers zero-fill):
     int widescreen_cells;   // Genesis-ish: "extra cells per side" stepper shown while widescreen is on
     int fmv_filter;         // PSX-ish: how a decoded low-res movie is scaled to the window
+    int hide_legacy_filter; // host has no final-image filtering control
 } VideoSpec;
 
 // ---- Verify module --------------------------------------------------------------
@@ -191,6 +202,29 @@ typedef struct SystemProfile {
     // (launcher_model_set_start_entries) and carries the choice to the host;
     // see consoles/psx/psx_start_from.h. Appended, so the other rows have 0.
     int start_from;
+    // 1 when Home has a picker row for every required system file the game
+    // declares (GameInfo.system_files), right below the ROM's. 0: they are
+    // only picked in Settings > System. Appended, so the other rows have 0.
+    int home_system_files;
+    // 1 when the picked file is identified by every one of its bytes, for a
+    // console whose files have no copier or iNES header: a file whose size is
+    // 512 above a multiple of 1024 is no .smc there (launcher_rom_body.h).
+    // Appended, so the other rows have 0 and lose such a header as before.
+    int rom_whole_file;
+    // 1 when the Game card without a file reads as the disc consoles' does
+    // before a disc is picked: a neutral mark, and a dash where the Region will
+    // be. Appended, so the other rows have 0 and keep the amber cross and the
+    // title's region there.
+    int neutral_empty_card;
+    // 1 when a peripheral slot whose keyboard went to a player's Input has it
+    // back as soon as no player uses it (RecompLauncherCPeripheral.
+    // keyboard_waits). Appended, so the other rows have 0: there the slot stays
+    // disconnected until somebody picks the keyboard for it.
+    int keyboard_returns;
+    // 1 when the "(?)" marks are stops for the keyboard and the controller, which
+    // then open what the mouse opens. Appended, so the other rows have 0: there
+    // only the mouse reads them, and navigation has no additional stops.
+    int help_marks_in_nav;
 } SystemProfile;                                    // ONE ROW PER CONSOLE
 
 // ---- shared panel composition arrays (NULL-terminated) --------------------------

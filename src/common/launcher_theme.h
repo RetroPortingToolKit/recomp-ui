@@ -9,6 +9,8 @@
 #ifndef LAUNCHER_NG_THEME_H
 #define LAUNCHER_NG_THEME_H
 
+#include <string.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -43,7 +45,7 @@ typedef struct {
     float row_height;
     float font_body, font_title, font_small;
     float focus_ring_width;
-    int   background_style; // 0=plain,1=original procedural PS2 towers
+    int   background_style; // 0=plain,1=original procedural PS2 towers,2=PSP waves,3=Dreamcast spiral,4=3DS tiles
     int   scanlines;      // 1 = draw the CRT scanline overlay, 0 = flat (e.g. PSX)
 } LauncherTheme;
 
@@ -326,13 +328,160 @@ static inline LauncherTheme launcher_theme_psp(void){
     t.border=lng_rgba(.65f,.82f,.95f,.28f);t.scanlines=0;t.radius_lg=16;t.background_style=2;return t;
 }
 
+// Virtual Boy: red LED light on black, neutral controller-shell chrome.
+static inline LauncherTheme launcher_theme_vb(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(0.025f, 0.020f, 0.024f, 1.0f);
+    t.background2     = lng_rgba(0.075f, 0.027f, 0.035f, 1.0f);
+    t.panel           = lng_rgba(0.080f, 0.067f, 0.075f, 1.0f);
+    t.panel_hovered   = lng_rgba(0.145f, 0.098f, 0.110f, 1.0f);
+    t.control         = lng_rgba(0.137f, 0.110f, 0.122f, 1.0f);
+    t.control_hovered = lng_rgba(0.204f, 0.137f, 0.153f, 1.0f);
+    t.border          = lng_rgba(0.290f, 0.153f, 0.173f, 1.0f);
+    t.accent          = lng_rgba(0.918f, 0.114f, 0.153f, 1.0f);
+    t.accent_dim      = lng_rgba(0.584f, 0.059f, 0.086f, 1.0f);
+    t.accent2         = lng_rgba(1.0f, 0.267f, 0.294f, 1.0f);
+    t.accent_text     = lng_rgba(1.0f, 0.965f, 0.969f, 1.0f);
+    t.text            = lng_rgba(0.957f, 0.929f, 0.937f, 1.0f);
+    t.text_muted      = lng_rgba(0.663f, 0.588f, 0.608f, 1.0f);
+    t.focus_ring      = lng_rgba(1.0f, 0.443f, 0.471f, 1.0f);
+    t.scanlines       = 0;
+    return t;
+}
+
+static inline LauncherTheme launcher_theme_saturn(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background = lng_rgba(.031f, .051f, .106f, 1.f);
+    t.background2 = lng_rgba(.077f, .111f, .218f, 1.f);
+    t.panel = lng_rgba(.068f, .092f, .166f, 1.f);
+    t.panel_hovered = lng_rgba(.116f, .151f, .254f, 1.f);
+    t.control = lng_rgba(.095f, .126f, .208f, 1.f);
+    t.control_hovered = lng_rgba(.145f, .191f, .306f, 1.f);
+    t.border = lng_rgba(.202f, .262f, .407f, 1.f);
+    t.accent = lng_rgba(.396f, .702f, 1.f, 1.f);
+    t.accent_dim = lng_rgba(.220f, .482f, .871f, 1.f);
+    t.accent_text = lng_rgba(.020f, .070f, .145f, 1.f);
+    t.accent2 = lng_rgba(.745f, .663f, 1.f, 1.f);
+    t.text = lng_rgba(.925f, .949f, .984f, 1.f);
+    t.text_muted = lng_rgba(.612f, .670f, .788f, 1.f);
+    t.focus_ring = t.accent2;
+    t.scanlines = 0;
+    return t;
+}
+
+// Dreamcast: smoked silver, warm orange and translucent cards. Keep readable
+// text and semantic status colors while the background carries the identity.
+static inline LauncherTheme launcher_theme_dreamcast(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(.055f, .064f, .080f, 1);
+    t.background2     = lng_rgba(.145f, .155f, .180f, 1);
+    t.panel           = lng_rgba(.115f, .130f, .155f, .91f);
+    t.panel_hovered   = lng_rgba(.190f, .210f, .245f, .96f);
+    t.control         = lng_rgba(.195f, .215f, .250f, .95f);
+    t.control_hovered = lng_rgba(.265f, .285f, .325f, 1);
+    t.border          = lng_rgba(.520f, .555f, .610f, .43f);
+    t.accent          = lng_rgba(1.0f, .365f, .145f, 1);
+    t.accent_dim      = lng_rgba(.900f, .290f, .080f, 1);
+    t.accent_text     = lng_rgba(.075f, .025f, .015f, 1);
+    t.accent2         = lng_rgba(1.0f, .690f, .480f, 1);
+    t.text            = lng_rgba(.960f, .965f, .980f, 1);
+    t.text_muted      = lng_rgba(.680f, .720f, .785f, 1);
+    t.focus_ring      = lng_rgba(.500f, .800f, 1.0f, 1);
+    t.scanlines = 0;
+    t.background_style = 3;   // quiet animated spiral behind the cards
+    t.radius_lg = 16;
+    return t;
+}
+
+#include "consoles/gamecube/gamecube_theme.h"
+#include "consoles/3ds/3ds_theme.h"
+
+// Original Xbox: black shell, charcoal surfaces and the bright green identity.
+// Dark CTA text stays legible on green; keyboard/gamepad focus uses the same
+// green family. Shared tokens apply to both launcher backends.
+static inline LauncherTheme launcher_theme_xbox(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(0.027f, 0.035f, 0.027f, 1.0f); // #070907
+    t.background2     = lng_rgba(0.051f, 0.067f, 0.047f, 1.0f); // #0D110C
+    t.panel           = lng_rgba(0.067f, 0.082f, 0.063f, 1.0f); // #111510
+    t.panel_hovered   = lng_rgba(0.110f, 0.145f, 0.094f, 1.0f); // #1C2518
+    t.control         = lng_rgba(0.094f, 0.114f, 0.086f, 1.0f); // #181D16
+    t.control_hovered = lng_rgba(0.145f, 0.188f, 0.114f, 1.0f); // #25301D
+    t.border          = lng_rgba(0.227f, 0.282f, 0.196f, 1.0f); // #3A4832
+    t.accent          = lng_rgba(0.608f, 0.941f, 0.043f, 1.0f); // #9BF00B
+    t.accent_dim      = lng_rgba(0.365f, 0.647f, 0.027f, 1.0f); // #5DA507
+    t.accent_text     = lng_rgba(0.027f, 0.035f, 0.027f, 1.0f);
+    t.accent2         = t.accent;
+    t.text            = lng_rgba(0.933f, 0.949f, 0.918f, 1.0f); // #EEF2EA
+    t.text_muted      = lng_rgba(0.620f, 0.667f, 0.588f, 1.0f); // #9EAA96
+    t.focus_ring      = lng_rgba(0.737f, 1.000f, 0.329f, 1.0f); // #BCFF54
+    t.scanlines       = 0;
+    return t;
+}
+
+// Xbox 360: graphite shell with the console's green and a lighter focus ring.
+static inline LauncherTheme launcher_theme_xbox360(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(0.043f, 0.047f, 0.051f, 1.0f); // #0B0C0D
+    t.background2     = lng_rgba(0.075f, 0.082f, 0.086f, 1.0f); // #131516
+    t.panel           = lng_rgba(0.094f, 0.102f, 0.110f, 1.0f); // #181A1C
+    t.panel_hovered   = lng_rgba(0.137f, 0.153f, 0.161f, 1.0f); // #232729
+    t.control         = lng_rgba(0.118f, 0.129f, 0.137f, 1.0f); // #1E2123
+    t.control_hovered = lng_rgba(0.169f, 0.188f, 0.196f, 1.0f); // #2B3032
+    t.border          = lng_rgba(0.255f, 0.282f, 0.294f, 1.0f); // #41484B
+    t.accent          = lng_rgba(0.063f, 0.486f, 0.063f, 1.0f); // #107C10
+    t.accent_dim      = lng_rgba(0.043f, 0.353f, 0.043f, 1.0f); // #0B5A0B
+    t.accent_text     = lng_rgba(0.965f, 0.973f, 0.965f, 1.0f);
+    t.accent2         = t.accent;
+    t.text            = lng_rgba(0.933f, 0.941f, 0.945f, 1.0f); // #EEF0F1
+    t.text_muted      = lng_rgba(0.604f, 0.635f, 0.651f, 1.0f); // #9AA2A6
+    t.focus_ring      = lng_rgba(0.388f, 0.780f, 0.263f, 1.0f); // #63C743
+    t.scanlines       = 0;
+    return t;
+}
+
+// Wii U: blue-black slate with the light blue of the console's logo, flat.
+static inline LauncherTheme launcher_theme_wiiu(void) {
+    LauncherTheme t = launcher_theme_default();
+    t.background      = lng_rgba(0.035f, 0.055f, 0.071f, 1.0f); // #090E12
+    t.background2     = lng_rgba(0.067f, 0.102f, 0.125f, 1.0f); // #111A20
+    t.panel           = lng_rgba(0.078f, 0.114f, 0.137f, 1.0f); // #141D23
+    t.panel_hovered   = lng_rgba(0.118f, 0.176f, 0.212f, 1.0f); // #1E2D36
+    t.control         = lng_rgba(0.102f, 0.149f, 0.180f, 1.0f); // #1A262E
+    t.control_hovered = lng_rgba(0.145f, 0.216f, 0.259f, 1.0f); // #253742
+    t.border          = lng_rgba(0.184f, 0.275f, 0.325f, 1.0f); // #2F4653
+    t.accent          = lng_rgba(0.000f, 0.588f, 0.784f, 1.0f); // #0096C8
+    t.accent_dim      = lng_rgba(0.000f, 0.427f, 0.576f, 1.0f); // #006D93
+    t.accent_text     = lng_rgba(1.0f, 1.0f, 1.0f, 1.0f);
+    t.accent2         = t.accent;
+    t.text            = lng_rgba(0.925f, 0.953f, 0.965f, 1.0f); // #ECF3F6
+    t.text_muted      = lng_rgba(0.561f, 0.643f, 0.690f, 1.0f); // #8FA4B0
+    t.focus_ring      = lng_rgba(0.478f, 0.839f, 0.965f, 1.0f); // #7AD6F6
+    t.scanlines       = 0;
+    return t;
+}
+
 static inline LauncherTheme launcher_theme_by_name(const char* name) {
+    if (name && !strcmp(name, "wiiu")) return launcher_theme_wiiu();
+    if (name && (!strcmp(name, "xbox360") || !strcmp(name, "XBOX 360") || !strcmp(name, "x360")))
+        return launcher_theme_xbox360();
+    if (name && (!strcmp(name, "xbox") || !strcmp(name, "XBOX") || !strcmp(name, "ogxbox")))
+        return launcher_theme_xbox();
+    if(name && !strcmp(name,"3ds")) return launcher_theme_3ds();
+    if(name && !strcmp(name,"gamecube")) return launcher_theme_gamecube();
+    if (name && strcmp(name, "saturn") == 0)
+        return launcher_theme_saturn();
+    if (name && (name[0] == 'v' || name[0] == 'V') && (name[1] == 'b' || name[1] == 'B') && !name[2])
+        return launcher_theme_vb();
     if (name && (name[0]=='p'||name[0]=='P') && (name[1]=='s'||name[1]=='S') && (name[2]=='p'||name[2]=='P') && !name[3]) return launcher_theme_psp();
     if (name && (name[0]=='c' || name[0]=='C') &&
         (name[1]=='d' || name[1]=='D') && (name[2]=='i' || name[2]=='I') && !name[3])
         return launcher_theme_cdi();
 
     if(name && name[0]=='p' && name[1]=='s' && name[2]=='2' && !name[3]) return launcher_theme_ps2();
+    if (name && (!strcmp(name, "dreamcast") || !strcmp(name, "DREAMCAST") ||
+                 !strcmp(name, "dc")))
+        return launcher_theme_dreamcast();
     if (name && (name[0] == 'p' || name[0] == 'P') &&
         (name[1] == 's' || name[1] == 'S'))
         return launcher_theme_psx();

@@ -20,6 +20,13 @@
 #endif
 
 static int window_opened = 0;
+static bool hidden_window;
+static const char* assets_directory;
+void launcher_platform_set_hidden_window(bool value) { hidden_window=value; }
+void launcher_backend_set_assets_directory(const char* directory) { assets_directory=directory; }
+bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
+    (void)p;(void)window;abort();return false;
+}
 
 bool launcher_platform_open(LauncherPlatform* p, const char* title, int w, int h) {
     (void)p; (void)title; (void)w; (void)h;
@@ -31,6 +38,8 @@ void launcher_platform_set_icon(LauncherPlatform* p, const char* icon) { (void)p
 void launcher_platform_set_quit_sdl(bool value) { (void)value; }
 void launcher_boot_timing_mark(const char* phase) { (void)phase; }
 int launcher_file_picker_selftest(void) { return 0; }
+void recomp_camera_begin(const RecompLauncherCGameInfo* game) { (void)game; }
+void recomp_camera_resolve(const RecompLauncherCSettings* settings) { (void)settings; }
 void launcher_binds_load(LauncherModel* m, const char* config, const char* binds) {
     (void)m; (void)config; (void)binds;
 }

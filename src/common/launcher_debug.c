@@ -26,7 +26,19 @@ static int   g_cmd_index = 0;
 static int   g_wait_frames = 0;
 static bool  g_active = false;
 static bool  g_resume_after_launch = false;
+static bool  g_wait_play = false;
+static int (*g_play_handler)(LauncherModel*);
 static int (*g_netplay_handler)(LauncherModel*, const char*);
+
+void launcher_debug_set_play_handler(int (*handler)(LauncherModel*)) {
+    g_play_handler = handler;
+}
+
+void launcher_debug_note_launch(void) {
+    if (!g_active) return;
+    g_wait_play = false;
+    g_resume_after_launch = true;
+}
 
 void launcher_debug_set_netplay_handler(int (*handler)(LauncherModel*, const char*)) {
     g_netplay_handler = handler;
@@ -39,11 +51,11 @@ void launcher_debug_init_script(const char* s) {
     g_cmd_count = 0;
     g_cmd_index = 0;
     g_wait_frames = 0;
+    g_wait_play = false;
     g_active = false;
     if (!s || !s[0]) return;
 
     snprintf(g_script, sizeof(g_script), "%s", s);
-    g_cmd_count = 0;
     char* tok = strtok(g_script, ";");
     while (tok && g_cmd_count < LNG_MAX_CMDS) {
         while (*tok == ' ') ++tok;          // trim leading spaces
@@ -96,15 +108,17 @@ bool launcher_capture_png(const char* path, int w, int h) {
 // Synthesize a click at logical window coords: warp the cursor (so backends
 // that sample SDL_GetMouseState see it) and push button events (so backends
 // that consume the event queue see it). Covers both ImGui and Clay.
+/* button 0: the pointer only moves there. */
 static void synth_click(LauncherPlatform* p, float x, float y, int button) {
+    const bool hidden=(SDL_GetWindowFlags(p->window)&SDL_WINDOW_HIDDEN)!=0;
 #if defined(LNG_SDL3)
-    SDL_WarpMouseInWindow(p->window, x, y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, x, y);
 #else
     // SDL2 stores mouse coordinates as integers. Make its existing truncation
     // behavior explicit while preserving SDL3's subpixel coordinates.
     const int event_x = (int)x;
     const int event_y = (int)y;
-    SDL_WarpMouseInWindow(p->window, event_x, event_y);
+    if (!hidden) SDL_WarpMouseInWindow(p->window, event_x, event_y);
 #endif
 
     SDL_Event e;
@@ -117,6 +131,7 @@ static void synth_click(LauncherPlatform* p, float x, float y, int button) {
     e.motion.x = event_x; e.motion.y = event_y;
 #endif
     SDL_PushEvent(&e);
+    if (!button) return;
 
     SDL_zero(e);
     e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -149,6 +164,7 @@ static void synth_key(LauncherPlatform* p, SDL_Keycode key) {
         );
     SDL_Event e;
     SDL_zero(e);
+    e.key.windowID = SDL_GetWindowID(p->window);
     e.type = SDL_EVENT_KEY_DOWN;
 #if defined(LNG_SDL3)
     /* ImGui's SDL3 backend drops key events for no known window. */
@@ -188,6 +204,32 @@ static void synth_pad_axis(int axis, int value) {
     LNG_EVGAXISVAL(e) = (Sint16)value; SDL_PushEvent(&e);
 }
 
+/* A button of a virtual controller, attached at its first use: SDL and the UI's
+ * navigation read its state as they read a real one's. */
+static void virtual_pad_button(int button, bool down) {
+#if defined(LNG_SDL3)
+    static SDL_Joystick* stick;
+    if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT) return;
+    if (!stick) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.vendor_id = 0x1209; desc.product_id = 0x7e57;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT; desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Launcher script pad";
+        const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        stick = id ? SDL_OpenJoystick(id) : NULL;
+        if (!stick) { fprintf(stderr, "[dbg] no virtual controller: %s\n", SDL_GetError()); return; }
+        SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+        SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+    }
+    SDL_SetJoystickVirtualButton(stick, button, down);
+#else
+    (void)button; (void)down;
+    fprintf(stderr, "[dbg] vpad needs SDL3\n");
+#endif
+}
+
 static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     if (!g_active) return false;
 
@@ -195,6 +237,15 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     // otherwise a script that clicks PLAY and then ends would overwrite LAUNCH
     // with the script-exhausted QUIT below.
     if (m && m->action != LNG_ACTION_NONE) return false;
+
+    /* PLAY is deferred by the normal UI and may own a preparation worker.
+     * Do not let script EOF/quit cancel it before the launch result arrives. */
+    if (g_wait_play) {
+        if (!m || launcher_model_launch_announced(m)) return false;
+        g_wait_play = false;
+        fprintf(stderr, "[dbg] Play preparation refused: %s\n", m->mod_status);
+        return true;
+    }
 
     if (g_wait_frames > 0) { --g_wait_frames; return false; }
 
@@ -206,15 +257,52 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
     /* No model pointer is available on this path. Defer model operations,
      * including unknown future commands, until exclusive provider work ends. */
     if (!m && strncmp(c, "size:", 5) && strncmp(c, "click:", 6) &&
-        strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
+        strncmp(c, "hover:", 6) && strncmp(c, "vpad:", 5) && strncmp(c, "key:", 4) && strncmp(c, "text:", 5) &&
         strncmp(c, "wait:", 5) && strncmp(c, "shot:", 5) && strcmp(c, "quit"))
         return false;
     g_cmd_index++;
 
-    if (strncmp(c, "view:", 5) == 0) {
+    if(strncmp(c,"media-key:",10)==0) {
+        launcher_model_set_system_media_key_path(m,c+10);
+    } else if(strncmp(c,"media-options:",14)==0) {
+        if(m->system_media_advanced_set)m->system_media_advanced_set(atoi(c+14)!=0);
+    } else if(strncmp(c,"dlcs:",5)==0) {
+        /* Owned SDL command paths use | as a separator, not a shell. */
+        char* copy=(char*)malloc(strlen(c+5)+1);
+        if(copy) {
+            strcpy(copy,c+5);size_t count=1;for(const char* p=copy;*p;++p)if(*p=='|')++count;
+            const char** paths=(const char**)calloc(count,sizeof(*paths));
+            if(paths) {
+                size_t at=0;paths[at++]=copy;
+                for(char* p=copy;*p;++p)if(*p=='|'){*p=0;paths[at++]=p+1;}
+                launcher_model_import_dlcs(m,paths,at);free(paths);
+            }
+            free(copy);
+        }
+    } else if (strncmp(c, "media:", 6) == 0) {
+        /* Script an owned import without opening a desktop file picker. */
+        if(m->system_media_title)launcher_model_start_prepare_disc(m,c+6);
+    } else if (strncmp(c, "peripheral:", 11) == 0) {
+        int slot=-1,kind=-1,ro=-1,offset=0;
+        if(sscanf(c+11,"%d,%d,%d,%n",&slot,&kind,&ro,&offset)==3 && offset>0 &&
+           slot>=0 && slot<m->num_peripherals && m->peripherals) {
+            RecompLauncherCPeripheralConfig config={0};
+            const char* path=c+11+offset;
+            if(strlen(path)<sizeof config.image_path && (ro==0 || ro==1)) {
+                config.kind=kind;config.read_only=ro;strcpy(config.image_path,path);
+                if(!launcher_model_set_peripheral(m,slot,&config))
+                    fprintf(stderr,"[dbg] peripheral: %s\n",m->peripherals[slot].error);
+            }
+        }
+    } else if (strncmp(c, "dlc:", 4) == 0) {
+        launcher_model_import_dlc(m, c + 4);
+    } else if (strncmp(c, "view:", 5) == 0) {
         const char* v = c + 5;
         if      (strcmp(v, "dashboard")  == 0) launcher_model_set_view(m, LNG_VIEW_DASHBOARD);
         else if (strcmp(v, "settings")   == 0) launcher_model_set_view(m, LNG_VIEW_SETTINGS);
+        else if (strcmp(v, "mods")       == 0) launcher_model_set_view(m, LNG_VIEW_MODS);
+        else if (strcmp(v, "custom_content") == 0)
+            launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
         else if (strcmp(v, "controller") == 0) launcher_model_set_view(m, LNG_VIEW_CONTROLLER);
         else if (strcmp(v, "assist_tools") == 0) launcher_model_set_view(m, LNG_VIEW_ASSIST_TOOLS);
         else if (strcmp(v, "credits") == 0) launcher_model_set_view(m, LNG_VIEW_CREDITS);
@@ -229,6 +317,13 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             launcher_model_set_view(m, LNG_VIEW_NETPLAY);
         }
         else if (strcmp(v, "lobby") == 0) launcher_model_set_view(m, LNG_VIEW_LOBBY);
+    } else if (strcmp(c, "play") == 0) {
+        if (!g_play_handler || !g_play_handler(m)) {
+            fprintf(stderr, "[dbg] Play refused by the normal launch gate\n");
+            return true;
+        }
+        g_wait_play = m->action != LNG_ACTION_LAUNCH;
+        fprintf(stderr, "[dbg] Play requested through the normal button action\n");
     } else if (strncmp(c, "netplay:", 8) == 0) {
         const int result = g_netplay_handler ? g_netplay_handler(m, c + 8) : -1;
         if (result == 0) --g_cmd_index; /* membership/RTT, never a wall cutoff */
@@ -238,6 +333,24 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         }
     } else if (strncmp(c, "mod-select:", 11) == 0) {
         m->mod_selected = atoi(c + 11);
+    } else if (strncmp(c, "mod-install:", 12) == 0) {
+        const int done = m->mods && m->mods->install_archive && m->mods->install_archive(m->mods->ctx, c + 12);
+        fprintf(stderr, "[dbg] mod %s\n", done ? "installed" : m->mods && m->mods->last_error ? m->mods->last_error(m->mods->ctx) : "not installed");
+    } else if (strcmp(c, "mods") == 0) {
+        RecompLauncherCModFeature feature;
+        for (int i = 0; m->mods && m->mods->feature_get && m->mods->feature_get(m->mods->ctx, i, &feature); i++)
+            fprintf(stderr, "[dbg] mod %d %s/%s %s \"%s\" %s\n", i, feature.package_id, feature.id, feature.enabled ? "on" : "off", feature.name, feature.status);
+        if (m->mod_status[0]) fprintf(stderr, "[dbg] mods: %s\n", m->mod_status);
+    } else if (strncmp(c, "mod-enable:", 11) == 0) {
+        RecompLauncherCModFeature feature;
+        if (m->mods && m->mods->feature_get && m->mods->feature_enable &&
+            m->mods->feature_get(m->mods->ctx, m->mod_selected, &feature)) {
+            RecompLauncherCModDiagnostic said;
+            if (!m->mods->feature_enable(m->mods->ctx, feature.package_id, feature.id, atoi(c + 11)))
+                fprintf(stderr, "Launcher script: mod refused: %s\n", m->mods->last_error ? m->mods->last_error(m->mods->ctx) : "");
+            for (int i = 0; m->mods->diagnostic_get && m->mods->diagnostic_get(m->mods->ctx, feature.package_id, feature.id, i, &said); i++)
+                fprintf(stderr, "[dbg] %s/%s: %s (%s)\n", feature.package_id, feature.id, said.message, said.resource);
+        }
     } else if (strncmp(c, "mod-option:", 11) == 0) {
         char option[RECOMP_LAUNCHER_MOD_ID_MAX];
         const char* value = strchr(c + 11, ':');
@@ -261,11 +374,82 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
             resource[path - (c + 16)] = 0;
             launcher_model_import_mod_resource(m, feature.package_id, feature.id, resource, path + 1);
         }
+    } else if (strncmp(c, "rom:", 4) == 0) {
+        /* The Home ROM picker's pick, without a file dialog. */
+        launcher_model_set_rom(m, c + 4);
+    } else if (strncmp(c, "system-file:", 12) == 0) {
+        char id[64];
+        const char* path = strchr(c + 12, '|');
+        if (!path || path == c + 12 || (size_t)(path - (c + 12)) >= sizeof id) {
+            fprintf(stderr, "[dbg] Invalid system-file selection\n");
+        } else {
+            memcpy(id, c + 12, (size_t)(path - (c + 12)));
+            id[path - (c + 12)] = 0;
+            if (!launcher_model_set_system_file(m, id, path + 1))
+                fprintf(stderr, "[dbg] System file refused: %s\n", id);
+        }
+    } else if (strncmp(c, "home-file:", 10) == 0) {
+        /* A Browse button of Home and its pick: refused for a file that Home
+         * has no row for, also when Settings has one. */
+        char id[64];
+        const char* path = strchr(c + 10, '|');
+        if (!path || path == c + 10 || (size_t)(path - (c + 10)) >= sizeof id) {
+            fprintf(stderr, "[dbg] Invalid home-file selection\n");
+        } else {
+            memcpy(id, c + 10, (size_t)(path - (c + 10)));
+            id[path - (c + 10)] = 0;
+            if (!launcher_model_pick_home_file(m, id, path + 1))
+                fprintf(stderr, "[dbg] Home file refused: %s\n", id);
+        }
+    } else if (strncmp(c, "companion-file:", 15) == 0) {
+        LngFileRow row;
+        if (!launcher_model_companion_row(m, &row)) fprintf(stderr, "[dbg] Nothing is asked for\n");
+        else launcher_model_set_system_file(m, row.id, c + 15);
+    } else if (strcmp(c, "companion-cancel") == 0) {
+        launcher_model_companion_cancel(m);
+    } else if (strcmp(c, "home-files") == 0) {
+        /* What Home shows for each file, and why Play is off. */
+        static const char* const states[] = { "missing", "refused", "verified" };
+        char why[2048];
+        LngFileRow row;
+        if (launcher_model_companion_row(m, &row))
+            fprintf(stderr, "[dbg] asks for %s: %s%s%s\n", row.id, row.state == LNG_FILE_REFUSED ? row.status : "",
+                    row.state == LNG_FILE_REFUSED ? " | " : "", m->companion_ask);
+        for (int i = 0; launcher_model_home_file_get(m, i, &row); ++i)
+            fprintf(stderr, "[dbg] home file %d %s %s | %s | %s | %s | [%s]\n", i, row.id,
+                    states[row.state], row.headline, row.detail, row.name, row.noun);
+        if (launcher_model_can_launch(m)) fprintf(stderr, "[dbg] play: ready\n");
+        else if (!launcher_model_home_files_blocker(m, why, sizeof why))
+            fprintf(stderr, "[dbg] play: blocked\n");
+        else {
+            for (char* q = why; *q; ++q) if (*q == '\n') *q = ' ';
+            fprintf(stderr, "[dbg] play: blocked: %s\n", why);
+        }
     } else if (strncmp(c, "import-save:", 12) == 0) {
-        // The Saves row's Import, without its file dialog.
-        launcher_model_import_sram(m, c + 12);
+        // The selected game's real preview action, without a file dialog.
+        if (m->save_imports) {
+            launcher_model_save_import_preview(m, m->rom_source_selected, c + 12);
+            if (!m->save_import_request) fprintf(stderr, "[dbg] Save preview refused\n");
+        } else launcher_model_import_sram(m, c + 12);
+        if (!m->save_imports) fprintf(stderr, "[dbg] save: %s\n", m->sram_status);
+    } else if (strncmp(c, "import-save-source:", 19) == 0) {
+        const int source = atoi(c + 19);
+        if (source >= 0 && source < launcher_model_rom_source_count(m) && !m->save_import_confirm_open)
+            m->rom_source_selected = source;
+        else fprintf(stderr, "[dbg] Save source selection refused\n");
+    } else if (strncmp(c, "import-save-file:", 17) == 0) {
+        if (!launcher_model_save_import_select_file(m, m->rom_source_selected, atoi(c + 17)))
+            fprintf(stderr, "[dbg] Save file selection refused\n");
+    } else if (strcmp(c, "import-save-review") == 0) {
+        if (!launcher_model_save_import_request_confirm(m, m->rom_source_selected))
+            fprintf(stderr, "[dbg] Save import review refused\n");
+    } else if (strcmp(c, "import-save-confirm") == 0) {
+        if (!launcher_model_save_import_request_confirm(m, m->rom_source_selected) || !launcher_model_save_import_confirm(m, m->rom_source_selected))
+            fprintf(stderr, "[dbg] Save import confirmation refused\n");
+    } else if (strcmp(c, "import-save-cancel") == 0) {
+        launcher_model_save_import_cancel(m);
     } else if (strcmp(c, "wait-ready") == 0) {
-        if (m->setup_preparing) --g_cmd_index;
+        if (m->setup_preparing || launcher_model_custom_content_busy(m)) --g_cmd_index;
     } else if (strncmp(c, "player:", 7) == 0) {
         // Select which player the Controller view configures. Clamp to the
         // launcher's real player range (N64 profiles run up to 4) instead of
@@ -301,6 +485,8 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         if (sscanf(c + 8, "%d,%d", &axis, &value) == 2) synth_pad_axis(axis, value);
     } else if (strncmp(c, "caphk:", 6) == 0) {
         launcher_model_begin_hk_capture(m, (LngHotkey)atoi(c + 6)); // rebind a hotkey
+    } else if (strncmp(c, "caphkpad:", 9) == 0) {
+        launcher_model_begin_hk_pad_capture(m, (LngHotkey)atoi(c + 9)); // its controller shortcut
     } else if (strncmp(c, "capassist:", 10) == 0) {
         int action = 0, pad = 0;
         if (sscanf(c + 10, "%d,%d", &action, &pad) == 2)
@@ -327,7 +513,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         }
     } else if (strncmp(c, "size:", 5) == 0) {
         int w = 0, h = 0;
-        if (sscanf(c + 5, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+        if (!p->borrowed_window && sscanf(c + 5, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
             SDL_SetWindowSize(p->window, w, h);
             launcher_platform_refresh_metrics(p);
         }
@@ -337,6 +523,12 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         if (sscanf(c + 6, "%f,%f,%d", &x, &y, &button) >= 2 &&
             button >= SDL_BUTTON_LEFT && button <= SDL_BUTTON_X2)
             synth_click(p, x, y, button);
+    } else if (strncmp(c, "vpad:", 5) == 0) {
+        int button = -1, down = 0;
+        if (sscanf(c + 5, "%d,%d", &button, &down) == 2) virtual_pad_button(button, down != 0);
+    } else if (strncmp(c, "hover:", 6) == 0) {
+        float x = 0, y = 0;
+        if (sscanf(c + 6, "%f,%f", &x, &y) == 2) synth_click(p, x, y, 0);
     } else if (strncmp(c, "key:", 4) == 0) {
         if (strcmp(c + 4, "escape") == 0) synth_key(p, SDLK_ESCAPE);
         else {
@@ -359,6 +551,21 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
         snprintf(e.text.text, sizeof(e.text.text), "%s", s_text);
 #endif
         SDL_PushEvent(&e);
+    } else if (strncmp(c, "content-import:", 15) == 0 && m) {
+        /* Host test interface: bypass native pickers during importer QA. */
+        char args[1400];
+        snprintf(args, sizeof(args), "%s", c + 15);
+        char* path = strchr(args, '|');
+        char* title = path ? strchr(path + 1, '|') : NULL;
+        if (path && title) {
+            *path++ = 0; *title++ = 0;
+            launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
+            launcher_model_custom_content_import(m, args, path, title);
+        }
+    } else if (strcmp(c, "content-submit") == 0 && m) {
+        launcher_model_custom_content_review_submit(m);
+    } else if (strcmp(c, "content-cancel") == 0 && m) {
+        launcher_model_custom_content_review_cancel(m);
     } else if (strncmp(c, "wait:", 5) == 0) {
         g_wait_frames = atoi(c + 5);
     } else if (strncmp(c, "shot:", 5) == 0) {
@@ -379,7 +586,7 @@ void launcher_debug_step(LauncherPlatform* p, LauncherModel* m) {
     if (g_active && m->action == LNG_ACTION_LAUNCH && g_cmd_index < g_cmd_count &&
         strcmp(g_cmds[g_cmd_index], "netplay:wait-start") == 0)
         ++g_cmd_index;
-    if (g_active && m->action == LNG_ACTION_LAUNCH) g_resume_after_launch = true;
+    if (m->action == LNG_ACTION_LAUNCH) launcher_debug_note_launch();
 }
 
 bool launcher_debug_step_pending(LauncherPlatform* p) {

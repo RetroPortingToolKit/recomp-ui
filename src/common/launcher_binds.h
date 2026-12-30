@@ -79,6 +79,10 @@ void launcher_binds_set_pad_button_slot(LauncherModel* m, int player, int b,
 // (N64: resets the whole device TABLE the player's source selects.)
 void launcher_binds_reset_player(LauncherModel* m, int player);
 
+// Write the device's deadzone where the game reads it. Consoles that save it
+// with the whole gamepad profile ignore this.
+void launcher_binds_save_deadzone(LauncherModel* m, int player);
+
 // ---- N64 gamepad profiles (input.ini, per GUID) ----------------------------
 // Same three actions PSX and SNES offer, on the per-GUID store n64lle's host
 // reads. Every pad capture already writes the section; Save commits the
@@ -106,6 +110,9 @@ void launcher_binds_apply_snes_pad_profile(LauncherModel* m, int player /*1-base
 void launcher_binds_hydrate_snes_pad_names(LauncherModel* m,
                                            const LauncherPad* pads,
                                            int pad_count);
+// The same label for the GBA, whose names live in input.ini.
+void launcher_binds_hydrate_gba_pad_name(LauncherModel* m, const LauncherPad* pads,
+                                         int pad_count);
 
 // ---- PSX gamepad registry (input.ini [gamepads] + [mapping.<guid>]) --------
 // Save Profile: persist this player's selected gamepad name, custom-name flag,
@@ -176,6 +183,14 @@ int launcher_binds_psx_name_is_custom(const char* guid);
 // modifier mask; pass keycode==0 to UNBIND. Persists to config.ini [KeyMap]
 // and refreshes the model's display string.
 void launcher_binds_set_hotkey(LauncherModel* m, LngHotkey h, int keycode, int kmod);
+
+// Its controller shortcut (RECOMP_PAD_HOTKEY bits, 0 = unbound) ->
+// config.ini [PadMap].
+void launcher_binds_set_hotkey_pad(LauncherModel* m, LngHotkey h, uint32_t buttons);
+
+// The PSX actions whose controller shortcut is an assist binding: that index,
+// or -1. The Hotkeys page edits the same binding as the Controller page.
+int launcher_binds_hotkey_assist_index(const LauncherModel* m, LngHotkey h);
 
 // NES Zapper switches were toggled (mouse-as-gun / crosshair). Persists to
 // keybinds.ini [zapper] via the NES-native bridge's surgical writer; the

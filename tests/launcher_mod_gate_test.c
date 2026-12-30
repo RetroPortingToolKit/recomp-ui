@@ -147,6 +147,9 @@ int main(void) {
     assert(!launcher_model_can_open_mods(&m));
     m.rom_present = true; strcpy(m.rom_full,"verified-disc.cue");
     for(int v=0;v<4;v++) { m.verify.verdict=v;assert(launcher_model_can_open_mods(&m)==(v==1)); }
+    m.verify.sbi_status=RECOMP_SBI_MISSING;
+    for(int v=0;v<4;v++) { m.verify.verdict=v;assert(launcher_model_can_open_mods(&m)==(v==1||v==2)); }
+    m.verify.sbi_status=0;
     m.verify.verdict=1;assert(launcher_model_can_open_mods(&m));
     m.profile_handoff=true;assert(!launcher_model_can_open_mods(&m));
     m.profile_handoff=false;m.setup_preparing=true;assert(!launcher_model_can_open_mods(&m));

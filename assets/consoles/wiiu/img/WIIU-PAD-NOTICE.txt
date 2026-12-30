@@ -1,0 +1,24 @@
+Wii U GamePad (pad_wiiu_gamepad.png)
+Photo and background removal by Mariofan13, 18 September 2014.
+Wikimedia Commons, cropped to the GamePad and reduced to 330 x 180 pixels.
+Colours are unchanged.
+https://commons.wikimedia.org/wiki/File:Wii_U_Gamepad_schwarz_transparent.png
+Original file:
+https://upload.wikimedia.org/wikipedia/commons/a/ac/Wii_U_Gamepad_schwarz_transparent.png
+SHA256: deaab402218449bab202d5e07a3cca381c61f1f030b814e7b75abb7820d97af3
+Creative Commons Attribution-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-sa/4.0/
+The reduced picture is under the same licence.
+
+Wii U Pro Controller (pad_wiiu_pro.png)
+Photo by Evan-Amos, 3 March 2017.
+The photographer released this photograph into the public domain worldwide on
+its source description page.
+Wikimedia Commons, cut out of the white backdrop, cropped and reduced to
+330 x 213 pixels. Colours are unchanged.
+https://commons.wikimedia.org/wiki/File:Nintendo-Wii-U-Pro-Controller-Black.jpg
+Original file:
+https://upload.wikimedia.org/wikipedia/commons/7/74/Nintendo-Wii-U-Pro-Controller-Black.jpg
+SHA256: 4b18eabebe3295cabb4d4bf0e0187ba4fb4c144b0c217016141c8e46937d3e16
+
+The controllers and their marks belong to their respective owners.

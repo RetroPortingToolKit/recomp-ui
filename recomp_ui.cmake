@@ -57,6 +57,9 @@ endif()
 set(RUI_SRC    ${RECOMP_UI_ROOT}/src)
 set(RUI_IMGUI  ${RUI_SRC}/third_party/imgui)
 
+# recomp_target_state_browser(): the shared save-state browser alone.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/recomp_state_browser.cmake")
+
 # Windows: launcher executables carry windows/recomp_utf8.manifest, which makes
 # the process code page UTF-8. The file pickers return UTF-8 and the C side
 # opens paths with fopen; without it a ROM, BIOS or install folder with a
@@ -102,6 +105,9 @@ function(_recomp_ui_utf8_manifest TGT)
     file(TO_CMAKE_PATH "${_manifest}" _manifest)
     if(MSVC)
         target_sources(${TGT} PRIVATE "${_manifest}")
+        # Our manifest already supplies asInvoker. Merging the linker's
+        # generated trustInfo can give its attributes the wrong namespace.
+        target_link_options(${TGT} PRIVATE /MANIFESTUAC:NO)
     else()
         set(_rc "${CMAKE_CURRENT_BINARY_DIR}/${TGT}_recomp_utf8_manifest.rc")
         file(WRITE "${_rc}.in" "1 24 \"${_manifest}\"\n")
@@ -224,6 +230,7 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/common/launcher_theme_overrides.c # per-game colors (THEME)
         ${RUI_SRC}/common/launcher_assets_dir.c # assets_dir contract: base dir vs assets folder
         ${RUI_SRC}/common/launcher_launch_options.c
+        ${RUI_SRC}/common/launcher_controller_db.c
         ${RUI_SRC}/common/launcher_mod_text_path.c
         ${RUI_SRC}/common/launcher_i18n.cpp
         ${RUI_SRC}/common/launcher_mod_visibility.c # which mod features/packages the player sees
@@ -271,6 +278,9 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/common/emoji/recomp_emoji_flags.c
         PROPERTIES COMPILE_OPTIONS
         "$<$<C_COMPILER_ID:GNU>:-Wno-stringop-overflow>")
+    # The shared save-state browser (recomp_state_browser.h); nothing calls it
+    # unless the host opts in.
+    recomp_target_state_browser(${TGT})
 
     target_include_directories(${TGT} PRIVATE
         ${RUI_SRC}                   # recomp_launcher.h / launcher_profile.h / launcher_system.h
@@ -306,6 +316,14 @@ function(recomp_target_launcher_ui TGT)
 
     find_package(Threads REQUIRED)
     target_link_libraries(${TGT} PRIVATE Threads::Threads)
+
+    # Engines that pin recomp-input-core share its racing wheel mapping with
+    # the launcher. Resolved at generate time: the engine may add the core after
+    # this call, and hosts without it keep the gamepad-only list.
+    target_link_libraries(${TGT} PRIVATE
+        $<$<TARGET_EXISTS:recomp_input_core>:recomp_input_core>)
+    target_compile_definitions(${TGT} PRIVATE
+        $<$<TARGET_EXISTS:recomp_input_core>:RUI_HAVE_INPUT_CORE=1>)
 
     # OpenGL: the ImGui GL3 backend + launcher_gl.c need the system GL library.
     # Link it here so a host gets it from this ONE call (self-contained) rather

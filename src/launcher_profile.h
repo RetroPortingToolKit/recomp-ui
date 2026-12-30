@@ -29,6 +29,7 @@
 #include "consoles/snes/snes_profile.h"
 #include "consoles/psx/psx_profile.h"
 #include "consoles/ps2/ps2_profile.h"
+#include "consoles/ps3/ps3_profile.h"
 #include "consoles/psp/psp_profile.h"
 #include "consoles/psvita/psvita_profile.h"
 #include "consoles/gba/gba_profile.h"
@@ -37,9 +38,18 @@
 #include "consoles/genesis/genesis_profile.h"
 #include "consoles/gb/gb_profile.h"
 #include "consoles/nds/nds_profile.h"
+#include "consoles/gamecube/gamecube_profile.h"
+#include "consoles/wii/wii_profile.h"
+#include "consoles/wiiu/wiiu_profile.h"
+#include "consoles/switch/switch_profile.h"
 #include "consoles/3ds/3ds_profile.h"
 #include "consoles/cdi/cdi_profile.h"
 #include "consoles/3do/3do_profile.h"
+#include "consoles/vb/vb_profile.h"
+#include "consoles/saturn/saturn_profile.h"
+#include "consoles/dreamcast/dreamcast_profile.h"
+#include "consoles/xbox/xbox_profile.h"
+#include "consoles/xbox360/xbox360_profile.h"
 #include <string.h>
 
 #ifdef __cplusplus
@@ -67,6 +77,7 @@ static inline int lpr_is(const char* a, const char* b) {
 // capability overrides such as which aspects the game actually offers).
 static inline int launcher_profile_apply(const char* name, RecompLauncherCGameInfo* gi) {
     if (!gi) return 0;
+    if (launcher_console_is_saturn(name)) { launcher_profile_apply_saturn(gi); return 1; }
     if (launcher_console_is_cdi(name)) { launcher_profile_apply_cdi(gi); return 1; }
 
     if (launcher_console_is_psp(name)) { launcher_profile_apply_psp(gi); return 1; }
@@ -74,6 +85,7 @@ static inline int launcher_profile_apply(const char* name, RecompLauncherCGameIn
     // --- built-out consoles (rows live in src/consoles/<id>/) ----------------
     if (launcher_console_is_psvita(name)) { launcher_profile_apply_psvita(gi); return 1; }
     if (launcher_console_is_ps2(name)) { launcher_profile_apply_ps2(gi); return 1; }
+    if (launcher_console_is_ps3(name)) { launcher_profile_apply_ps3(gi); return 1; }
     if (launcher_console_is_psx(name))  { launcher_profile_apply_psx(gi);  return 1; }
     if (launcher_console_is_snes(name)) { launcher_profile_apply_snes(gi); return 1; }
     if (launcher_console_is_gba(name))  { launcher_profile_apply_gba(gi);  return 1; }
@@ -83,16 +95,22 @@ static inline int launcher_profile_apply(const char* name, RecompLauncherCGameIn
     if (launcher_console_is_gbc(name))  { launcher_profile_apply_gbc(gi);  return 1; }
     if (launcher_console_is_gb(name))   { launcher_profile_apply_gb(gi);   return 1; }
     if (launcher_console_is_nds(name))  { launcher_profile_apply_nds(gi);  return 1; }
+    if (launcher_console_is_gamecube(name)) { launcher_profile_apply_gamecube(gi); return 1; }
+    if (launcher_console_is_wii(name)) { launcher_profile_apply_wii(gi); return 1; }
+    if (launcher_console_is_wiiu(name)) { launcher_profile_apply_wiiu(gi); return 1; }
+    if (launcher_console_is_switch(name)) { launcher_profile_apply_switch(gi); return 1; }
     if (launcher_console_is_3ds(name))  { launcher_profile_apply_3ds(gi);  return 1; }
     if (launcher_console_is_3do(name))  { launcher_profile_apply_3do(gi);  return 1; }
+    if (launcher_console_is_dreamcast(name)) { launcher_profile_apply_dreamcast(gi); return 1; }
+    if (launcher_console_is_xbox(name)) { launcher_profile_apply_xbox(gi); return 1; }
+    if (launcher_console_is_xbox360(name)) { launcher_profile_apply_xbox360(gi); return 1; }
 
     // --- other systems: identity now, capabilities refined as each is built --
     if (lpr_is(name, "smsgg") || lpr_is(name, "sms") || lpr_is(name, "gg")) {
-        gi->theme = NULL; gi->platform = "MASTER SYSTEM"; gi->rom_noun = "ROM"; return 1;
+        gi->theme = NULL; gi->platform = lpr_is(name, "gg") ? "GAME GEAR" : "MASTER SYSTEM";
+        gi->rom_noun = "ROM"; gi->num_players = 1; return 1;
     }
-    if (lpr_is(name, "vb") || lpr_is(name, "virtualboy")) {
-        gi->theme = NULL; gi->platform = "VIRTUAL BOY"; gi->rom_noun = "ROM"; return 1;
-    }
+    if (launcher_console_is_vb(name)) { launcher_profile_apply_vb(gi); return 1; }
 
     // Neutral fallback.
     gi->theme = NULL; gi->rom_noun = "ROM";

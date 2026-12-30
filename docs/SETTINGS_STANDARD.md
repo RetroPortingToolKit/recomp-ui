@@ -23,7 +23,8 @@ psxrecomp tracker beads-eio.3.398.)
    resolution and supersampling, antialiasing, enhanced audio, music
    replacement, rewind, run-ahead, widescreen and extended views, frame rate
    and frame interpolation, PGXP-style precision, HD texture packs, integer
-   scaling, frame blending, translations of the game's text.
+   scaling, frame blending, translations of the game's text. So is an on-screen
+   FPS counter: an entry on the Mods page, off by default.
 3. **One control per value.** A value is either a Settings row or a mod
    option, never both. When a row becomes a mod, the row and its persisted
    player setting go (old keys are read once at most, then ignored and dropped

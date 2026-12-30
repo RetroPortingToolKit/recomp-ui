@@ -42,7 +42,7 @@ struct RuiPlayerTabsLook {
 // Players in one row of the player strip.
 enum { kRuiPlayerTabsRow = 4 };
 // Tabs a strip can hold: the eight players of two multitaps.
-enum { kRuiTabsMax = 8 };
+enum { kRuiTabsMax = 16 };
 
 // L1 / R1 as "previous / next player": -1, +1 or 0.
 //
@@ -112,7 +112,8 @@ inline int rui_tabs_per_row(int count, int row_len, float width, float gap,
 inline int rui_tab_rows(const char* id, int count, int selected,
                         const char* const* labels, const bool* dots,
                         float width, const RuiPlayerTabsLook& look, int row_len,
-                        int step, const RuiTabIcon* icons = nullptr) {
+                        int step, const RuiTabIcon* icons = nullptr,
+                        const ImU32* dot_colours = nullptr) {
     if (count < 1) return 0;
     if (count > kRuiTabsMax) count = kRuiTabsMax;
     if (selected < 0) selected = 0;
@@ -168,8 +169,9 @@ inline int rui_tab_rows(const char* id, int count, int selected,
         if (icon == RuiTabIcon::Controller)
             rui_tab_controller_icon(dl, dot, dots && dots[i] ? look.dot_on : look.dot_off);
         else if (icon == RuiTabIcon::StatusDot) {
-            if (dots && dots[i]) dl->AddCircleFilled(dot, dot_r, look.dot_on);
-            else                 dl->AddCircle(dot, dot_r, look.dot_off, 0, 1.5f);
+            const ImU32 colour = dot_colours ? dot_colours[i] : dots && dots[i] ? look.dot_on : look.dot_off;
+            if (dots && dots[i]) dl->AddCircleFilled(dot, dot_r, colour);
+            else                 dl->AddCircle(dot, dot_r, colour, 0, 1.5f);
         }
         dl->AddText(ImVec2(x + icon_w + icon_gap,
                            mn.y + (look.height - text_h) * 0.5f),

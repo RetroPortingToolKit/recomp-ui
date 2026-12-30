@@ -14,8 +14,10 @@
 
 #include <stdlib.h>
 #include "launcher_platform.h"
+#include "launcher_test_hidden.h"
 #include "launcher_boot_timing.h"
 #include "launcher_gl.h"
+#include "recomp_launcher.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -166,6 +168,52 @@ static void fit_window_to_display(LauncherPlatform* p, int logical_w, int logica
     launcher_platform_refresh_metrics(p);
 }
 
+static void set_gl_attributes(void) {
+#ifdef LNG_GLES2
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+}
+
+bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
+    if (!p || !window || !(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) ||
+        !(SDL_GetWindowFlags(window) & SDL_WINDOW_OPENGL)) return false;
+    SDL_zerop(p);
+    launcher_boot_timing_mark("rui:platform_open:begin");
+    p->borrowed_window = true;
+    p->window = window;
+    p->previous_gl_window = SDL_GL_GetCurrentWindow();
+    p->previous_gl = SDL_GL_GetCurrentContext();
+    const Uint32 required = SDL_INIT_GAMECONTROLLER | SDL_INIT_SENSOR;
+    const Uint32 missing = required & ~SDL_WasInit(required);
+    if (missing & SDL_INIT_GAMECONTROLLER) recomp_launcher_use_controller_db();
+    if (missing && SDL_InitSubSystem(missing) != 0) {
+        fprintf(stderr, "[launcher] SDL_InitSubSystem failed: %s\n", SDL_GetError());
+        p->borrowed_subsystems = missing & SDL_WasInit(missing);
+        launcher_platform_close(p);
+        return false;
+    }
+    p->borrowed_subsystems = missing;
+    /* The host retains process GL attributes for this borrowed window. */
+    p->gl = SDL_GL_CreateContext(window);
+    if (!p->gl || SDL_GL_MakeCurrent(window, p->gl) != 0) {
+        fprintf(stderr, "[launcher] SDL GL attachment failed: %s\n", SDL_GetError());
+        launcher_platform_close(p);
+        return false;
+    }
+    SDL_GL_SetSwapInterval(1);
+    launcher_platform_refresh_metrics(p);
+    launcher_boot_timing_mark("rui:platform_open:window+gl_ready");
+    return true;
+}
+
 bool launcher_platform_open(LauncherPlatform* p, const char* title,
                             int logical_w, int logical_h) {
     if (!p) return false;
@@ -205,6 +253,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     // every Linux install has.
     SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
 #endif
+    recomp_launcher_use_controller_db();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER |
                  SDL_INIT_SENSOR) != 0) {   // SDL2: 0 == success
         fprintf(stderr, "[launcher] SDL_Init failed: %s\n", SDL_GetError());
@@ -223,17 +272,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     // compiled for GLES 2 (e.g. gb-recompiled, which renders through ANGLE)
     // defines LNG_GLES2 so the launcher's context MATCHES that backend — a
     // core-profile context with a GLES2 backend has no VAO and crashes.
-#ifdef LNG_GLES2
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);   // ES 2.0, matching the host backend
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-#else
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#endif
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    set_gl_attributes();
 
     // Test hook: LNG_FORCE_SCALE=<1..4> simulates a HiDPI display on ANY platform
     // (incl. Windows, which has no native point/pixel split) — the window is
@@ -252,8 +291,8 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     Uint32 window_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
                           SDL_WINDOW_ALLOW_HIGHDPI;
     /* Automated launcher checks must not steal the user's desktop/focus. */
-    const bool test_hidden = getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN");
-    if (s_hidden_window || test_hidden) window_flags |= SDL_WINDOW_HIDDEN;
+    const bool hidden = s_hidden_window || launcher_test_hidden();
+    if (hidden) window_flags |= SDL_WINDOW_HIDDEN;
 #if defined(__ANDROID__)
     window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
 #endif
@@ -279,7 +318,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     SDL_GL_MakeCurrent(p->window, p->gl);
     SDL_GL_SetSwapInterval(1);
 
-    if (!test_hidden)
+    if (!hidden)
         SDL_RaiseWindow(p->window);   // foreground + keyboard focus (gamepad/kbd nav)
 
     launcher_platform_refresh_metrics(p);
@@ -464,6 +503,23 @@ void launcher_platform_present(LauncherPlatform* p) {
 
 void launcher_platform_close(LauncherPlatform* p) {
     if (!p) return;
+    if (p->borrowed_window) {
+        /* Renderer/UI shutdown has already released all GL resources. Do not
+         * retain the borrowed pointer or destroy the caller's native window. */
+        if (p->previous_gl)
+            SDL_GL_MakeCurrent(p->previous_gl_window, p->previous_gl);
+        else if (p->gl)
+            SDL_GL_MakeCurrent(p->window, NULL);
+        if (p->gl) SDL_GL_DeleteContext(p->gl);
+        if (p->borrowed_subsystems) SDL_QuitSubSystem(p->borrowed_subsystems);
+        SDL_zerop(p);
+        return;
+    }
+    /* Read what queued up while the last action ran. On Windows each unread raw
+     * input report of a controller holds one of the process's 10,000 window
+     * objects, and SDL_Quit() does not give them back: after a long blocking
+     * launch the game could not create its window. */
+    SDL_PumpEvents();
     if (p->gl)     { SDL_GL_DeleteContext(p->gl); p->gl = NULL; }
     if (p->window) { SDL_DestroyWindow(p->window); p->window = NULL; }
     SDL_GL_ResetAttributes();   // leave a clean slate for the game's SDL usage

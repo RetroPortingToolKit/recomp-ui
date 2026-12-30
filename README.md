@@ -3,6 +3,21 @@
 PSX controller startup uses [automatic controller mode](docs/PSX_CONTROLLER_MODE.md).
 Hosts can also expose [native PSX peripheral choices](docs/PSX_NATIVE_PERIPHERALS.md).
 
+GameCube and Wii use the shared `gamecube` and `wii` profiles. Hosts supply
+their supported controls, system-media import, DLC and peripheral callbacks.
+GameCube card formatting and GCI import remain host-owned through `card_paths`.
+
+Wii U uses the `wiiu` profile (aliases `wii-u`, `nintendowiiu`), separate from
+`wii`. Its card is that of the GameCube: a Type list (the host's
+`controller_types`), an Input list with each connected controller, and the
+Configure page. A save of several files stands behind the ordinary Save row with
+`GameInfo.native_save_host`. The SIL Open Font License texts that have to go with
+the shared fonts and flags are in `licenses/`.
+
+Xbox 360 uses the `xbox360` profile (aliases `x360`, `Xbox 360`), separate from
+the original Xbox `xbox` profile. Hosts supply controller art, bindings and
+storage-device saves; the profile advertises no runtime features by itself.
+
 > ℹ️ **Note from mstan:** This repo and I are now part of [RetroPortingToolkit](https://retroportingtoolkit.com/). I remain a primary maintainer of recomp-ui alongside the team. [More info](https://1379.tech/forming-a-collective-retro-porting-toolkit/).
 
 A shared, **console-agnostic launcher and in-game settings UI** for static-
@@ -82,6 +97,34 @@ input-only control. The existing `RECOMP_LAUNCHER_MOD_VALUE_MAX` capacity still
 applies: overlong selections are rejected rather than truncated to another
 filename.
 
+### Controllers SDL does not recognise
+
+Put a `gamecontrollerdb.txt` in SDL's mapping format beside the program (or
+beside the AppImage). The launcher and the game both read it, so plain USB HID
+adapters show up like any other gamepad. Each line needs its `platform:` field.
+A host that can skip the launcher calls `recomp_launcher_use_controller_db()`
+before its own `SDL_Init`. Until such a line exists, the input-source menu names
+the connected device and its GUID instead of leaving it out.
+
+### Controller shortcuts on the Hotkeys page
+
+A host lists the `[KeyMap]` actions it can also run from a controller in
+`GameInfo.pad_hotkey_actions`. Each then has a Controller button beside its key:
+one button, or several held together. Nothing is bound until the player binds
+it, and a single game button is stored with Select so it cannot fire in play.
+They are saved in config.ini, with SDL's button names:
+
+```ini
+[PadMap]
+Fullscreen = back+start
+```
+
+The host reads them with `recomp_pad_hotkeys_load()` and asks
+`recomp_pad_hotkeys_pressed()` once per frame which one was just pressed.
+Without `pad_hotkey_actions` the page is unchanged. On PlayStation, Rewind, Save
+states, Fast-forward and Fast-forward toggle keep their existing controller
+binding, which this page now edits too.
+
 ## Architecture: composition + inheritance
 
 recomp-ui is **one** launcher composed differently per console — never a
@@ -105,6 +148,13 @@ STATE + BEHAVIOR, free of any UI toolkit, built purely from the C ABI structs �
 so behavior is identical across every game.
 
 ---
+
+## Optional experience presets
+
+Hosts may opt into a preset picker by supplying four mod-provider callbacks.
+No picker or default presets appear in games that omit them. Bundled MSU
+source choices are a separate optional capability; existing hosts retain the
+custom-folder UI. See [the API guide](docs/OPTIONAL_PRESETS.md).
 
 ## Consuming it
 
@@ -137,7 +187,8 @@ sets `RECOMP_UI_SDL3=ON` or supplies the ecosystem-level
 and the definitions produced on the target.
 
 `CONSOLE` is required and selects the runtime asset manifest for that target:
-`psx`, `snes`, `n64`, `nes`, `gba`, `genesis`, `gb`, or `gbc`. Common fonts
+The supported IDs are listed in `src/consoles/` and `cmake/recomp_ui_assets.cmake`,
+including `3ds` and `psvita`. Common fonts
 and launcher chrome are always included; controller, brand, memory-card, and
 cartridge art comes only from the selected console family. `CONSOLE all` is
 reserved for targets that intentionally switch between multiple console
@@ -738,6 +789,69 @@ link the game target. The public provider ABI does not need
 `RecompLauncherCModProvider`. Only the target containing recomp-ui and the
 launcher call needs the generated frontend definition.
 
+## Opt-in Custom Content
+
+Set `GameInfo.custom_content` to a `RecompLauncherCCustomContentProvider` from
+[`src/recomp_launcher.h`](src/recomp_launcher.h) to offer a separate Custom
+Content page. Leave it `NULL` for games without this feature. This is independent
+of the Mods build option and does not prescribe manifests, file formats, or a
+filesystem layout.
+
+The page offers **Import...** using the first declared type with `directory=0`.
+Provide one file type whose `file_patterns` covers all supported inputs; the host
+detects the actual format. An optional first type with `directory=1` adds
+**Import folder...**. The picker collects a source and a user-editable title,
+then calls `import_start(ctx, type_id, source_path, image_path, display_name)`.
+The title is display metadata; the host generates and validates installation
+paths independently.
+
+`import_start` copies these arguments, queues a host worker, and returns promptly.
+Validation, conversion, and file copies run on that worker. `import_status` and
+catalog `count/get` calls copy synchronized cached snapshots; they must not scan
+folders or parse content on the render thread. The host publishes `BUSY` before
+returning success from `import_start`, then publishes success or failure and
+updates its installed catalog. Any conversion is the host's own work on that
+worker. Input the host cannot use fails with a plain statement that the format
+is not supported, never a successful import and never a step for the player to
+carry out.
+
+PLAY is disabled while the job is `BUSY`. The host retains the provider and its
+context for the launcher call and joins workers before releasing them, including
+when the window is closed during an import. Optional `open_folder` receives an
+empty id for the content root or a catalog id for an entry's containing folder;
+the host owns opening the folder on its platform.
+
+An importer can request details before installation with `RECOMP_CONTENT_NEEDS_INPUT`
+and the optional review callbacks appended to the provider. `review_field_count`
+and `review_field_get` expose up to 256 fields with `TEXT` or `CHOICE` types;
+choices come from `review_option_get`. The launcher copies field defaults once
+on entering review and preserves edits while it polls status. Keep field ids and
+schema stable for that stage. Validation belongs in `review_submit`: return zero
+with `last_error` to keep the form and edits, or copy the values, publish `BUSY`,
+and queue work before returning one. `review_cancel` publishes `IDLE` before
+returning one. Import and PLAY stay disabled until review is submitted or
+cancelled, including when the player visits another launcher page.
+
+The standalone harness provides `LNG_DEMO_CONTENT_REVIEW=1` to preview a scrollable
+review form and validation without writing files. Pair it with
+`LNG_SCRIPT="wait:10;view:custom_content;wait:5;shot:review.png;quit"`.
+
+Hosts with `msu1_managed` may set `GameInfo.managed_music` to a live music
+catalog. Choice callbacks copy friendly names and stable IDs; the host owns
+selection, persistence and formats. `import_type_id` and `folder_type_id`
+reference Custom Content types and add Audio-page import shortcuts. Those
+shortcuts open the host review directly, where the title can be edited.
+Keep catalog queries cheap while an import runs, and publish prepared changes
+on the launcher thread without rescanning files there. Omit this provider to
+retain the existing managed checkbox/note UI.
+
+An entry with `removable=1` offers a confirmation dialog when its provider
+implements `remove_entry`. The host must validate the entry's ownership and
+path, protect bundled content and preserve saves/settings. Queue deletion and
+report it through the same status API as imports. Tests can use
+`content-import:TYPE|PATH|TITLE`, `content-submit` and `content-cancel` in
+`LNG_SCRIPT` to exercise the real provider without opening native file pickers.
+
 ## Build & self-test
 
 recomp-ui builds a standalone harness that fabricates the same C ABI a real host
@@ -754,7 +868,9 @@ LNG_VARIANT=psx LNG_PLAYERS=4 LNG_MULTITAP=1 ./build/recomp-ui-launcher
 
 `LNG_SCRIPT` drives it headless for screenshot regression, e.g.
 `LNG_SCRIPT="wait:40;view:settings;shot:out.png;quit"` (see
-[`src/common/launcher_debug.h`](src/common/launcher_debug.h)).
+[`src/common/launcher_debug.h`](src/common/launcher_debug.h)). A host that opts
+into Custom Content can capture its page with
+`LNG_SCRIPT="wait:40;view:custom_content;wait:5;shot:content.png;quit"`.
 
 Requires SDL3 (`find_package(SDL3 CONFIG)`) by default, OpenGL, and a C++17
 compiler.
@@ -796,3 +912,5 @@ Matthew Stanley.
 
 Bundled third-party code (Dear ImGui, stb, tinyfiledialogs) retains its own
 licenses under `src/third_party/`.
+
+Custom-content hosts can opt into `review_only` types and `RECOMP_CONTENT_FIELD_FILE` review rows for native file selection. File rows use the appended `path` fields; existing text/choice values are unchanged. An optional `resolve_image` callback refreshes the selected image after a successful import through normal verification. Existing hosts leave these additions zero and require no adapter changes.

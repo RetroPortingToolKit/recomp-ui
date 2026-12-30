@@ -31,12 +31,17 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title, int w, int h
     return window_available != 0;
 }
 void launcher_platform_close(LauncherPlatform* p) { (void)p; }
+bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
+    (void)p;(void)window;abort();return false;
+}
 void launcher_platform_set_icon(LauncherPlatform* p, const char* icon) { (void)p; (void)icon; }
 void launcher_platform_set_quit_sdl(bool value) { (void)value; }
 void launcher_platform_set_hidden_window(bool value) { (void)value; }
 void launcher_backend_set_assets_directory(const char* directory) { (void)directory; }
 void launcher_boot_timing_mark(const char* phase) { (void)phase; }
 int launcher_file_picker_selftest(void) { return 0; }
+void recomp_camera_begin(const RecompLauncherCGameInfo* game) { (void)game; }
+void recomp_camera_resolve(const RecompLauncherCSettings* settings) { (void)settings; }
 void launcher_binds_load(LauncherModel* m, const char* config, const char* binds) {
     (void)m; (void)config; (void)binds;
 }
@@ -314,6 +319,31 @@ int main(int argc, char** argv) {
         run(&interpolation, &settings);
         require(observed.frame_interp_fps == 360 && settings.frame_interp_fps == 360,
                 "a host-supplied 360 Hz target survives initialization and commit");
+    }
+    {
+        RecompLauncherCGameInfo ps3 = {0};
+        launcher_profile_apply("ps3", &ps3);
+        ps3.config_path = "ps3 settings.ini";
+        ps3.settings_bindings = ps3.combined_input_supported = 1;
+        RecompLauncherCSettings original = defaults(), saved = original, loaded = original;
+        original.player_src[0] = 1;
+        saved.player_src[0] = RECOMP_LAUNCHER_SRC_BOTH;
+        saved.player_key_bind[0][15] = 42;
+        saved.player_pad_bind[0][15] = 4;
+        strcpy(saved.player_gamepad_identity[0], "test-controller");
+        saved.volume = 37;
+        saved.audio_freq = 22050;
+        saved.player_src[1] = 2;
+        remove(ps3.config_path);
+        launcher_settings_save(&saved, &original, &ps3);
+        launcher_settings_load(&loaded, &ps3);
+        require(loaded.player_src[0] == RECOMP_LAUNCHER_SRC_BOTH &&
+                loaded.player_key_bind[0][15] == 42 && loaded.player_pad_bind[0][15] == 4 &&
+                !strcmp(loaded.player_gamepad_identity[0], "test-controller") && loaded.volume == 37,
+                "PS3 restores combined input, bindings, device selection and volume");
+        require(loaded.audio_freq == original.audio_freq && loaded.player_src[1] == original.player_src[1],
+                "PS3 leaves hidden audio and inactive player choices alone");
+        remove(ps3.config_path);
     }
     puts("launcher settings persistence: PASS");
     return 0;

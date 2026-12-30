@@ -72,13 +72,16 @@ static LauncherModel* make_model(void) {
 }
 
 static int toolchain_ready;
+static int toolchain_probe_calls;
 
 static int fake_toolchain_ready(void) {
+    ++toolchain_probe_calls;
     return toolchain_ready;
 }
 
 static int fake_toolchain_outdated(char* local, size_t local_cap,
                                   char* remote, size_t remote_cap) {
+    ++toolchain_probe_calls;
     snprintf(local, local_cap, "1");
     snprintf(remote, remote_cap, "2");
     return 1;
@@ -97,26 +100,27 @@ static void test_built_launcher_skips_toolchain_page(void) {
     game.toolchain_update_available = fake_toolchain_outdated;
     remove("rom.cfg");
 
+    toolchain_probe_calls = 0;
     toolchain_ready = 1;
     launcher_model_init(m, &settings, &game, NULL);
-    expect(m->setup_wizard_open && m->setup_page == 1 && m->setup_tc_update_available,
+    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
            "a completed build does not prompt for a toolchain update");
 
     toolchain_ready = 0;
     launcher_model_init(m, &settings, &game, NULL);
-    expect(m->setup_wizard_open && m->setup_page == 1 && !m->setup_tc_ready,
+    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
            "a completed build can confirm media without build tools installed");
 
     game.prepare_required_before_continue = 1;
     launcher_model_init(m, &settings, &game, NULL);
-    expect(m->setup_wizard_open && m->setup_page == 0,
-           "a setup host still prompts when generation needs build tools");
+    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
+           "legacy generation flags cannot restore the retired toolchain page");
 
     toolchain_ready = 1;
     game.toolchain_update_available = NULL;
     launcher_model_init(m, &settings, &game, NULL);
-    expect(m->setup_wizard_open && m->setup_page == 1,
-           "a setup host with working build tools goes directly to media");
+    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
+           "media confirmation does not probe legacy build tools");
     free(m);
 }
 

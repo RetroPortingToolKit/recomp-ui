@@ -1,0 +1,18 @@
+Virtual Boy controller photograph (img/pad_vb.tga)
+
+File: Virtual-Boy-Controller.jpg (3120 x 2640 JPEG)
+Photographer: Evan-Amos, 22 September 2011.
+The photographer released this photograph into the public domain worldwide on
+its source description page ({{PD-self}}). The controller and its marks belong
+to their respective owners.
+
+Source description:
+https://commons.wikimedia.org/wiki/File:Virtual-Boy-Controller.jpg
+Original file:
+https://upload.wikimedia.org/wikipedia/commons/b/bc/Virtual-Boy-Controller.jpg
+SHA256: dab111ded7d4416cf35af99c15b9031fd5d7fcdb2ed5ee4917d6d8094902c740
+
+pad_vb.tga is the controller cut out of the white backdrop (floor shadow
+removed, cord cut at the top of the picture) and reduced to 320 x 281 RGBA.
+Colours are unchanged. tools/make-vb-pad-art.py makes it from the original.
+img/brand_vb.tga is drawn by tools/generate-vb-assets.ps1.

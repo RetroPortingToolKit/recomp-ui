@@ -14,22 +14,23 @@ static const ButtonDef k3dsPadButtons[] = {
 static const char* const k3dsSettingsPanels[] = {"video","audio",NULL};
 static const char* const k3dsRomPatterns[] = {"*.3ds","*.cci"};
 
-/* Common chrome and text branding; hosts may supply artwork. Enhancements,
+/* Use the shared controller and header artwork slots. Enhancements,
  * firmware import and touch layouts are host-owned capabilities. */
 static const SystemProfile kSystemProfile3ds = {
-    "3ds", "NINTENDO 3DS", NULL, "Cartridge",
-    {k3dsPadButtons,16,"",NULL,NULL,1,0,0,NULL,0,0},
+    "3ds", "NINTENDO 3DS", "3ds", "Cartridge",
+    {k3dsPadButtons,16,"pad_3ds.png",NULL,NULL,1,0,0,NULL,0,0},
     {SAVE_NONE,0,NULL},
     {1,1,0,0, 0,0,0,0,0,0,0,0,0,0,0,0},
     {0,NULL}, 0,
     kPanelsDashboardCommon,k3dsSettingsPanels,kPanelsControllerCommon,
-    NULL,0,{k3dsRomPatterns,2,"Nintendo 3DS cartridge (.3ds .cci)"},NULL,1,""
+    NULL,0,{k3dsRomPatterns,2,"Nintendo 3DS cartridge (.3ds .cci)"},NULL,1,"brand_3ds.png",
+    NULL,0,0,/* rom_whole_file */1
 };
 static inline int launcher_console_is_3ds(const char* name) {
     return lps_streq_ci(name,"3ds") || lps_streq_ci(name,"nintendo3ds") || lps_streq_ci(name,"ctr");
 }
 static inline void launcher_profile_apply_3ds(RecompLauncherCGameInfo* gi) {
-    gi->platform="NINTENDO 3DS"; gi->theme=NULL; gi->rom_noun="Cartridge";
+    gi->platform="NINTENDO 3DS"; gi->theme="3ds"; gi->rom_noun="Cartridge";
     gi->num_players=1; gi->has_bios=0;
 }
 #endif

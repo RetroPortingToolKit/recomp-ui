@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <stddef.h>
+#ifdef _WIN32
+#include <wchar.h>
+#endif
 
 /* ── Defaults ─────────────────────────────────────────────────────────────── */
 /*
@@ -23,6 +26,14 @@
  *   L/R (shoulders):   C / V
  */
 
+/* Optional host-target defaults, also used by Reset to Defaults. */
+#ifndef RECOMP_DEFAULT_KEY_L
+#define RECOMP_DEFAULT_KEY_L SDL_SCANCODE_C
+#endif
+#ifndef RECOMP_DEFAULT_KEY_R
+#define RECOMP_DEFAULT_KEY_R SDL_SCANCODE_V
+#endif
+
 /* One literal for the default layout, shared by the boot state and the
  * launcher's Reset-to-Defaults (recompui_keybinds_reset_player). */
 #define KEYBINDS_DEFAULTS { \
@@ -31,8 +42,8 @@
         .b      = SDL_SCANCODE_Z, \
         .x      = SDL_SCANCODE_S, \
         .y      = SDL_SCANCODE_A, \
-        .l      = SDL_SCANCODE_C, \
-        .r      = SDL_SCANCODE_V, \
+        .l      = RECOMP_DEFAULT_KEY_L, \
+        .r      = RECOMP_DEFAULT_KEY_R, \
         .start  = SDL_SCANCODE_RETURN, \
         .select = SDL_SCANCODE_RSHIFT, \
         .up     = SDL_SCANCODE_UP, \
@@ -60,8 +71,8 @@
         .b      = SDL_SCANCODE_Z, \
         .x      = SDL_SCANCODE_S, \
         .y      = SDL_SCANCODE_A, \
-        .l      = SDL_SCANCODE_C, \
-        .r      = SDL_SCANCODE_V, \
+        .l      = RECOMP_DEFAULT_KEY_L, \
+        .r      = RECOMP_DEFAULT_KEY_R, \
         .start  = SDL_SCANCODE_RETURN, \
         .select = SDL_SCANCODE_RSHIFT, \
         .up     = SDL_SCANCODE_UP, \
@@ -148,7 +159,25 @@ static const char *scancode_to_name(SDL_Scancode sc) {
 
 /* ── File I/O ─────────────────────────────────────────────────────────────── */
 
-static char s_ini_path[512] = {0};
+static char s_ini_path[4096] = {0};
+static int s_ini_path_valid = 1;
+static int s_ini_path_utf8 = 0;
+
+static FILE *open_ini_file(const char *path, const char *mode) {
+#ifdef _WIN32
+    /* Host and SDL paths are UTF-8; fopen uses the Windows ANSI code page. */
+    if (!s_ini_path_utf8) return fopen(path, mode);
+    char *wide_path = SDL_iconv_string("UTF-16LE", "UTF-8", path, strlen(path) + 1);
+    char *wide_mode = SDL_iconv_string("UTF-16LE", "UTF-8", mode, strlen(mode) + 1);
+    FILE *file = wide_path && wide_mode
+        ? _wfopen((const wchar_t *)wide_path, (const wchar_t *)wide_mode) : NULL;
+    SDL_free(wide_path);
+    SDL_free(wide_mode);
+    return file;
+#else
+    return fopen(path, mode);
+#endif
+}
 
 static void derive_ini_path(const char *exe_path) {
     if (!exe_path || !*exe_path) {
@@ -189,7 +218,7 @@ static void write_player_section(FILE *f, const char *section, const PlayerBinds
 }
 
 static void write_defaults(const char *path) {
-    FILE *f = fopen(path, "w");
+    FILE *f = open_ini_file(path, "w");
     if (!f) return;
     fprintf(f,
         "# Controller Keybinds\n"
@@ -219,7 +248,7 @@ static void write_defaults(const char *path) {
 }
 
 static void load_ini(const char *path) {
-    FILE *f = fopen(path, "r");
+    FILE *f = open_ini_file(path, "r");
     if (!f) return;
 
     PlayerBinds *current = NULL;
@@ -267,16 +296,39 @@ static void load_ini(const char *path) {
 
 /* ── Public API ───────────────────────────────────────────────────────────── */
 
-void recompui_keybinds_init(const char *exe_path) {
-    derive_ini_path(exe_path);
+static void load_current_ini(void) {
     s_extra_named = 0;
-    FILE *test = fopen(s_ini_path, "r");
+    FILE *test = open_ini_file(s_ini_path, "r");
     if (test) {
         fclose(test);
         load_ini(s_ini_path);
     } else {
         write_defaults(s_ini_path);
     }
+}
+
+void recompui_keybinds_init(const char *exe_path) {
+    derive_ini_path(exe_path);
+    s_ini_path_valid = 1;
+    s_ini_path_utf8 = 0;
+    load_current_ini();
+}
+
+void recompui_keybinds_init_path(const char *path) {
+    if (!path || !path[0]) {
+        recompui_keybinds_init(NULL);
+        return;
+    }
+    if (strlen(path) >= sizeof(s_ini_path)) {
+        s_ini_path[0] = 0;
+        s_ini_path_valid = 0;
+        fprintf(stderr, "[Keybinds] Host keyboard-bind path is too long\n");
+        return;
+    }
+    strcpy(s_ini_path, path);
+    s_ini_path_valid = 1;
+    s_ini_path_utf8 = 1;
+    load_current_ini();
 }
 
 const KeyBinds *recompui_keybinds_get(void) {
@@ -324,6 +376,7 @@ void recompui_keybinds_reset_player(int player) {
 }
 
 void recompui_keybinds_save(void) {
+    if (!s_ini_path_valid) return;
     if (!s_ini_path[0])
         strcpy(s_ini_path, "keybinds.ini");
     write_defaults(s_ini_path);   /* writes the CURRENT s_binds, header included */

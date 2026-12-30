@@ -1,8 +1,10 @@
 // launcher_platform_sdl3.c — SDL3 implementation of the shared platform layer.
 
 #include "launcher_platform.h"
+#include "launcher_test_hidden.h"
 #include "launcher_boot_timing.h"
 #include "launcher_gl.h"
+#include "recomp_launcher.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -155,6 +157,46 @@ static void fit_window_to_display(LauncherPlatform* p, int logical_w, int logica
     launcher_platform_refresh_metrics(p);
 }
 
+static void set_gl_attributes(void) {
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+}
+
+bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
+    if (!p || !window || !(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) ||
+        !(SDL_GetWindowFlags(window) & SDL_WINDOW_OPENGL)) return false;
+    SDL_zerop(p);
+    launcher_boot_timing_mark("rui:platform_open:begin");
+    p->borrowed_window = true;
+    p->window = window;
+    p->previous_gl_window = SDL_GL_GetCurrentWindow();
+    p->previous_gl = SDL_GL_GetCurrentContext();
+    const SDL_InitFlags required = SDL_INIT_GAMEPAD | SDL_INIT_SENSOR;
+    const SDL_InitFlags missing = required & ~SDL_WasInit(required);
+    if (missing & SDL_INIT_GAMEPAD) recomp_launcher_use_controller_db();
+    if (missing && !SDL_InitSubSystem(missing)) {
+        fprintf(stderr, "[launcher] SDL_InitSubSystem failed: %s\n", SDL_GetError());
+        p->borrowed_subsystems = missing & SDL_WasInit(missing);
+        launcher_platform_close(p);
+        return false;
+    }
+    p->borrowed_subsystems = missing;
+    /* The host retains process GL attributes for this borrowed window. */
+    p->gl = SDL_GL_CreateContext(window);
+    if (!p->gl || !SDL_GL_MakeCurrent(window, p->gl)) {
+        fprintf(stderr, "[launcher] SDL GL attachment failed: %s\n", SDL_GetError());
+        launcher_platform_close(p);
+        return false;
+    }
+    SDL_GL_SetSwapInterval(1);
+    launcher_platform_refresh_metrics(p);
+    launcher_boot_timing_mark("rui:platform_open:window+gl_ready");
+    return true;
+}
+
 bool launcher_platform_open(LauncherPlatform* p, const char* title,
                             int logical_w, int logical_h) {
     if (!p) return false;
@@ -163,6 +205,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
 
     SDL_SetMainReady();   // we built with SDL_MAIN_HANDLED (real main() is entry)
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS5", "1");
+    recomp_launcher_use_controller_db();
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_SENSOR)) {
         fprintf(stderr, "[launcher] SDL_Init failed: %s\n", SDL_GetError());
         return false;
@@ -174,11 +217,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
                 SDL_VERSIONNUM_MICRO(version), SDL_GetRevision());
     }
 
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    set_gl_attributes();
 
     // HIGH_PIXEL_DENSITY is the linchpin: it asks SDL for a native-resolution
     // backbuffer on fractional-scale displays (esp. Wayland) instead of a
@@ -188,7 +227,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     /* Automated launcher checks (LNG_SCRIPT + LNG_TEST_HIDDEN, as on SDL2)
      * must not steal the user's desktop/focus. */
-    if (s_hidden_window || (getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN"))) flags |= SDL_WINDOW_HIDDEN;
+    if (s_hidden_window || launcher_test_hidden()) flags |= SDL_WINDOW_HIDDEN;
 
     int win_w = logical_w;
     int win_h = logical_h;
@@ -292,6 +331,21 @@ void launcher_platform_present(LauncherPlatform* p) {
 
 void launcher_platform_close(LauncherPlatform* p) {
     if (!p) return;
+    if (p->borrowed_window) {
+        if (p->previous_gl)
+            SDL_GL_MakeCurrent(p->previous_gl_window, p->previous_gl);
+        else if (p->gl)
+            SDL_GL_MakeCurrent(p->window, NULL);
+        if (p->gl) SDL_GL_DestroyContext(p->gl);
+        if (p->borrowed_subsystems) SDL_QuitSubSystem(p->borrowed_subsystems);
+        SDL_zerop(p);
+        return;
+    }
+    /* Read what queued up while the last action ran. On Windows each unread raw
+     * input report of a controller holds one of the process's 10,000 window
+     * objects, and SDL_Quit() does not give them back: after a long blocking
+     * launch the game could not create its window. */
+    SDL_PumpEvents();
     if (p->gl)     { SDL_GL_DestroyContext(p->gl); p->gl = NULL; }
     if (p->window) { SDL_DestroyWindow(p->window); p->window = NULL; }
     /* Soft-return rematch hosts that skip SDL_Quit (s_quit_sdl=false) keep the

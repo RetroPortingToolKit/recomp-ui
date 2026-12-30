@@ -1,3 +1,18 @@
+#if !defined(_WIN32)
+#  if !defined(_FILE_OFFSET_BITS)
+#    define _FILE_OFFSET_BITS 64
+#  endif
+#  if !defined(_DEFAULT_SOURCE)
+#    define _DEFAULT_SOURCE   /* keeps realpath and readlink declared on glibc */
+#  endif
+#  if !defined(_DARWIN_C_SOURCE)
+#    define _DARWIN_C_SOURCE
+#  endif
+#  if !defined(_POSIX_C_SOURCE)
+#    define _POSIX_C_SOURCE 200809L
+#  endif
+#endif
+
 #include "launcher_rom_body.h"
 // launcher_model.c — implementation of the game-agnostic launcher view-model.
 //
@@ -6,6 +21,7 @@
 
 #include "launcher_model.h"
 #include "launcher_system.h"
+#include "launcher_input.h"
 
 #include "crc32.h"
 #include "consoles/psx/memcard_format.h"   // PSX-specific; used only under SAVE_MEMCARD
@@ -28,6 +44,7 @@
 #else
 #  include <pthread.h>
 #  include <unistd.h>
+#  include <sys/stat.h>
 #if defined(__APPLE__)
 #  include <mach-o/dyld.h>
 #endif
@@ -63,13 +80,17 @@ static const char* kHotkeyNames[] = {
 };
 typedef char kHotkeyNames_covers_every_hotkey[
     (sizeof(kHotkeyNames) / sizeof(kHotkeyNames[0]) == LNG_HK_COUNT) ? 1 : -1];
-static const char* kViewNames[8] = {
+static const char* kViewNames[LNG_VIEW__COUNT] = {
     "Dashboard", "Settings", "Controller", "Netplay", "Mods",
-    "Assist Tools", "Credits", "Lobby"
+    "Assist Tools", "Credits", "Lobby", "Netplay mode", "Sign in",
+    "Custom Content"
 };
 /* Index 3 (RECOMP_LAUNCHER_SRC_MOUSE) and 4 (RECOMP_LAUNCHER_SRC_GUNCON) exist
- * only where launcher_model_mouse/guncon_source_available() say so. */
-static const char* kSrcNames[5]  = { "None", "Keyboard", "Gamepad", "PS1 Mouse", "GunCon" };
+ * only where launcher_model_mouse/guncon_source_available() say so. These are
+ * the physical Input names: both pointer devices are driven by the host
+ * mouse. The emulated device (PS1 Mouse, GunCon) is the seat's Type
+ * (launcher_model_port_type_label). */
+static const char* kSrcNames[6]  = { "None", "Keyboard", "Gamepad", "Mouse", "Mouse", "Keyboard + Gamepad" };
 
 static void safe_copy(char* dst, size_t cap, const char* src) {
     if (!dst || cap == 0) return;
@@ -134,12 +155,15 @@ static void lm_mmxpass_format_text(const unsigned char digits[LM_MMXPASS_DIGITS]
              (unsigned)digits[10], (unsigned)digits[11]);
 }
 
-static long lm_file_size(FILE* f) {
-    long cur = ftell(f);
-    if (cur < 0) cur = 0;
-    if (fseek(f, 0, SEEK_END) != 0) return 0;
-    long size = ftell(f);
-    fseek(f, cur, SEEK_SET);
+static int64_t lm_file_size(FILE* f) {
+    fpos_t cur;
+    if (fgetpos(f, &cur) != 0) return 0;
+#if defined(_WIN32)
+    int64_t size = _fseeki64(f, 0, SEEK_END) == 0 ? _ftelli64(f) : -1;
+#else
+    int64_t size = fseeko(f, 0, SEEK_END) == 0 ? ftello(f) : -1;
+#endif
+    if (fsetpos(f, &cur) != 0) return 0;
     return size < 0 ? 0 : size;
 }
 
@@ -265,6 +289,7 @@ static void lm_bind_disc_selection(LauncherModel* m) {
 static void run_verify(LauncherModel* m);   // fwd; defined below, called from launcher_model_set_rom
 static void update_msu1_patch_available(LauncherModel* m);   // fwd; called from launcher_model_set_rom
 static void lm_inspect_memcard(LauncherModel* m, int slot); // fwd; host memcard_inspect callback
+static void lm_inspect_host_card(LauncherModel* m, int slot); // fwd; card_paths->inspect
 
 // Host-facing tri-state -> model 0/1 (see RecompLauncherCSettings.memcard_enabled).
 static int lm_memcard_enabled_from_host(int v) {
@@ -441,6 +466,52 @@ static void lm_user_dir_from_config(const char* cfg, char* out, size_t cap) {
     }
 }
 
+static bool slot_keyboard_returns(const LauncherModel* m) {
+    return m->profile && ((const SystemProfile*)m->profile)->keyboard_returns;
+}
+
+/* Never assign one keyboard to a guest USB device and a player together.
+ * Use the host's apply transaction so the live attachment follows the UI. */
+static bool claim_player_keyboard(LauncherModel* m) {
+    for(int i=0;m->peripherals && i<m->num_peripherals;++i) {
+        const RecompLauncherCPeripheral* p=&m->peripherals[i];
+        if(p->keyboard_kind>0 && p->config.kind==p->keyboard_kind) {
+            RecompLauncherCPeripheralConfig off={0};
+            off.read_only=1;
+            if(!launcher_model_set_peripheral(m,i,&off))return false;
+            m->peripherals[i].keyboard_waits=slot_keyboard_returns(m);
+        }
+    }
+    return true;
+}
+static bool source_uses_keyboard(int kind) {
+    return kind==1 || kind==RECOMP_LAUNCHER_SRC_BOTH;
+}
+/* Where the console's profile says so, the slot that claim_player_keyboard put
+ * at kind 0 has the keyboard again once no player and no other slot has it. */
+static void return_slot_keyboard(LauncherModel* m) {
+    if(!m->peripherals || !slot_keyboard_returns(m))return;
+    for(int p=0;p<m->player_count;++p)if(source_uses_keyboard(m->s.player_src[p]))return;
+    int waits=-1;
+    for(int i=0;i<m->num_peripherals;++i) {
+        const RecompLauncherCPeripheral* p=&m->peripherals[i];
+        if(p->keyboard_kind<=0)continue;
+        if(p->config.kind==p->keyboard_kind)return;
+        if(p->keyboard_waits && waits<0)waits=i;
+    }
+    if(waits<0)return;
+    RecompLauncherCPeripheralConfig on={0};
+    on.kind=m->peripherals[waits].keyboard_kind;on.read_only=1;
+    launcher_model_set_peripheral(m,waits,&on);
+}
+/* A legacy conflict keeps the controller, so text entry remains escapable. */
+static void keep_player_keyboard(LauncherModel* m) {
+    for(int p=0;p<m->player_count;++p)
+        if(source_uses_keyboard(m->s.player_src[p]) && !claim_player_keyboard(m))
+            launcher_model_set_source(m,p,0,0,NULL,NULL);
+    return_slot_keyboard(m);
+}
+
 void launcher_model_init(LauncherModel* m,
                          const RecompLauncherCSettings* io,
                          const RecompLauncherCGameInfo* game,
@@ -454,20 +525,34 @@ void launcher_model_init(LauncherModel* m,
         m->game_name            = game->name ? game->name : "Unknown Game";
         m->region               = game->region ? game->region : "";
         m->platform             = game->platform;   // NULL => no subtitle
+        m->rom_sources          = game->rom_sources;
+        m->save_imports         = game->save_imports;
         m->widescreen_supported = game->widescreen_supported != 0;
         m->msu1_supported       = game->msu1_supported != 0;
+        m->msu1_managed         = game->msu1_managed != 0;
+        m->managed_music        = game->managed_music;
         m->msu1_note            = game->msu1_note;
+        m->msu1_packs           = game->msu1_packs;
+        m->num_msu1_packs       = game->msu1_packs && game->num_msu1_packs > 0
+                                      ? game->num_msu1_packs : 0;
         m->msu1_patch_path      = game->msu1_patch_path;
         m->saves_supported      = game->sram_path != NULL || game->native_save_path != NULL;
         m->sram_path            = game->sram_path;
         m->native_save_path_cb  = game->native_save_path;
         m->native_save_path_ctx = game->native_save_path_ctx;
+        m->native_save_warning = game->native_save_warning;
         m->native_save_bytes    = game->native_save_bytes;
+        m->native_save_host     = game->native_save_host;
+        m->rom_identify_cb      = game->rom_identify;
+        m->rom_identify_ctx     = game->rom_identify_ctx;
+        if (m->native_save_host && m->native_save_host->said)
+            safe_copy(m->sram_status, sizeof(m->sram_status), m->native_save_host->said);
         m->has_solar_sensor     = game->has_solar_sensor != 0;
     m->in_session           = game->in_session != 0;
     m->has_mouse_button_binds = game->has_mouse_button_binds != 0;
     m->has_open_launcher_hotkey = game->has_open_launcher_hotkey != 0;
     m->has_screenshot_hotkey = game->has_screenshot_hotkey != 0;
+    m->pad_hotkey_actions = game->pad_hotkey_actions;
         m->has_integer_scale    = game->has_integer_scale != 0;
         m->hdpack_supported     = game->hdpack_supported != 0;
         m->password_save_path   = game->password_save_path;
@@ -479,7 +564,16 @@ void launcher_model_init(LauncherModel* m,
         m->zapper               = game->zapper != 0;
         /* 0 = unset (caller predates the field) -> assume 2 players. */
         m->player_count         = game->num_players ? clampi(game->num_players, 1, LNG_MAX_PLAYERS) : 2;
+        if (game->controller_types && game->controller_type_count > 0) {
+            m->controller_types = game->controller_types;
+            m->controller_type_count = clampi(game->controller_type_count, 1, LNG_PORT_TYPE_MAX);
+        }
         m->controller_port_mask = game->controller_port_mask & ((1u << LNG_MAX_PLAYERS) - 1u);
+        m->local_player_limit = game->local_player_limit;
+        m->local_player_context = game->local_player_context;
+        m->missing_local_controller = game->missing_local_controller;
+        m->local_port_label = game->local_port_label;
+        m->local_port_help = game->local_port_help;
         m->fixed_controller     = game->fixed_controller;
         m->memcard_slots        = game->memcard_slots;
         m->rom_cache_path       = game->rom_cache_path;
@@ -505,6 +599,9 @@ void launcher_model_init(LauncherModel* m,
         m->pad_mode_selectable  = game->pad_mode_selectable != 0;
         m->locked_pad_mode      = clampi(game->locked_pad_mode, 0, 2);
         m->lock_device          = game->lock_device != 0;
+        m->base_aspect_presets = game->base_aspect_presets;
+        m->valid_base_aspect = game->valid_base_aspect;
+        m->base_aspect_hint = game->base_aspect_hint;
         m->aspect_mask          = game->aspect_mask;
 
         m->has_window_size      = game->has_window_size != 0;
@@ -547,6 +644,7 @@ void launcher_model_init(LauncherModel* m,
         m->bios_verify_for_rom_cb = game->bios_verify_for_rom;
         m->bios_verify_ctx      = game->bios_verify_ctx;
         m->host_persists_paths  = game->host_persists_paths != 0;
+        m->system_files = game->system_files;
         m->has_deadzone_pct     = game->has_deadzone_pct != 0;
         m->has_player_name      = game->has_player_name != 0;
         m->identity_detail      = game->identity_detail;
@@ -572,16 +670,59 @@ void launcher_model_init(LauncherModel* m,
         m->import_sbi_cb        = game->import_sbi;
         m->card_manager = game->card_manager;
         m->card_paths = game->card_paths;
+        m->import_dlc_cb        = game->import_dlc;
+        m->dlc_ctx              = game->dlc_ctx;
+        m->dlc_patterns         = game->dlc_patterns;
+        m->num_dlc_patterns     = game->num_dlc_patterns;
+        m->dlc_filter_desc      = game->dlc_filter_desc;
+        m->system_media_title = game->system_media_title;
+        m->system_media_status = game->system_media_status;
+        m->system_media_note = game->system_media_note;
+        m->system_media_imported = game->system_media_imported;
+        m->system_media_folders = game->system_media_folders != 0;
+        m->system_media_keys_path = game->system_media_keys_path;
+        m->system_media_keys_capacity = game->system_media_keys_capacity;
+        m->system_media_keys_name = game->system_media_keys_name;
+        m->system_media_keys_note = game->system_media_keys_note;
+        m->system_media_keys_patterns = game->system_media_keys_patterns;
+        m->num_system_media_keys_patterns = game->num_system_media_keys_patterns;
+        m->system_media_keys_filter_desc = game->system_media_keys_filter_desc;
+        m->system_media_keys_required = game->system_media_keys_required != 0;
+        m->system_media_keys_ready = game->system_media_keys_ready != 0;
+        m->system_media_keys_set = game->system_media_keys_set;
+        m->system_media_advanced = game->system_media_advanced;
+        m->system_media_advanced_set = game->system_media_advanced_set;
+        m->system_media_source_path = game->system_media_source_path;
+        safe_copy(m->system_media_source,sizeof m->system_media_source,game->system_media_source_path);
+        m->channel_grid_art = game->channel_grid_art != 0;
+        m->peripherals_title = game->peripherals_title;
+        m->peripherals = game->peripherals;
+        m->num_peripherals = game->num_peripherals;
+        m->peripheral_apply_cb = game->peripheral_apply;
+        m->peripheral_ctx = game->peripheral_ctx;
+        safe_copy(m->dlc_path, sizeof(m->dlc_path), game->dlc_path);
+        m->dlc_path_source = game->dlc_path;
+        m->dlc_file_count_source = game->dlc_file_count;
+        m->dlc_file_count = game->dlc_file_count ? *game->dlc_file_count : m->dlc_path[0] ? 1 : 0;
+        safe_copy(m->dlc_status, sizeof(m->dlc_status), game->dlc_status);
+        m->dlc_status_source = game->dlc_status;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->bios_verify_cb       = game->bios_verify;
         m->persist_setup_cb     = game->persist_setup;
         m->persist_setup_discs_cb = game->persist_setup_discs;  // NULL on older hosts
         m->persist_setup_ctx    = game->persist_setup_ctx;
         /* Wizard + Generate & rebuild are a single opt-in. Without the flag,
-         * ignore prepare/rebuild/toolchain even if a host filled them — keeps
+         * ignore prepare/rebuild even if a host filled them — keeps
          * unadvertised platforms from surfacing in-development UI. */
         m->setup_wizard_supported = game->setup_wizard_supported != 0;
-        if (m->setup_wizard_supported) {
+        m->prepare_on_select = game->prepare_on_select &&
+                               game->prepare_with_cancel && !m->in_session;
+        m->prepare_with_cancel_cb = game->prepare_with_cancel;
+        m->rom_directory_entry = game->rom_directory_entry;
+        m->rom_directory_label = game->rom_directory_label;
+        m->rom_browse_help = game->rom_browse_help;
+        m->rom_directory_help = game->rom_directory_help;
+        if (m->setup_wizard_supported || m->system_media_title) {
             m->prepare_disc_cb      = game->prepare_disc;
             m->prepare_with_progress_cb = game->prepare_with_progress;
             m->bios_prepare_with_progress_cb = game->bios_prepare_with_progress;
@@ -603,11 +744,6 @@ void launcher_model_init(LauncherModel* m,
             m->relaunch_after_rebuild = game->relaunch_after_rebuild != 0;
             m->prepare_required_before_continue =
                 game->prepare_required_before_continue != 0;
-            m->setup_needs_toolchain = game->setup_needs_toolchain != 0;
-            m->toolchain_is_ready_cb = game->toolchain_is_ready;
-            m->ensure_toolchain_with_progress_cb =
-                game->ensure_toolchain_with_progress;
-            m->toolchain_update_available_cb = game->toolchain_update_available;
         } else {
             m->prepare_disc_cb = NULL;
             m->prepare_with_progress_cb = NULL;
@@ -629,10 +765,11 @@ void launcher_model_init(LauncherModel* m,
             m->rebuild_after_prepare = false;
             m->relaunch_after_rebuild = false;
             m->prepare_required_before_continue = false;
-            m->setup_needs_toolchain = false;
-            m->toolchain_is_ready_cb = NULL;
-            m->ensure_toolchain_with_progress_cb = NULL;
-            m->toolchain_update_available_cb = NULL;
+        }
+        if (m->prepare_on_select) {
+            m->prepare_disc_label = game->prepare_disc_label;
+            m->prepare_busy_status = game->prepare_busy_status;
+            m->prepare_success_status = game->prepare_success_status;
         }
         /* PGO / FMV-timing are Settings actions, not the first-run wizard. */
         m->pgo_optimize_with_progress_cb = game->pgo_optimize_with_progress;
@@ -696,13 +833,19 @@ void launcher_model_init(LauncherModel* m,
         m->hide_rebind          = game->hide_rebind != 0;
         m->has_mouse_controls   = game->has_mouse_controls != 0;
         m->has_native_mouse = game->has_native_mouse != 0;
+        m->combined_input_supported = game->combined_input_supported != 0;
+        m->volume_max_percent = game->volume_max_percent;
         m->has_native_guncon = game->has_native_guncon != 0;
         m->has_native_negcon = game->has_native_negcon != 0;
+        m->has_analog_hold_mode = game->has_analog_hold_mode != 0;
         m->has_gyro_controls    = game->has_gyro_controls != 0;
         m->has_sharp_filter     = game->has_sharp_filter != 0;
         m->has_affine_filter    = game->has_affine_filter != 0;
         m->has_frame_blend      = game->has_frame_blend != 0;
         m->has_run_ahead        = game->has_run_ahead != 0;
+        m->replay_input_path = game->replay_input_path;
+        m->replay_input_capacity = game->replay_input_capacity;
+        m->replay_show_inputs = game->replay_show_inputs;
         m->has_record_replay    = game->has_record_replay != 0;
         m->record_replay_tooltip = game->record_replay_tooltip;
         m->has_shader           = game->has_shader != 0;
@@ -712,6 +855,9 @@ void launcher_model_init(LauncherModel* m,
         m->netplay_view_labels = game->netplay_view_labels;
         m->num_netplay_view_labels = m->netplay_supported && game->netplay_view_labels
             ? clampi(game->num_netplay_view_labels, 0, 16) : 0;
+        m->custom_content       = game->custom_content;
+        m->content_status.progress = -1;
+        launcher_model_custom_content_poll(m);
         m->rom_patch_supported  = game->rom_patch_supported != 0;
         m->rom_patch_note       = game->rom_patch_note;
         m->rom_patch_cache_dir  = game->rom_patch_cache_dir;
@@ -734,6 +880,8 @@ void launcher_model_init(LauncherModel* m,
     }
 
     if (io) m->s = *io;
+    /* Host-filled and compared with strcmp by the soundtrack picker. */
+    m->s.msu1_pack[sizeof(m->s.msu1_pack) - 1] = '\0';
     if (m->s.netplay_view_index < 0 || m->s.netplay_view_index >= m->num_netplay_view_labels)
         m->s.netplay_view_index = 0;
     /* Seed the selected disc from the host's persisted setting BEFORE the ROM
@@ -876,10 +1024,29 @@ void launcher_model_init(LauncherModel* m,
     // ---- infer the SystemProfile this game belongs to (panel composition +
     // per-system specs) from the ABI caps launcher_profile_apply() already set ----
     m->profile = launcher_system_infer(game);
+    /* Host-defined gameplay rows after the profile's buttons. Host-owned
+     * binding arrays only, and only on a profile without pad modes (a mode
+     * list already decides the visible row count per player). Bounded so
+     * profile + virtual rows fit the per-player binding arrays. Zeroed by the
+     * memset above when the host declares none. */
+    if (game && m->settings_bindings && game->virtual_button_labels &&
+        game->virtual_button_count > 0 && m->profile &&
+        !m->profile->controller.mode_count) {
+        int room = LNG_MAX_BUTTONS - m->profile->controller.button_count;
+        if (room > 0) {
+            m->virtual_button_labels = game->virtual_button_labels;
+            m->virtual_button_count = clampi(game->virtual_button_count, 0, room);
+        }
+    }
     m->has_start_from = m->profile && ((const SystemProfile*)m->profile)->start_from;
     m->start_count = 0;
     m->start_selected = -1;
-    if (m->profile && m->profile->controller.max_players > 0) {
+    if (game && game->native_player_count > 0) {
+        /* The host itself runs this many players (e.g. two handhelds sharing
+         * one world): its own roles, not the console's ordinary ceiling.
+         * Zero keeps the profile clamp below unchanged. */
+        m->player_count = clampi(game->native_player_count, 1, LNG_MAX_PLAYERS);
+    } else if (m->profile && m->profile->controller.max_players > 0) {
         /* num_players is a per-game capability, while max_players is the
          * console ceiling. Raising the ABI storage width must never make a
          * two-player game/system expose extra controller or lobby seats. */
@@ -901,14 +1068,23 @@ void launcher_model_init(LauncherModel* m,
     }
 
     // ---- gate pad_mode per player ----
-    if (m->pad_mode_supported) {
+    if (m->controller_types) {
+        for (int p = 0; p < m->player_count; ++p) {
+            LauncherPortType choices[LNG_PORT_TYPE_MAX];
+            int n = launcher_model_player_port_types(m, p, choices, LNG_PORT_TYPE_MAX);
+            if (n && launcher_model_port_type_index(m, p) < 0)
+                m->s.pad_mode[p] = choices[0].pad_mode;
+        }
+    } else if (m->pad_mode_supported) {
         const SystemProfile* pm_prof = (const SystemProfile*)m->profile;
         const ControllerSpec* pm_spec = pm_prof ? &pm_prof->controller : NULL;
         for (int p = 0; p < LNG_MAX_PLAYERS; ++p) {
             if (!m->pad_mode_selectable) {
                 m->s.pad_mode[p] = m->locked_pad_mode;
-            } else if (m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
-                       launcher_model_negcon_mode_available(m)) {
+            } else if ((m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
+                        launcher_model_negcon_mode_available(m)) ||
+                       (m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD &&
+                        launcher_model_analog_hold_mode_available(m))) {
                 /* A host-supported PS1 port type extends the profile list. */
             } else if (pm_spec && pm_spec->modes && pm_spec->mode_count > 0) {
                 // Custom mode list (Genesis 3-Button/6-Button): any listed
@@ -922,9 +1098,10 @@ void launcher_model_init(LauncherModel* m,
                 /* Hybrid is mod-only and never selectable: migrate any stale
                  * persisted value. The mod requests it at runtime instead. */
                 m->s.pad_mode[p] = 1;
-            } else if (m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
-                       !launcher_model_negcon_mode_available(m)) {
-                /* The neGcon exists only on PSX. */
+            } else if ((m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
+                        !launcher_model_negcon_mode_available(m)) ||
+                       m->s.pad_mode[p] == RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD) {
+                /* The neGcon and the held DualShock exist only on PSX. */
                 m->s.pad_mode[p] = 1;
             }
             /* Keyboard cannot drive Analog/Hybrid — present D-Pad.
@@ -1069,8 +1246,19 @@ void launcher_model_init(LauncherModel* m,
     // sha_match). No synthesized/faked facts.
     {
         char cached_rom[1024];
+        RecompLauncherCRomSource source;
         const char* seeded_rom = initial_rom;
-        if ((!game || !game->disc_selection_locked) && lm_load_cached_rom_path(game, initial_rom, cached_rom,
+        bool source_seed = false;
+        for (int i = 0; i < launcher_model_rom_source_count(m); ++i) {
+            if (launcher_model_rom_source_get(m, i, &source) && source.primary) {
+                safe_copy(cached_rom, sizeof(cached_rom), source.path);
+                seeded_rom = cached_rom;
+                m->rom_source_selected = i;
+                source_seed = true;
+                break;
+            }
+        }
+        if (!source_seed && (!game || !game->disc_selection_locked) && lm_load_cached_rom_path(game, initial_rom, cached_rom,
                                     sizeof(cached_rom)))
             seeded_rom = cached_rom;
         launcher_model_set_rom(m, seeded_rom);
@@ -1088,26 +1276,15 @@ void launcher_model_init(LauncherModel* m,
     // host memcard_inspect callback is wired; no-op otherwise).
     lm_inspect_memcard(m, 0);
     lm_inspect_memcard(m, 1);
+    /* And the host-managed card slots, when the host supplies an inspector. */
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
 
     m->view      = LNG_VIEW_DASHBOARD;
     m->action    = LNG_ACTION_NONE;
     m->cfg_player = 0;
     m->setup_wizard_open = false;
     m->setup_page = 1;
-    m->setup_tc_auto = true;
-    /* Only Windows has the portable cmake/clang download; elsewhere the build
-     * tools are the system's own. */
-#if defined(_WIN32)
-    m->setup_tc_native = false;
-#else
-    m->setup_tc_native = true;
-#endif
-    m->setup_tc_ready = false;
-    m->setup_tc_update_available = false;
-    m->setup_tc_update_skipped = false;
-    m->setup_tc_local_ver[0] = '\0';
-    m->setup_tc_remote_ver[0] = '\0';
-    m->setup_tc_zip[0] = '\0';
     m->setup_bios_needs_regen = false;
     m->bundled_bios_offered = true;
     m->bios_confirm_open = false;
@@ -1124,12 +1301,6 @@ void launcher_model_init(LauncherModel* m,
     m->setup_error[0] = '\0';
     m->setup_prepare_satisfied = false;
     m->relaunch_exe[0] = '\0';
-    if (!game || !game->setup_needs_toolchain) {
-        m->setup_needs_toolchain = false;
-        m->toolchain_is_ready_cb = NULL;
-        m->ensure_toolchain_with_progress_cb = NULL;
-        m->toolchain_update_available_cb = NULL;
-    }
     launcher_model_refresh_bios_status(m);
 
     /* Soft-return from a match: land on Netplay.
@@ -1147,14 +1318,20 @@ void launcher_model_init(LauncherModel* m,
     if (game && game->resume_netplay_room && m->netplay_supported && m->netplay) {
         const bool seated = m->netplay->in_lobby &&
                             m->netplay->in_lobby(m->netplay->ctx);
+        const bool lan = game->resume_netplay_endpoint &&
+                         game->resume_netplay_endpoint[0];
         launcher_model_set_view(m, LNG_VIEW_NETPLAY);
         m->netplay_list_fresh = true;
+        /* A recreated model has no chooser history. The host's retained
+         * endpoint identifies LAN / Direct IP, with or without a seat. A
+         * backend that cannot go online has only LAN. */
+        m->netplay_mode = (lan || !m->netplay->connect) ? 1 : 2;
         if (!seated) {
             /* No room, so none of the room-shaped state below applies. */
             m->netplay_local_room = false;
             m->netplay_host_endpoint[0] = '\0';
         } else {
-            if (game->resume_netplay_endpoint && game->resume_netplay_endpoint[0]) {
+            if (lan) {
                 m->netplay_local_room = true;
                 safe_copy(m->netplay_host_endpoint,
                           sizeof(m->netplay_host_endpoint),
@@ -1191,63 +1368,14 @@ void launcher_model_init(LauncherModel* m,
             m->setup_wizard_open = true;
     }
 
-    /* Probe toolchain readiness even when the wizard is closed — BIOS switch
-     * Generate & rebuild needs setup_tc_ready, and codegen hosts always set
-     * setup_needs_toolchain. When a usable pack exists, also compare against
-     * GitHub /releases/latest so page 0 can prompt for an update. */
-    if (m->setup_needs_toolchain) {
-        m->setup_tc_ready =
-            (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb()) ? true
-                                                                    : false;
-        m->setup_tc_update_available = false;
-        m->setup_tc_local_ver[0] = '\0';
-        m->setup_tc_remote_ver[0] = '\0';
-        /* Host may have just deleted a broken latest/ — surface that on page 0. */
-        if (!m->setup_tc_ready && game && game->toolchain_repair_note) {
-            const char* note = game->toolchain_repair_note();
-            if (note && note[0])
-                safe_copy(m->setup_status, sizeof(m->setup_status), note);
-        }
-        if (m->setup_tc_ready && m->toolchain_update_available_cb) {
-            char local_ver[64] = {0};
-            char remote_ver[64] = {0};
-            if (m->toolchain_update_available_cb(local_ver, sizeof(local_ver),
-                                                remote_ver, sizeof(remote_ver))) {
-                m->setup_tc_update_available = true;
-                safe_copy(m->setup_tc_local_ver, sizeof(m->setup_tc_local_ver),
-                          local_ver);
-                safe_copy(m->setup_tc_remote_ver, sizeof(m->setup_tc_remote_ver),
-                          remote_ver);
-            } else {
-                if (local_ver[0])
-                    safe_copy(m->setup_tc_local_ver,
-                              sizeof(m->setup_tc_local_ver), local_ver);
-                if (remote_ver[0])
-                    safe_copy(m->setup_tc_remote_ver,
-                              sizeof(m->setup_tc_remote_ver), remote_ver);
-            }
-        }
-        if (m->setup_wizard_open) {
-            const bool needs_tools =
-                m->prepare_required_before_continue &&
-                (!m->setup_tc_ready ||
-                 (m->setup_tc_update_available && !m->setup_tc_update_skipped));
-            m->setup_page = needs_tools ? 0 : 1;
-        } else {
-            m->setup_page = 1;
-        }
-    } else {
-        m->setup_page = 1;
-        m->setup_tc_ready = true;
-    }
-
     // Placeholder display until launcher_binds_load() fills real values from
     // keybinds.ini / config.ini [KeyMap]. Walk the ACTIVE profile's button
     // count (SNES 12, PSX 16, ...) so every rebind slot the page will render
     // gets a placeholder — kP1Defaults only names the SNES-shaped first 12.
     {
         const SystemProfile* prof = (const SystemProfile*)m->profile;
-        int bc = prof ? prof->controller.button_count : LNG_BTN_COUNT;
+        int bc = (prof ? prof->controller.button_count : LNG_BTN_COUNT) +
+                 m->virtual_button_count;
         if (bc > LNG_MAX_BUTTONS) bc = LNG_MAX_BUTTONS;
         for (int b = 0; b < bc; ++b) {
             safe_copy(m->binds[0][b], sizeof(m->binds[0][b]),
@@ -1257,6 +1385,7 @@ void launcher_model_init(LauncherModel* m,
             safe_copy(m->pad_binds[1][b], sizeof(m->pad_binds[1][b]), "(unbound)");
         }
     }
+    keep_player_keyboard(m);
     for (int h = 0; h < LNG_HK_COUNT; ++h)
         m->hotkeys[h][0] = '\0';
 }
@@ -1586,7 +1715,7 @@ static void lm_identify_rom(LauncherModel* m, const uint8_t* buf, size_t n) {
      * NES .nes images carry a 16-byte iNES/NES 2.0 header.
      * NESRecomp's ROM and package CRCs intentionally cover
      * every byte after that 16-byte header. */
-    size_t hdr = launcher_rom_header_bytes(m->profile ? m->profile->id : NULL, buf, n);
+    size_t hdr = launcher_rom_header_bytes(m->profile && m->profile->rom_whole_file, buf, n);
     const uint8_t* body = buf + hdr;
     size_t blen = n - hdr;
     uint32_t crc = recompui_crc32_compute(body, blen);
@@ -1681,13 +1810,14 @@ static void lm_identify_rom(LauncherModel* m, const uint8_t* buf, size_t n) {
 }
 
 bool launcher_model_rom_has_fingerprint(const LauncherModel* m) {
-    return m && (m->has_expected_crc || m->num_known_sha256 > 0 ||
+    return m && (m->rom_identify_cb || m->has_expected_crc || m->num_known_sha256 > 0 ||
                  m->num_known_sha1 > 0 || lm_has_supported_revision(m));
 }
 
 void launcher_model_rom_headline(const LauncherModel* m, char* out, size_t cap) {
     const char* noun = (m->rom_noun && m->rom_noun[0]) ? m->rom_noun : "ROM";
     const char* fmt = m->rom_present ? "%s not recognized" : "No %s loaded";
+    if (m->rom_headline[0]) { safe_copy(out, cap, m->rom_headline); return; }
     switch (m->rom_verdict) {
     case LNG_ROM_VERIFIED:     fmt = "%s verified"; break;
     case LNG_ROM_UNCHECKED:    fmt = "%s not verified"; break;
@@ -1698,6 +1828,19 @@ void launcher_model_rom_headline(const LauncherModel* m, char* out, size_t cap) 
     case LNG_ROM_NONE:         break;
     }
     snprintf(out, cap, fmt, noun);
+}
+
+bool launcher_model_empty_card(const LauncherModel* m) {
+    return m && !m->rom_present && m->profile && m->profile->neutral_empty_card;
+}
+
+const char* launcher_model_region_label(const LauncherModel* m) {
+    if (!m || !m->region || !m->region[0]) return "";
+    return launcher_model_empty_card(m) ? "\xE2\x80\x94" : m->region;
+}
+
+const char* launcher_model_save_status(const LauncherModel* m) {
+    return m && m->saves_supported && !m->save_imports ? m->sram_status : "";
 }
 
 int launcher_model_rom_report(const LauncherModel* m, char* out, size_t cap) {
@@ -1720,8 +1863,56 @@ int launcher_model_rom_report(const LauncherModel* m, char* out, size_t cap) {
     return (int)strlen(out);
 }
 
+static void lm_adopt_rom(LauncherModel* m, const char* path);
+
 void launcher_model_set_rom(LauncherModel* m, const char* path) {
-    if(m->disc_selection_locked && (!path || strcmp(path,m->rom_full)!=0))return;
+    if (!m) return;
+    if (m->disc_selection_locked && (!path || strcmp(path, m->rom_full) != 0)) return;
+    if (m->prepare_on_select && m->setup_preparing) return;
+    if (m->prepare_on_select && path && path[0]) {
+        if (strlen(path) >= sizeof(m->prepare_selection_source)) {
+            safe_copy(m->setup_error, sizeof(m->setup_error), "The game image path is too long.");
+            return;
+        }
+        safe_copy(m->prepare_selection_source, sizeof(m->prepare_selection_source), path);
+        m->prepare_selection_pending = true;
+        m->setup_error[0] = '\0';
+        m->setup_status[0] = '\0';
+        return;
+    }
+    m->prepare_selection_pending = false;
+    if (m->rom_identify_cb && !m->companion[0])
+        safe_copy(m->companion_before, sizeof(m->companion_before), launcher_model_rom_verified(m) ? m->rom_full : "");
+    lm_adopt_rom(m, path);
+}
+
+bool launcher_model_companion_row(const LauncherModel* m, LngFileRow* out) {
+    if (!m || !m->companion[0]) return false;
+    const int count = launcher_model_system_file_count(m);
+    for (int i = 0; i < count; ++i)
+        if (launcher_model_system_file_row(m, i, out) && !strcmp(out->id, m->companion)) return true;
+    return false;
+}
+
+void launcher_model_companion_cancel(LauncherModel* m) {
+    if (!m || !m->companion[0]) return;
+    char before[sizeof(m->companion_before)];
+    safe_copy(before, sizeof(before), m->companion_before);
+    m->companion[0] = '\0';
+    lm_adopt_rom(m, before);
+    m->companion[0] = '\0';  /* (an earlier image that asks too is not asked for again by a Cancel) */
+}
+
+static void lm_name_rom(LauncherModel* m, const char* path) {
+    safe_copy(m->rom_full, sizeof(m->rom_full), m->rom_present ? path : "");
+    // Display just the basename (handles both / and \ separators).
+    const char* base = m->rom_full;
+    for (const char* q = m->rom_full; *q; ++q)
+        if (*q == '/' || *q == '\\') base = q + 1;
+    safe_copy(m->rom_file, sizeof(m->rom_file), m->rom_present ? base : "(none)");
+}
+
+static void lm_adopt_rom(LauncherModel* m, const char* path) {
     if (lm_is_sbi_path(path)) {
         char mounted[sizeof(m->rom_full)] = {0};
         m->setup_error[0] = '\0';
@@ -1749,20 +1940,14 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
     const bool same_refused_file = m->disc_refused_by_setup && m->rom_present &&
                                    path && strcmp(m->rom_full, path) == 0;
     m->rom_present = path && path[0] != '\0';
-    safe_copy(m->rom_full, sizeof(m->rom_full), m->rom_present ? path : "");
+    lm_name_rom(m, path);
     m->rom_sha1_hex[0] = '\0';
     m->rom_patch_prepared_path[0] = '\0';
     m->rom_patch_prepared_sha1[0] = '\0';
 
-    // Display just the basename (handles both / and \ separators).
-    const char* base = m->rom_full;
-    for (const char* q = m->rom_full; *q; ++q)
-        if (*q == '/' || *q == '\\') base = q + 1;
-    safe_copy(m->rom_file, sizeof(m->rom_file), m->rom_present ? base : "(none)");
-
     /* Cartridge consoles: read the ROM once for size + CRC32/SHA over the
      * body (SMC header stripped) vs expected fingerprints.
-     * Disc systems (verify.mode==1, e.g. PSX): only ftell for the size label.
+     * Disc systems (verify.mode==1, e.g. PSX): only query the file size label.
      * Full-image CRC/SHA would block launcher open on multi-hundred-MB BINs
      * and is unused — identity is disc_verify / identify_disc instead. */
     m->rom_size[0] = '\0';
@@ -1774,9 +1959,34 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
     m->rom_crc32_hex[0] = '\0';
     m->rom_identified[0] = '\0';
     m->rom_detail[0] = '\0';
+    m->rom_headline[0] = '\0';
     const int disc_verify = m->profile && (m->profile->verify.mode == 1 ||
         (m->profile->id && !strcmp(m->profile->id, "ps2")));
-    if (m->rom_present && !disc_verify && m->rom_read) {
+    if (!m->rom_present && m->rom_identify_cb) {
+        RecompLauncherCRomIdentity none;
+        memset(&none, 0, sizeof(none));
+        m->companion[0] = '\0';
+        m->rom_identify_cb(m->rom_identify_ctx, "", &none);
+    }
+    if (m->rom_present && m->rom_identify_cb) {
+        RecompLauncherCRomIdentity said;
+        memset(&said, 0, sizeof(said));
+        const int right = m->rom_identify_cb(m->rom_identify_ctx, m->rom_full, &said);
+        said.headline[sizeof(said.headline) - 1] = said.detail[sizeof(said.detail) - 1] = '\0';
+        m->rom_verdict = right ? LNG_ROM_VERIFIED : LNG_ROM_UNRECOGNIZED;
+        safe_copy(m->rom_headline, sizeof(m->rom_headline), said.headline);
+        safe_copy(m->rom_detail, sizeof(m->rom_detail), said.detail);
+        said.companion[sizeof(said.companion) - 1] = said.companion_ask[sizeof(said.companion_ask) - 1] = '\0';
+        safe_copy(m->companion, sizeof(m->companion), right ? "" : said.companion);
+        safe_copy(m->companion_ask, sizeof(m->companion_ask), said.companion_ask);
+        said.path[sizeof(said.path) - 1] = '\0';
+        if (right && said.path[0]) lm_name_rom(m, said.path);
+        FILE* f = lm_fopen_utf8(m->rom_full, "rb");
+        if (f) {
+            snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB", (double)lm_file_size(f) / (1024.0 * 1024.0));
+            fclose(f);
+        }
+    } else if (m->rom_present && !disc_verify && m->rom_read) {
         uint8_t* bytes = NULL;
         size_t len = 0;
         char error[sizeof(m->rom_detail)] = {0};
@@ -1793,14 +2003,13 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
         FILE* f = fopen(m->rom_full, "rb");
         const bool opened = f != NULL;
         if (f) {
-            fseek(f, 0, SEEK_END);
-            long n = ftell(f);
+            int64_t n = lm_file_size(f);
             if (n > 0) {
-                snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB (%ld Mbit)",
-                         (double)n / (1024.0 * 1024.0), (long)((n * 8) / (1024 * 1024)));
+                snprintf(m->rom_size, sizeof(m->rom_size), "%.2f MB (%llu Mbit)",
+                         (double)n / (1024.0 * 1024.0), (unsigned long long)((uint64_t)n / 131072));
                 if (!disc_verify) {
                     fseek(f, 0, SEEK_SET);
-                    uint8_t* buf = (uint8_t*)malloc((size_t)n);
+                    uint8_t* buf = (uint64_t)n <= SIZE_MAX ? (uint8_t*)malloc((size_t)n) : NULL;
                     if (buf && fread(buf, 1, (size_t)n, f) == (size_t)n)
                         lm_identify_rom(m, buf, (size_t)n);
                     else
@@ -1834,6 +2043,389 @@ void launcher_model_set_rom(LauncherModel* m, const char* path) {
     update_msu1_patch_available(m);
     /* A host whose BIOS lookup sees the image answers again for this one. */
     if (m->has_bios && m->bios_verify_for_rom_cb) launcher_model_refresh_bios_status(m);
+    const RecompLauncherCRomSourceProvider* sources = m->rom_sources;
+    if (sources && sources->set_path) {
+        RecompLauncherCRomSource source;
+        for (int i = 0; i < launcher_model_rom_source_count(m); ++i) {
+            if (launcher_model_rom_source_get(m, i, &source) && source.primary) {
+                const bool changed = strcmp(source.path, m->rom_full) != 0 ||
+                    source.status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ||
+                    (m->rom_present && launcher_model_rom_has_fingerprint(m) && !launcher_model_rom_verified(m));
+                if (changed && !sources->set_path(sources->ctx, i, m->rom_full)) {
+                    const char* error = sources->last_error ? sources->last_error(sources->ctx) : NULL;
+                    safe_copy(m->setup_error, sizeof(m->setup_error), error && error[0] ? error : "The game image was not accepted.");
+                }
+                break;
+            }
+        }
+    }
+}
+
+int launcher_model_system_file_count(const LauncherModel* m) {
+    const RecompLauncherCSystemFiles* files = m ? m->system_files : NULL;
+    if (!files) return 0;
+    if (!files->count || !files->get || !files->set) return -1;
+    const int count = files->count(files->ctx);
+    return count >= 0 && count <= RECOMP_LAUNCHER_MAX_SYSTEM_FILES ? count : -1;
+}
+
+bool launcher_model_system_file_get(const LauncherModel* m, int index,
+                                   RecompLauncherCSystemFile* out) {
+    if (!out || index < 0 || index >= launcher_model_system_file_count(m)) return false;
+    memset(out, 0, sizeof(*out));
+    if (!m->system_files->get(m->system_files->ctx, index, out)) return false;
+    out->id[sizeof(out->id)-1] = 0;
+    out->label[sizeof(out->label)-1] = 0;
+    out->path[sizeof(out->path)-1] = 0;
+    out->status[sizeof(out->status)-1] = 0;
+    out->file_patterns[sizeof(out->file_patterns)-1] = 0;
+    return out->id[0] != 0;
+}
+
+const char* launcher_model_system_files_error(const LauncherModel* m) {
+    static const char unavailable[] = "System file information is unavailable.";
+    const int count = launcher_model_system_file_count(m);
+    if (count < 0) return unavailable;
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCSystemFile file;
+        if (!launcher_model_system_file_get(m, i, &file)) return unavailable;
+        for (int j = 0; j < i; ++j) {
+            RecompLauncherCSystemFile previous;
+            if (!launcher_model_system_file_get(m, j, &previous) ||
+                !strcmp(file.id, previous.id)) return unavailable;
+        }
+    }
+    return NULL;
+}
+
+bool launcher_model_system_files_ready(const LauncherModel* m) {
+    if (launcher_model_system_files_error(m)) return false;
+    const int count = launcher_model_system_file_count(m);
+    for (int i = 0; i < count; ++i) {
+        LngFileRow row;
+        if (!launcher_model_system_file_row(m, i, &row)) return false;
+        if (row.required && row.state != LNG_FILE_READY) return false;
+    }
+    return true;
+}
+
+bool launcher_model_system_files_locked(const LauncherModel* m) {
+    return !m || m->in_session || m->setup_preparing || launcher_model_launch_announced(m);
+}
+
+static void lm_file_name(char* out, size_t cap, const char* path) {
+    const char* base = path;
+    for (const char* q = path; *q; ++q)
+        if (*q == '/' || *q == '\\') base = q + 1;
+    safe_copy(out, cap, path[0] ? base : "(none)");
+}
+
+bool launcher_model_system_file_row(const LauncherModel* m, int index, LngFileRow* out) {
+    RecompLauncherCSystemFile file;
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!launcher_model_system_file_get(m, index, &file)) return false;
+    out->required = file.required != 0;
+    out->state = !file.path[0] ? LNG_FILE_MISSING : file.verified ? LNG_FILE_READY : LNG_FILE_REFUSED;
+    safe_copy(out->id, sizeof(out->id), file.id);
+    safe_copy(out->label, sizeof(out->label), file.label[0] ? file.label : "System file");
+    safe_copy(out->path, sizeof(out->path), file.path);
+    lm_file_name(out->name, sizeof(out->name), file.path);
+    safe_copy(out->patterns, sizeof(out->patterns), file.file_patterns);
+    safe_copy(out->status, sizeof(out->status), file.status[0] ? file.status :
+              out->state == LNG_FILE_READY ? "Ready" : file.required ? "Required" : "Optional");
+    if (out->state != LNG_FILE_REFUSED && strstr(out->status, out->label)) {
+        safe_copy(out->headline, sizeof(out->headline), out->status);
+    } else {
+        safe_copy(out->headline, sizeof(out->headline), out->label);
+        safe_copy(out->detail, sizeof(out->detail), out->status);
+    }
+    safe_copy(out->noun, sizeof(out->noun), file.noun[0] ? file.noun : "File");
+    return true;
+}
+
+bool launcher_model_home_offers_files(const LauncherModel* m) {
+    return m && m->profile && m->profile->home_system_files && m->system_files;
+}
+
+/* The provider's index of Home row `row` (1..), or -1. */
+static int lm_home_system_index(const LauncherModel* m, int row) {
+    if (!launcher_model_home_offers_files(m)) return -1;
+    const int count = launcher_model_system_file_count(m);
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCSystemFile file;
+        if (launcher_model_system_file_get(m, i, &file) && file.required && !file.asked_only && --row == 0) return i;
+    }
+    return -1;
+}
+
+int launcher_model_home_file_count(const LauncherModel* m) {
+    int rows = 1;
+    while (lm_home_system_index(m, rows) >= 0) ++rows;
+    return rows;
+}
+
+bool launcher_model_home_file_get(const LauncherModel* m, int index, LngFileRow* out) {
+    if (!m || !out) return false;
+    if (index != 0) {
+        if (!launcher_model_system_file_row(m, lm_home_system_index(m, index), out)) return false;
+        /* Home names the file in the line below: an accepted one needs no more. */
+        if (out->state == LNG_FILE_READY) {
+            snprintf(out->headline, sizeof(out->headline), "%s verified.", out->noun);
+            out->detail[0] = 0;
+        }
+        return true;
+    }
+    memset(out, 0, sizeof(*out));
+    const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+    out->required = true;
+    out->state = !m->rom_present ? LNG_FILE_MISSING :
+                 launcher_model_rom_ready(m) ? LNG_FILE_READY : LNG_FILE_REFUSED;
+    safe_copy(out->id, sizeof(out->id), "rom");
+    safe_copy(out->label, sizeof(out->label), noun);
+    safe_copy(out->path, sizeof(out->path), m->rom_full);
+    safe_copy(out->name, sizeof(out->name), m->rom_file);
+    launcher_model_rom_headline(m, out->headline, sizeof(out->headline));
+    safe_copy(out->detail, sizeof(out->detail), m->rom_detail);
+    safe_copy(out->status, sizeof(out->status), out->detail[0] ? out->detail : out->headline);
+    safe_copy(out->noun, sizeof(out->noun), noun);
+    return true;
+}
+
+bool launcher_model_pick_home_file(LauncherModel* m, const char* id, const char* path) {
+    LngFileRow row;
+    if (!m || !id || !path) return false;
+    const int count = launcher_model_home_file_count(m);
+    for (int i = 0; i < count; ++i) {
+        if (!launcher_model_home_file_get(m, i, &row) || strcmp(row.id, id)) continue;
+        if (i) return launcher_model_set_system_file(m, id, path);
+        launcher_model_set_rom(m, path);
+        /* A console that prepares the image first says so later. */
+        return m->prepare_selection_pending || launcher_model_rom_ready(m);
+    }
+    return false;
+}
+
+bool launcher_model_home_files_blocker(const LauncherModel* m, char* out, size_t cap) {
+    if (!out || !cap) return false;
+    out[0] = 0;
+    if (!launcher_model_home_offers_files(m)) return false;
+    const char* error = launcher_model_system_files_error(m);
+    if (error) { safe_copy(out, cap, error); return true; }
+    const int count = launcher_model_home_file_count(m);
+    if (count < 2) return false;
+    LngFileRow row;
+    int waiting = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!launcher_model_home_file_get(m, i, &row) || row.state == LNG_FILE_READY) continue;
+        lm_appendf(out, cap, "%s%s%s", waiting++ ? " and " : "Select ", i ? "the " : "a valid ", row.label);
+    }
+    if (!waiting) return false;
+    lm_appendf(out, cap, " first");
+    for (int i = 0; i < count; ++i)
+        if (launcher_model_home_file_get(m, i, &row) && row.state == LNG_FILE_REFUSED)
+            lm_appendf(out, cap, "\n%s", row.status);
+    return true;
+}
+
+bool launcher_model_set_system_file(LauncherModel* m, const char* id,
+                                   const char* original_path) {
+    if (!id || !original_path || launcher_model_system_files_locked(m)) return false;
+    const int count = launcher_model_system_file_count(m);
+    int selected = -1;
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCSystemFile file;
+        if (!launcher_model_system_file_get(m, i, &file)) return false;
+        if (!strcmp(file.id, id)) {
+            if (selected >= 0) return false;
+            selected = i;
+        }
+    }
+    if (selected < 0) return false;
+    const bool accepted = m->system_files->set(m->system_files->ctx, id, original_path) != 0;
+    m->system_file_error[0] = 0;
+    if (!accepted) {
+        RecompLauncherCSystemFile file;
+        const bool have_status = launcher_model_system_file_get(m, selected, &file) && file.status[0];
+        /* The row shows the host's verdict; this only covers a host without one. */
+        if (!have_status)
+            safe_copy(m->system_file_error, sizeof(m->system_file_error),
+                      "This system file was not accepted.");
+    }
+    if (m->rom_identify_cb && m->rom_present) {
+        char again[sizeof(m->rom_full)];
+        safe_copy(again, sizeof(again), m->rom_full);
+        launcher_model_set_rom(m, again);
+    }
+    run_verify(m);
+    if (m->has_bios) launcher_model_refresh_bios_status(m);
+    return accepted;
+}
+
+int launcher_model_rom_source_count(const LauncherModel* m) {
+    const RecompLauncherCRomSourceProvider* sources = m ? m->rom_sources : NULL;
+    if (!sources || !sources->count || !sources->get || !sources->set_path) return 0;
+    const int count = sources->count(sources->ctx);
+    return count > 0 && count <= RECOMP_LAUNCHER_MAX_ROM_SOURCES ? count : 0;
+}
+
+bool launcher_model_rom_source_get(const LauncherModel* m, int index, RecompLauncherCRomSource* out) {
+    if (!out || index < 0 || index >= launcher_model_rom_source_count(m)) return false;
+    memset(out, 0, sizeof(*out));
+    if (!m->rom_sources->get(m->rom_sources->ctx, index, out)) return false;
+    out->label[sizeof(out->label) - 1] = 0;
+    out->path[sizeof(out->path) - 1] = 0;
+    out->status_text[sizeof(out->status_text) - 1] = 0;
+    out->boxart_path[sizeof(out->boxart_path) - 1] = 0;
+    if (out->primary && out->status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED &&
+        launcher_model_rom_has_fingerprint(m) && !launcher_model_rom_verified(m)) {
+        out->status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
+        safe_copy(out->status_text, sizeof(out->status_text),
+            m->rom_detail[0] ? m->rom_detail : "The primary game image could not be verified.");
+    }
+    return out->status >= RECOMP_LAUNCHER_ROM_SOURCE_MISSING && out->status <= RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
+}
+
+bool launcher_model_rom_sources_ready(const LauncherModel* m) {
+    if (!m || !m->rom_sources) return true;
+    const int count = launcher_model_rom_source_count(m);
+    if (!count) return false;
+    int primary = 0;
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCRomSource source;
+        if (!launcher_model_rom_source_get(m, i, &source)) return false;
+        if (source.required && (!source.path[0] || source.status != RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED)) return false;
+        if (source.primary) {
+            ++primary;
+            if (!source.path[0] || source.status != RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED) return false;
+        }
+    }
+    return primary == 1;
+}
+
+void launcher_model_set_rom_source(LauncherModel* m, int index, const char* path) {
+    RecompLauncherCRomSource source;
+    if (!path || !launcher_model_rom_source_get(m, index, &source)) return;
+    if (source.primary) { launcher_model_set_rom(m, path); return; }
+    m->setup_error[0] = 0;
+    if (!m->rom_sources->set_path(m->rom_sources->ctx, index, path)) {
+        const char* error = m->rom_sources->last_error ? m->rom_sources->last_error(m->rom_sources->ctx) : NULL;
+        safe_copy(m->setup_error, sizeof(m->setup_error), error && error[0] ? error : "The game image was not accepted.");
+    }
+}
+
+bool launcher_model_save_import_get(const LauncherModel* m, int source, RecompLauncherCSaveImportPreview* out) {
+    const RecompLauncherCSaveImportProvider* provider = m ? m->save_imports : NULL;
+    if (!out || !provider || !provider->get || !provider->preview || !provider->commit ||
+        source < 0 || source >= launcher_model_rom_source_count(m)) return false;
+    memset(out, 0, sizeof(*out));
+    if (!provider->get(provider->ctx, source, out) || !out->available ||
+        out->file_count < 0 || (out->file_count && !out->files) ||
+        out->state < RECOMP_LAUNCHER_SAVE_IMPORT_EMPTY || out->state > RECOMP_LAUNCHER_SAVE_IMPORT_DONE) return false;
+    out->path[sizeof(out->path) - 1] = 0;
+    out->status_text[sizeof(out->status_text) - 1] = 0;
+    if (out->state == RECOMP_LAUNCHER_SAVE_IMPORT_READY && !out->path[0]) return false;
+    for (int i = 0; i < out->file_count; ++i) {
+        const RecompLauncherCSaveImportFile* file = &out->files[i];
+        if (file->number < 1 || !memchr(file->label, 0, sizeof(file->label)) ||
+            !memchr(file->summary, 0, sizeof(file->summary))) return false;
+        for (int j = 0; j < i; ++j) if (out->files[j].number == file->number) return false;
+    }
+    return true;
+}
+
+void launcher_model_save_import_preview(LauncherModel* m, int source, const char* path) {
+    RecompLauncherCSaveImportPreview preview;
+    if (!m || m->in_session || m->setup_preparing || launcher_model_launch_announced(m) ||
+        m->save_import_request || !path ||
+        !launcher_model_save_import_get(m, source, &preview)) return;
+    if (strlen(path) >= sizeof(m->save_import_path)) {
+        m->save_import_source = source;
+        safe_copy(m->save_import_error, sizeof(m->save_import_error), "The save path is too long.");
+        return;
+    }
+    safe_copy(m->save_import_path, sizeof(m->save_import_path), path);
+    m->save_import_source = source;
+    m->save_import_file[source] = 0;
+    m->save_import_confirm_open = false;
+    m->save_import_reveal = path[0] != 0;
+    m->save_import_error[0] = 0;
+    m->save_import_request = 1;
+}
+
+bool launcher_model_save_import_select_file(LauncherModel* m, int source, int number) {
+    RecompLauncherCSaveImportPreview preview;
+    if (!m || m->save_import_request ||
+        !launcher_model_save_import_get(m, source, &preview) ||
+        preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return false;
+    for (int i = 0; i < preview.file_count; ++i) {
+        if (preview.files[i].number == number && preview.files[i].valid) {
+            m->save_import_file[source] = number;
+            if (m->save_import_confirm_open) m->save_import_confirm_file = number;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool launcher_model_save_import_request_confirm(LauncherModel* m, int source) {
+    RecompLauncherCSaveImportPreview preview;
+    if (!m || m->in_session || m->setup_preparing || launcher_model_launch_announced(m) || m->save_import_request ||
+        !launcher_model_save_import_get(m, source, &preview) ||
+        preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return false;
+    const int number = m->save_import_file[source];
+    bool any_valid = false;
+    for (int i = 0; i < preview.file_count; ++i) {
+        any_valid |= preview.files[i].valid != 0;
+        if (preview.files[i].number == number && preview.files[i].valid) {
+            m->save_import_source = source;
+            m->save_import_confirm_file = number;
+            safe_copy(m->save_import_path, sizeof(m->save_import_path), preview.path);
+            m->save_import_confirm_open = true;
+            m->save_import_error[0] = 0;
+            return true;
+        }
+    }
+    if (!number && any_valid) {
+        m->save_import_source = source;
+        m->save_import_confirm_file = 0;
+        safe_copy(m->save_import_path, sizeof(m->save_import_path), preview.path);
+        m->save_import_confirm_open = true;
+        m->save_import_error[0] = 0;
+        return true;
+    }
+    return false;
+}
+
+bool launcher_model_save_import_confirm(LauncherModel* m, int source) {
+    RecompLauncherCSaveImportPreview preview;
+    if (!m || !m->save_import_confirm_open || !m->save_import_confirm_file || source < 0 ||
+        source >= RECOMP_LAUNCHER_MAX_ROM_SOURCES ||
+        m->save_import_source != source ||
+        m->save_import_confirm_file != m->save_import_file[source] ||
+        !launcher_model_save_import_get(m, m->save_import_source, &preview) ||
+        strcmp(preview.path, m->save_import_path) != 0 ||
+        !launcher_model_save_import_request_confirm(m, source)) return false;
+    m->save_import_confirm_open = false;
+    m->save_import_request = 2;
+    m->save_import_reveal = true;
+    return true;
+}
+
+void launcher_model_save_import_finished(LauncherModel* m, int source, bool success) {
+    RecompLauncherCSaveImportPreview preview;
+    if (!success || !launcher_model_save_import_get(m, source, &preview) ||
+        preview.state != RECOMP_LAUNCHER_SAVE_IMPORT_READY) return;
+    int valid = 0, only = 0;
+    for (int i = 0; i < preview.file_count; ++i)
+        if (preview.files[i].valid) { ++valid; only = preview.files[i].number; }
+    if (valid == 1) launcher_model_save_import_select_file(m, source, only);
+    if (m->save_import_reveal && m->save_import_source == source)
+        launcher_model_save_import_request_confirm(m, source);
+}
+
+void launcher_model_save_import_cancel(LauncherModel* m) {
+    if (m) m->save_import_confirm_open = false;
 }
 
 // Disc-verdict (verify.mode==1 systems, e.g. PSX): run the SystemProfile's
@@ -1979,6 +2571,8 @@ bool launcher_model_rom_verified(const LauncherModel* m) {
 
 void launcher_model_set_view(LauncherModel* m, LngView v) {
     if (v < 0 || v >= LNG_VIEW__COUNT) return;
+    if (v == LNG_VIEW_CUSTOM_CONTENT &&
+        !launcher_model_custom_content_available(m)) return;
     if (m->cartridge_library && m->cartridge_library->tabbed_room &&
         m->netplay && m->netplay->in_lobby &&
         !m->netplay->in_lobby(m->netplay->ctx)) {
@@ -2001,6 +2595,291 @@ void launcher_model_set_view(LauncherModel* m, LngView v) {
     m->view = v;
 }
 
+bool launcher_model_custom_content_available(const LauncherModel* m) {
+    return m && m->custom_content && m->custom_content->entry_count &&
+           m->custom_content->entry_get;
+}
+
+bool launcher_model_custom_content_busy(const LauncherModel* m) {
+    return m && m->custom_content &&
+           (m->content_status.state == RECOMP_CONTENT_BUSY ||
+            m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT);
+}
+
+bool launcher_model_custom_content_review_available(const LauncherModel* m) {
+    const RecompLauncherCCustomContentProvider* p = m ? m->custom_content : NULL;
+    return p && p->review_field_count && p->review_field_get &&
+           p->review_submit && p->review_cancel;
+}
+
+static void content_note_error(LauncherModel* m, const char* fallback) {
+    const RecompLauncherCCustomContentProvider* p = m->custom_content;
+    const char* error = p && p->last_error ? p->last_error(p->ctx) : NULL;
+    safe_copy(m->content_error, sizeof(m->content_error),
+              error && error[0] ? error : fallback);
+}
+
+static void content_review_reset(LauncherModel* m) {
+    m->content_review_initialized = false;
+    m->content_review_count = 0;
+    free(m->content_review_fields);
+    free(m->content_review_values);
+    m->content_review_fields = NULL;
+    m->content_review_values = NULL;
+}
+
+void launcher_model_release(LauncherModel* m) {
+    if (m) {content_review_reset(m);free(m->dlc_report);m->dlc_report=NULL;}
+}
+
+static void content_review_load(LauncherModel* m) {
+    if (!launcher_model_custom_content_review_available(m)) return;
+    const RecompLauncherCCustomContentProvider* p = m->custom_content;
+    const int count = p->review_field_count(p->ctx);
+    if (count < 0 || count > RECOMP_LAUNCHER_CONTENT_REVIEW_MAX_FIELDS) {
+        safe_copy(m->content_error, sizeof(m->content_error),
+                  "Too many import details to review. Cancel and try again.");
+        return;
+    }
+    /* Allocated per review so hosts without one carry no storage in the model.
+     * At least one entry: review_submit always receives a valid array. */
+    const size_t slots = count > 0 ? (size_t)count : 1;
+    m->content_review_fields =
+        (RecompLauncherCCustomContentField*)calloc(slots, sizeof(*m->content_review_fields));
+    m->content_review_values =
+        (RecompLauncherCCustomContentValue*)calloc(slots, sizeof(*m->content_review_values));
+    if (!m->content_review_fields || !m->content_review_values) {
+        content_review_reset(m);
+        safe_copy(m->content_error, sizeof(m->content_error),
+                  "Some import details could not be loaded. Cancel and try again.");
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCCustomContentField* f = &m->content_review_fields[i];
+        if (!p->review_field_get(p->ctx, i, f)) {
+            safe_copy(m->content_error, sizeof(m->content_error),
+                      "Some import details could not be loaded. Cancel and try again.");
+            return;
+        }
+        f->id[sizeof(f->id) - 1] = '\0';
+        f->label[sizeof(f->label) - 1] = '\0';
+        f->description[sizeof(f->description) - 1] = '\0';
+        f->value[sizeof(f->value) - 1] = '\0';
+        f->path[sizeof(f->path) - 1] = '\0';
+        f->file_patterns[sizeof(f->file_patterns) - 1] = '\0';
+        f->file_description[sizeof(f->file_description) - 1] = '\0';
+        if (!f->id[0] ||
+            (f->type != RECOMP_CONTENT_FIELD_TEXT && f->type != RECOMP_CONTENT_FIELD_CHOICE && f->type != RECOMP_CONTENT_FIELD_FILE) ||
+            (f->type == RECOMP_CONTENT_FIELD_CHOICE &&
+             (f->option_count <= 0 || !p->review_option_get))) {
+            safe_copy(m->content_error, sizeof(m->content_error),
+                      "Some import details could not be loaded. Cancel and try again.");
+            return;
+        }
+        for (int j = 0; j < i; ++j) {
+            if (strcmp(f->id, m->content_review_fields[j].id) == 0) {
+                safe_copy(m->content_error, sizeof(m->content_error),
+                          "Some import details could not be loaded. Cancel and try again.");
+                return;
+            }
+        }
+        safe_copy(m->content_review_values[i].id, sizeof(m->content_review_values[i].id), f->id);
+        safe_copy(m->content_review_values[i].value, sizeof(m->content_review_values[i].value), f->value);
+        safe_copy(m->content_review_values[i].path, sizeof(m->content_review_values[i].path), f->path);
+    }
+    m->content_review_count = count;
+    m->content_review_initialized = true;
+}
+
+void launcher_model_custom_content_poll(LauncherModel* m) {
+    if (!m || !m->custom_content || !m->custom_content->import_status) return;
+    RecompLauncherCCustomContentStatus status = {0};
+    status.progress = -1;
+    if (!m->custom_content->import_status(m->custom_content->ctx, &status)) {
+        content_note_error(m, "Could not read import status.");
+        return;
+    }
+    status.message[sizeof(status.message) - 1] = '\0';
+    status.detail[sizeof(status.detail) - 1] = '\0';
+    if (status.progress < -1) status.progress = -1;
+    if (status.progress > 100) status.progress = 100;
+    if (status.state < RECOMP_CONTENT_IDLE || status.state > RECOMP_CONTENT_NEEDS_INPUT) {
+        content_note_error(m, "The importer returned an unknown status.");
+        return;
+    }
+    const int previous_state = m->content_status.state;
+    m->content_status = status;
+    if (previous_state != status.state) {
+        content_review_reset(m);
+        if (status.state == RECOMP_CONTENT_NEEDS_INPUT) content_review_load(m);
+        if (status.state == RECOMP_CONTENT_SUCCEEDED && m->custom_content->resolve_image) {
+            char path[RECOMP_LAUNCHER_CONTENT_PATH_MAX] = {0};
+            if (m->custom_content->resolve_image(m->custom_content->ctx, path, sizeof(path))) {
+                path[sizeof(path)-1] = 0;
+                if (path[0]) {
+                    /* A host-resolved import may replace a picker-locked
+                     * profile. Keep the lock for ordinary user selections. */
+                    const bool locked = m->disc_selection_locked;
+                    m->disc_selection_locked = false;
+                    launcher_model_set_rom(m, path);
+                    m->disc_selection_locked = locked;
+                }
+            }
+        }
+    }
+}
+
+bool launcher_model_custom_content_review_submit(LauncherModel* m) {
+    if (!launcher_model_custom_content_review_available(m) ||
+        m->content_status.state != RECOMP_CONTENT_NEEDS_INPUT ||
+        !m->content_review_initialized) return false;
+    const RecompLauncherCCustomContentProvider* p = m->custom_content;
+    if (!p->review_submit(p->ctx, m->content_review_values, m->content_review_count)) {
+        content_note_error(m, "Check the details below and try again.");
+        return false;
+    }
+    m->content_error[0] = '\0';
+    content_review_reset(m);
+    memset(&m->content_status, 0, sizeof(m->content_status));
+    m->content_status.state = RECOMP_CONTENT_BUSY;
+    m->content_status.progress = -1;
+    safe_copy(m->content_status.message, sizeof(m->content_status.message),
+              "Importing...");
+    return true;
+}
+
+bool launcher_model_custom_content_review_cancel(LauncherModel* m) {
+    if (!launcher_model_custom_content_review_available(m) ||
+        m->content_status.state != RECOMP_CONTENT_NEEDS_INPUT) return false;
+    const RecompLauncherCCustomContentProvider* p = m->custom_content;
+    if (!p->review_cancel(p->ctx)) {
+        content_note_error(m, "This import could not be cancelled. Please try again.");
+        return false;
+    }
+    content_review_reset(m);
+    m->content_error[0] = '\0';
+    memset(&m->content_status, 0, sizeof(m->content_status));
+    m->content_status.progress = -1;
+    return true;
+}
+
+bool launcher_model_custom_content_import(LauncherModel* m, const char* type_id,
+                                         const char* source_path,
+                                         const char* display_name) {
+    if (!launcher_model_custom_content_available(m)) return false;
+    const RecompLauncherCCustomContentProvider* p = m->custom_content;
+    launcher_model_custom_content_poll(m);
+    if (launcher_model_custom_content_busy(m)) {
+        safe_copy(m->content_error, sizeof(m->content_error),
+                  m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
+                      ? "Complete or cancel the content review first."
+                      : "Wait for the current import to finish.");
+        return false;
+    }
+    bool review_only = false;
+    if (type_id && p->type_count && p->type_get) {
+        const int count = p->type_count(p->ctx);
+        for (int i=0; i<count; ++i) {
+            RecompLauncherCCustomContentType type = {0};
+            if (p->type_get(p->ctx, i, &type)) {
+                type.id[sizeof(type.id)-1] = 0;
+                if (!strcmp(type.id,type_id)) { review_only = type.review_only != 0; break; }
+            }
+        }
+    }
+    if (!p->import_start || !p->import_status || !type_id || !type_id[0] ||
+        ((!source_path || !source_path[0]) && !review_only)) {
+        safe_copy(m->content_error, sizeof(m->content_error),
+                  "Choose a supported file or folder to import.");
+        return false;
+    }
+    m->content_error[0] = '\0';
+    content_review_reset(m);
+    if (!p->import_start(p->ctx, type_id, source_path ? source_path : "",
+                          launcher_model_rom_path(m),
+                          display_name ? display_name : "")) {
+        content_note_error(m, "The importer could not start.");
+        return false;
+    }
+    memset(&m->content_status, 0, sizeof(m->content_status));
+    m->content_status.state = RECOMP_CONTENT_BUSY;
+    m->content_status.progress = -1;
+    safe_copy(m->content_status.message, sizeof(m->content_status.message),
+              "Importing custom content...");
+    return true;
+}
+
+bool launcher_model_custom_content_open_folder(LauncherModel* m,
+                                              const char* entry_id) {
+    if (!launcher_model_custom_content_available(m) ||
+        !m->custom_content->open_folder) return false;
+    const RecompLauncherCCustomContentProvider* p = m->custom_content;
+    if (!p->open_folder(p->ctx, entry_id ? entry_id : "")) {
+        content_note_error(m, "The content folder could not be opened.");
+        return false;
+    }
+    m->content_error[0] = '\0';
+    return true;
+}
+
+/* Host-filled fixed arrays may be full; every use needs a terminator. */
+#define LM_TERMINATE(a) ((a)[sizeof(a) - 1] = '\0')
+
+bool launcher_model_custom_content_type_get(const LauncherModel* m, int index,
+                                           RecompLauncherCCustomContentType* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCCustomContentProvider* p = m ? m->custom_content : NULL;
+    if (!p || !p->type_get || !p->type_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->label);
+    LM_TERMINATE(out->description);
+    LM_TERMINATE(out->file_patterns);
+    LM_TERMINATE(out->file_description);
+    return true;
+}
+
+bool launcher_model_custom_content_entry_get(const LauncherModel* m, int index,
+                                            RecompLauncherCCustomContentEntry* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCCustomContentProvider* p = m ? m->custom_content : NULL;
+    if (!p || !p->entry_get || !p->entry_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->name);
+    LM_TERMINATE(out->kind);
+    LM_TERMINATE(out->description);
+    LM_TERMINATE(out->path);
+    LM_TERMINATE(out->status);
+    LM_TERMINATE(out->notice);
+    LM_TERMINATE(out->notice_tooltip);
+    return true;
+}
+
+bool launcher_model_custom_content_option_get(const LauncherModel* m,
+                                             const char* field_id, int index,
+                                             RecompLauncherCCustomContentOption* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCCustomContentProvider* p = m ? m->custom_content : NULL;
+    if (!p || !p->review_option_get || !field_id ||
+        !p->review_option_get(p->ctx, field_id, index, out)) return false;
+    LM_TERMINATE(out->value);
+    LM_TERMINATE(out->label);
+    return true;
+}
+
+bool launcher_model_music_choice_get(const LauncherModel* m, int index,
+                                     RecompLauncherCMusicChoice* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCMusicProvider* p = m ? m->managed_music : NULL;
+    if (!p || !p->choice_get || !p->choice_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->name);
+    return true;
+}
+
 void launcher_model_open_config(LauncherModel* m, int player) {
     m->cfg_player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
     m->view = LNG_VIEW_CONTROLLER;
@@ -2019,6 +2898,8 @@ void launcher_model_restore_defaults(LauncherModel* m) {
     if (!launcher_model_can_restore_defaults(m)) return;
     const int record_replay = m->s.record_replay;   /* a session choice, kept */
     m->s = m->default_settings;
+    m->editing_base_aspect = false;
+    m->aspect_draft[0] = 0;
     m->s.record_replay = record_replay;
     {
         int d = m->s.rewind_depth;
@@ -2031,6 +2912,15 @@ void launcher_model_restore_defaults(LauncherModel* m) {
         if (m->s.run_ahead > RECOMP_LAUNCHER_RUN_AHEAD_MAX)
             m->s.run_ahead = RECOMP_LAUNCHER_RUN_AHEAD_MAX;
     }
+    /* Host-managed cards with the Enabled switch: the defaults carry the
+     * host's tri-state (0 unset = on), and their paths may name other cards. */
+    if (launcher_model_host_card_has_switch(m))
+        for (int slot = 0; slot < 2; ++slot)
+            m->s.memcard_enabled[slot] =
+                lm_memcard_enabled_from_host(m->s.memcard_enabled[slot]);
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
+    if (slot_keyboard_returns(m)) keep_player_keyboard(m);
     m->defaults_modal_open = false;
 }
 
@@ -2259,11 +3149,28 @@ const char* launcher_model_view_mode_label(const LauncherModel* m) {
     return m->s.widescreen ? "16:9 fixed" : "Native";
 }
 
-void launcher_model_cycle_display_layout(LauncherModel* m) {
-    if (!m || !m->display_layout_labels || m->num_display_layouts <= 0) return;
-    m->s.display_layout =
-        (clampi(m->s.display_layout, 0, m->num_display_layouts - 1) + 1) %
-        m->num_display_layouts;
+void launcher_model_set_display_layout(LauncherModel* m, int index) {
+    if (!m || !m->display_layout_labels || index < 0 || index >= m->num_display_layouts) return;
+    if (launcher_model_display_layout_waits_for(m)) return;
+    m->s.display_layout = index;
+}
+
+const char* launcher_model_display_layout_waits_for(const LauncherModel* m) {
+    if (!m) return NULL;
+    const int seats = launcher_model_visible_player_count(m);
+    const char* name = NULL;
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const RecompLauncherCControllerType* type = &m->controller_types[i];
+        if (!type->second_screen || !type->label) continue;
+        if (!name) name = type->label;
+        for (int p = 0; p < seats; ++p)
+            if ((type->ports & (1u << p)) && m->s.pad_mode[p] == type->mode) return NULL;
+    }
+    return name;
+}
+
+bool launcher_model_display_layout_in_band(const LauncherModel* m) {
+    return m && m->linear_filter_hidden && !launcher_model_render_pipeline_offered(m);
 }
 
 const char* launcher_model_display_layout_label(const LauncherModel* m) {
@@ -2330,7 +3237,7 @@ void launcher_model_cycle_freq(LauncherModel* m) {
 }
 
 void launcher_model_volume_delta(LauncherModel* m, int delta) {
-    m->s.volume = clampi(m->s.volume + delta, 0, 100);
+    m->s.volume = clampi(m->s.volume + delta, 0, m->volume_max_percent>100?m->volume_max_percent:100);
 }
 
 // ---- deeper PSX-style settings ---------------------------------------------
@@ -3026,6 +3933,11 @@ void launcher_model_refresh_bios_status(LauncherModel* m) {
     safe_copy(m->setup_bios_detail, sizeof(m->setup_bios_detail), bv.detail);
 }
 
+bool launcher_model_system_page_offered(const LauncherModel* m, int host_control_fields) {
+    return m && (m->system_files || m->system_media_keys_required || host_control_fields > 0 ||
+                 launcher_model_bios_applies(m));
+}
+
 bool launcher_model_bios_applies(const LauncherModel* m) {
     return m && m->has_bios && !m->bios_not_needed;
 }
@@ -3064,9 +3976,16 @@ static void lm_write_sidecar_in_dir(const char* dir, const char* name,
         return;
     }
     FILE* f = fopen(path, "w");
-    if (!f) return;
-    fprintf(f, "%s\n", value);
-    fclose(f);
+    if (!f) {
+        fprintf(stderr,"[launcher] Could not save %s: %s\n",path,strerror(errno));
+        return;
+    }
+    int failed = fprintf(f, "%s\n", value) < 0;
+    int write_error = failed ? errno : 0;
+    if (fclose(f) != 0) { failed = 1; write_error = errno; }
+    if (failed)
+        fprintf(stderr,"[launcher] Could not finish saving %s: %s\n",path,
+            write_error ? strerror(write_error) : "write failed");
 }
 
 /* Dashboard-only cartridge hosts do not run finish_setup(), the wizard's
@@ -3318,7 +4237,7 @@ static void lm_restore_setup_wizard_after_bios(LauncherModel* m, int page) {
 
 /* Apply pending/current BIOS and start Generate & rebuild without the full
  * first-run wizard (progress modal only). Falls back to the wizard when the
- * disc or toolchain is missing. */
+ * disc is missing. */
 static void lm_bios_kick_generate(LauncherModel* m) {
     if (!m) return;
     if (m->setup_preparing) return; /* ignore double-clicks / overlapping jobs */
@@ -3336,21 +4255,6 @@ static void lm_bios_kick_generate(LauncherModel* m) {
     if (m->bios_prepare_with_progress_cb && m->s.bios_path[0]) {
         launcher_model_begin_bios_prepare(m);
         return;
-    }
-    /* Re-probe: setup_tc_ready may still be false if the wizard never opened. */
-    if (m->setup_needs_toolchain) {
-        if (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb())
-            m->setup_tc_ready = true;
-        if (!m->setup_tc_ready) {
-            /* Missing build tools is a prerequisite, not a failed switch: when
-             * we can send the player to wizard page 0 to install them, keep
-             * their BIOS pick staged so Generate resumes with it. Only drop it
-             * when there is no wizard to come back to. */
-            lm_restore_setup_wizard_after_bios(m, 0);
-            if (!m->setup_wizard_open)
-                lm_bios_revert_uncommitted(m);
-            return;
-        }
     }
     if (m->rom_present && m->rom_full[0] &&
         (m->prepare_with_progress_cb || m->prepare_disc_cb)) {
@@ -3627,27 +4531,40 @@ bool launcher_model_can_finish_setup(const LauncherModel* m) {
 bool launcher_model_can_open_mods(const LauncherModel* m) {
     if (!m || m->profile_handoff || m->setup_preparing) return false;
     if (m->profile && m->profile->verify.mode == 1)
-        return m->rom_present && m->rom_full[0] && m->verify.verdict == 1;
+        /* A right disc whose .sbi file is missing is a warning, not a refusal:
+         * PLAY is open, so its mods are too. */
+        return m->rom_present && m->rom_full[0] &&
+               (m->verify.verdict == 1 ||
+                (m->verify.verdict == 2 && m->verify.sbi_status == RECOMP_SBI_MISSING));
     return true; /* Preserve non-disc hosts. */
+}
+
+bool launcher_model_rom_ready(const LauncherModel* m) {
+    if (!m || !m->rom_present || strcmp(m->rom_size, "--") == 0) return false;
+    /* Disc systems: reject none/bad; warn (2) and ok (1) are playable. */
+    if (m->profile && m->profile->verify.mode == 1)
+        return m->verify.verdict != 0 && m->verify.verdict != 3;
+    return !launcher_model_rom_has_fingerprint(m) || launcher_model_rom_verified(m);
 }
 
 bool launcher_model_can_launch(const LauncherModel* m) {
     if (!m) return false;
-    if (!m->rom_present || strcmp(m->rom_size, "--") == 0) return false;
+    if (m->prepare_selection_pending) return false;
+    if(m->system_media_keys_required && !m->system_media_keys_ready)return false;
+    if (!launcher_model_rom_sources_ready(m)) return false;
+    if (!launcher_model_system_files_ready(m)) return false;
+    if (launcher_model_custom_content_busy(m)) return false;
+    if (!launcher_model_rom_ready(m)) return false;
     if (m->rom_patch_supported && m->s.rom_patch_enabled &&
         !m->s.rom_patch_path[0]) return false;
-    if (m->profile && m->profile->verify.mode == 1) {
-        /* Disc systems: reject none/bad; warn (2) and ok (1) are playable. */
-        if (m->verify.verdict == 0 || m->verify.verdict == 3) return false;
-    } else {
-        if (launcher_model_rom_has_fingerprint(m) &&
-            !launcher_model_rom_verified(m)) return false;
-    }
     if (m->has_bios && !m->setup_bios_ok) return false;
     if (m->setup_preparing) return false;
     if (m->cartridge_library && m->netplay && m->netplay->in_lobby && m->netplay->in_lobby(m->netplay->ctx)) {
         if (m->cartridge_library->ready && !m->cartridge_library->ready(m->cartridge_library->ctx)) return false;
     } else if (launcher_model_tpak_blocking_port(m) >= 0) return false;
+    if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
+    for (int i=0;m->peripherals && i<m->num_peripherals;++i)
+        if (!m->peripherals[i].ready) return false;
     return true;
 }
 
@@ -3714,33 +4631,38 @@ void launcher_model_finish_setup(LauncherModel* m) {
     m->setup_error[0] = '\0';
 }
 
-/* ---- prepare / rebuild / toolchain background job (one at a time) ---- */
+/* ---- prepare / rebuild background job (one at a time) ---- */
 enum {
     PREP_JOB_PREPARE = 0,
     PREP_JOB_REBUILD = 1,
-    PREP_JOB_TOOLCHAIN = 2,
     PREP_JOB_PGO = 3,
     PREP_JOB_FMV_TIMING = 4,
     PREP_JOB_BIOS = 5,
-    PREP_JOB_MOD_RESOURCE = 6
+    PREP_JOB_MOD_RESOURCE = 6,
+    PREP_JOB_DLC = 7
 };
 
+typedef struct {char path[512],error[512];int ok;} PrepDlcItem;
 typedef struct {
     LauncherModel* m;
-    char source[512];
-    char out_path[512];
+    char source[1024];
+    char out_path[1024];
     char err[LNG_SETUP_ERROR_CAP];   /* as much as the wizard can show (setup_error) */
     char progress_msg[256];
-    char zip_path[512];
     char mod_package[RECOMP_LAUNCHER_MOD_ID_MAX];
     char mod_feature[RECOMP_LAUNCHER_MOD_ID_MAX];
     char mod_resource[RECOMP_LAUNCHER_MOD_ID_MAX];
     char mod_source[RECOMP_LAUNCHER_MOD_PATH_MAX];
     float progress_pct; /* <0 indeterminate; else 0..1 */
     int  kind;          /* PREP_JOB_* */
-    int  download;      /* toolchain: non-zero => allow network fetch */
     int  result;        /* 0 fail, 1 ok */
+    int  selection;     /* original-media pick: publish only on success */
+    int  cancel_requested; /* protected by g_prep_lock */
     int  import_queued; /* UI-thread only: start after provider reads finish */
+    PrepDlcItem* dlc_items;
+    size_t dlc_count,dlc_succeeded;
+    char* dlc_report;
+    size_t dlc_report_capacity;
     volatile int done;
     volatile int progress_dirty;
 } PrepJob;
@@ -3769,6 +4691,39 @@ static void prep_progress_cb(void* ctx, float pct, const char* message) {
     if (message && message[0])
         safe_copy(j->progress_msg, sizeof(j->progress_msg), message);
     j->progress_dirty = 1;
+    prep_unlock();
+}
+
+static int prep_report_cb(void* ctx, float pct, const char* message) {
+    PrepJob* j = (PrepJob*)ctx;
+    if (!j) return 0;
+    prep_lock();
+    const int cancelled = j->cancel_requested;
+    if (!cancelled) {
+        j->progress_pct = pct >= 0.0f && pct <= 1.0f ? pct : -1.0f;
+        safe_copy(j->progress_msg, sizeof(j->progress_msg), message ? message : "");
+        j->progress_dirty = 1;
+    }
+    prep_unlock();
+    return !cancelled;
+}
+
+bool launcher_model_prepare_can_cancel(const LauncherModel* m) {
+    return m && m->setup_preparing && g_prep_job.m == m &&
+           g_prep_job.selection && m->prepare_with_cancel_cb;
+}
+
+bool launcher_model_prepare_cancel_requested(const LauncherModel* m) {
+    prep_lock();
+    const bool cancelled = m && g_prep_job.m == m && g_prep_job.cancel_requested;
+    prep_unlock();
+    return cancelled;
+}
+
+void launcher_model_cancel_prepare(LauncherModel* m) {
+    if (!launcher_model_prepare_can_cancel(m)) return;
+    prep_lock();
+    if (g_prep_job.m == m) g_prep_job.cancel_requested = 1;
     prep_unlock();
 }
 
@@ -3823,20 +4778,6 @@ static void* prep_thread_main(void* arg) {
         j->result = mods->feature_resource_import(
             mods->ctx, j->mod_package, j->mod_feature, j->mod_resource,
             j->mod_source, j->source, prep_progress_cb, j, j->err, sizeof(j->err));
-    } else if (j->kind == PREP_JOB_TOOLCHAIN) {
-        if (j->m && j->m->ensure_toolchain_with_progress_cb) {
-            j->result = j->m->ensure_toolchain_with_progress_cb(
-                            j->download,
-                            j->zip_path[0] ? j->zip_path : NULL,
-                            j->err, sizeof(j->err),
-                            prep_progress_cb, j)
-                            ? 1
-                            : 0;
-            if (j->result)
-                safe_copy(j->out_path, sizeof(j->out_path), "ok");
-        } else {
-            safe_copy(j->err, sizeof(j->err), "No toolchain ensure callback.");
-        }
     } else if (j->kind == PREP_JOB_REBUILD) {
         if (j->m && j->m->rebuild_with_progress_cb) {
             j->result = j->m->rebuild_with_progress_cb(
@@ -3865,6 +4806,25 @@ static void* prep_thread_main(void* arg) {
         } else {
             safe_copy(j->err, sizeof(j->err), "No BIOS prepare callback.");
         }
+    } else if (j->kind == PREP_JOB_DLC) {
+        if (j->m && j->m->import_dlc_cb) {
+            size_t used=0;
+            for(size_t i=0;i<j->dlc_count;++i) {
+                PrepDlcItem* item=&j->dlc_items[i];
+                char progress[96];snprintf(progress,sizeof progress,"Importing DLC %zu of %zu",i+1,j->dlc_count);
+                prep_progress_cb(j,(float)i/(float)j->dlc_count,progress);
+                if(!item->error[0])item->ok=j->m->import_dlc_cb(j->m->dlc_ctx,item->path,item->error,sizeof item->error)!=0;
+                if(item->ok){++j->dlc_succeeded;safe_copy(j->out_path,sizeof j->out_path,item->path);}
+                const char* name=item->path;
+                for(const char* p=name;*p;++p)if(*p=='/' || *p=='\\')name=p+1;
+                const int n=snprintf(j->dlc_report+used,j->dlc_report_capacity-used,"%s: %s\n",name,
+                    item->ok?"Installed":item->error[0]?item->error:"Import failed");
+                if(n>0 && (size_t)n<j->dlc_report_capacity-used)used+=(size_t)n;
+            }
+            j->result=j->dlc_succeeded==j->dlc_count;
+        } else {
+            safe_copy(j->err, sizeof(j->err), "No DLC import callback.");
+        }
     } else if (j->kind == PREP_JOB_FMV_TIMING) {
         if (j->m && j->m->fmv_timing_optimize_with_progress_cb) {
             j->result = j->m->fmv_timing_optimize_with_progress_cb(
@@ -3874,6 +4834,10 @@ static void* prep_thread_main(void* arg) {
         } else {
             safe_copy(j->err, sizeof(j->err), "No FMV timing optimize callback.");
         }
+    } else if (j->selection && j->m && j->m->prepare_with_cancel_cb) {
+        j->result = j->m->prepare_with_cancel_cb(
+                        j->source, j->out_path, sizeof(j->out_path),
+                        j->err, sizeof(j->err), prep_report_cb, j) ? 1 : 0;
     } else if (j->m && j->m->prepare_with_progress_cb) {
         j->result = j->m->prepare_with_progress_cb(
                         j->source, j->out_path, sizeof(j->out_path),
@@ -4030,110 +4994,48 @@ void launcher_model_fmv_timing_confirm_accept(LauncherModel* m) {
     launcher_model_begin_fmv_timing_locked(m);
 }
 
-bool launcher_model_can_advance_toolchain(const LauncherModel* m) {
-    if (!m || !m->setup_needs_toolchain) return true;
-    if (m->setup_preparing) return false;
-    const int want_update =
-        m->setup_tc_update_available && !m->setup_tc_update_skipped;
-    if (m->setup_tc_ready && !want_update) return true;
-    if (m->setup_tc_auto) return true;
-    return m->setup_tc_zip[0] != '\0';
-}
-
-void launcher_model_skip_toolchain_update(LauncherModel* m) {
-    if (!m || !m->setup_needs_toolchain) return;
-    if (!m->setup_tc_ready || !m->setup_tc_update_available) return;
-    m->setup_tc_update_skipped = true;
-    m->setup_page = 1;
-    m->setup_error[0] = '\0';
-    safe_copy(m->setup_status, sizeof(m->setup_status),
-              "Keeping current toolchain — continue with BIOS and disc.");
-}
-
-void launcher_model_start_ensure_toolchain(LauncherModel* m) {
-    if (!m || m->setup_preparing) return;
-    if (!m->setup_needs_toolchain) {
-        m->setup_tc_ready = true;
-        m->setup_page = 1;
-        return;
-    }
-    const int want_update =
-        m->setup_tc_update_available && !m->setup_tc_update_skipped;
-    if ((m->setup_tc_ready ||
-         (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb())) &&
-        !want_update) {
-        m->setup_tc_ready = true;
-        m->setup_page = 1;
-        m->setup_error[0] = '\0';
-        safe_copy(m->setup_status, sizeof(m->setup_status),
-                  m->setup_tc_native ? "Using existing build tools."
-                                     : "Using existing portable toolchain.");
-        return;
-    }
-    if (!m->ensure_toolchain_with_progress_cb) {
-        safe_copy(m->setup_error, sizeof(m->setup_error),
-                  "Toolchain install is not available in this build.");
-        return;
-    }
-    if (!launcher_model_can_advance_toolchain(m)) {
-        safe_copy(m->setup_error, sizeof(m->setup_error),
-                  "Select a cmake-clang-v1 toolchain zip, or enable automatic download.");
-        return;
-    }
-    memset(&g_prep_job, 0, sizeof(g_prep_job));
-    g_prep_job.m = m;
-    g_prep_job.kind = PREP_JOB_TOOLCHAIN;
-    g_prep_job.progress_pct = -1.0f;
-    /* download: 0 = zip only, 1 = fetch if missing, 2 = force latest update */
-    if (m->setup_tc_native)
-        g_prep_job.download = 0;   /* native tools are checked, never fetched */
-    else if (m->setup_tc_auto)
-        g_prep_job.download = want_update ? 2 : 1;
-    else
-        g_prep_job.download = 0;
-    if (!m->setup_tc_auto && m->setup_tc_zip[0])
-        safe_copy(g_prep_job.zip_path, sizeof(g_prep_job.zip_path), m->setup_tc_zip);
-    m->setup_preparing = true;
-    m->setup_prepare_pulse = 0.0f;
-    m->setup_prepare_fraction = -1.0f;
-    m->setup_error[0] = '\0';
-    safe_copy(m->setup_progress_title, sizeof(m->setup_progress_title),
-              m->setup_tc_native ? "Checking build tools…"
-              : want_update ? "Updating build tools…" : "Installing build tools…");
-    safe_copy(m->setup_status, sizeof(m->setup_status),
-              m->setup_tc_native
-                  ? "Checking for CMake, Ninja, Python 3 and Clang or GCC…"
-              : m->setup_tc_auto
-                  ? (want_update ? "Downloading toolchain update…"
-                                 : "Downloading portable cmake/clang…")
-                  : "Installing toolchain from zip…");
-    prep_spawn_thread(m);
-}
-
 void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path) {
     if (!m || m->setup_preparing) return;
-    if (!m->prepare_with_progress_cb && !m->prepare_disc_cb) return;
+    if (!m->prepare_with_progress_cb && !m->prepare_disc_cb &&
+        !(m->prepare_on_select && m->prepare_with_cancel_cb)) return;
     if (!source_path || !source_path[0]) return;
+    if(strlen(source_path)>=sizeof(g_prep_job.source)) {
+        safe_copy(m->setup_error,sizeof(m->setup_error),"The system source path is too long.");
+        return;
+    }
+    if(m->system_media_keys_required && !m->system_media_keys_ready) {
+        safe_copy(m->system_media_pending,sizeof m->system_media_pending,source_path);
+        return;
+    }
+    m->system_media_pending[0]=0;
     /* Persist ROM/BIOS for codegen hosts (project root + exe dirs + cwd). */
-    if (source_path && source_path[0] &&
+    if (!m->prepare_on_select && !m->system_media_title && source_path && source_path[0] &&
         (!m->rom_full[0] || strcmp(m->rom_full, source_path) != 0))
         launcher_model_set_rom(m, source_path);
-    lm_persist_setup_sidecars(m);
+    if (!m->prepare_on_select && !m->system_media_title) lm_persist_setup_sidecars(m);
     memset(&g_prep_job, 0, sizeof(g_prep_job));
     g_prep_job.m = m;
     g_prep_job.kind = PREP_JOB_PREPARE;
+    g_prep_job.selection = m->prepare_on_select;
     g_prep_job.progress_pct = -1.0f;
     safe_copy(g_prep_job.source, sizeof(g_prep_job.source), source_path);
     m->setup_preparing = true;
     m->setup_prepare_pulse = 0.0f;
     m->setup_prepare_fraction = -1.0f;
     m->setup_error[0] = '\0';
-    m->setup_progress_title[0] = '\0';
+    safe_copy(m->setup_progress_title, sizeof(m->setup_progress_title),
+              m->prepare_on_select ? "Preparing game image" : "");
     safe_copy(m->setup_status, sizeof(m->setup_status),
               (m->prepare_busy_status && m->prepare_busy_status[0])
                   ? m->prepare_busy_status
                   : "Preparing disc image…");
     prep_spawn_thread(m);
+}
+
+void launcher_model_start_pending_prepare(LauncherModel* m) {
+    if (!m || !m->prepare_selection_pending || m->setup_preparing) return;
+    m->prepare_selection_pending = false;
+    launcher_model_start_prepare_disc(m, m->prepare_selection_source);
 }
 
 void launcher_model_import_mod_resource(LauncherModel* m, const char* package_id,
@@ -4225,7 +5127,7 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
 
     prep_lock();
     if (g_prep_job.m == m && g_prep_job.progress_dirty) {
-        if (g_prep_job.progress_pct >= 0.0f)
+        if (g_prep_job.selection || g_prep_job.progress_pct >= 0.0f)
             m->setup_prepare_fraction = g_prep_job.progress_pct;
         if (g_prep_job.progress_msg[0])
             safe_copy(m->setup_status, sizeof(m->setup_status), g_prep_job.progress_msg);
@@ -4233,11 +5135,15 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     }
     const int done = g_prep_job.done && g_prep_job.m == m;
     const int kind = g_prep_job.kind;
-    char out_path[512];
+    char out_path[1024];
     char err[LNG_SETUP_ERROR_CAP];   /* as much as the wizard can show (setup_error) */
     int result = 0;
+    int selection = 0;
+    int cancelled = 0;
     if (done) {
         result = g_prep_job.result;
+        selection = g_prep_job.selection;
+        cancelled = g_prep_job.cancel_requested;
         safe_copy(out_path, sizeof(out_path), g_prep_job.out_path);
         safe_copy(err, sizeof(err), g_prep_job.err);
         g_prep_job.m = NULL;
@@ -4248,6 +5154,42 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     m->setup_preparing = false;
     m->setup_prepare_fraction = -1.0f;
 
+    if (selection) {
+        m->setup_progress_title[0] = '\0';
+        if (cancelled) {
+            safe_copy(m->setup_status, sizeof(m->setup_status), "Game image preparation canceled.");
+            m->setup_error[0] = '\0';
+        } else if (result && out_path[0] && strcmp(out_path, g_prep_job.source) == 0) {
+            char previous[sizeof(m->rom_full)];
+            safe_copy(previous, sizeof(previous), m->rom_full);
+            lm_adopt_rom(m, out_path);
+            const bool disc_image = m->profile && m->profile->verify.mode == 1;
+            const bool verified = disc_image ? m->verify.verdict == 1 || m->verify.verdict == 2 :
+                launcher_model_rom_has_fingerprint(m) ? launcher_model_rom_verified(m) :
+                m->rom_present && m->rom_verdict != LNG_ROM_UNREADABLE &&
+                m->rom_verdict != LNG_ROM_WRONG && strcmp(m->rom_size, "--") != 0;
+            if (verified) {
+                lm_persist_setup_sidecars(m);
+                m->setup_prepare_satisfied = true;
+                safe_copy(m->setup_status, sizeof(m->setup_status),
+                          m->prepare_success_status ? m->prepare_success_status : "Game image ready.");
+            } else {
+                char detail[sizeof(m->setup_error)];
+                safe_copy(detail, sizeof(detail), m->rom_detail[0] ? m->rom_detail :
+                          "The prepared game image could not be verified; previous selection retained.");
+                lm_adopt_rom(m, previous);
+                m->setup_status[0] = '\0';
+                safe_copy(m->setup_error, sizeof(m->setup_error), detail);
+            }
+        } else {
+            m->setup_status[0] = '\0';
+            safe_copy(m->setup_error, sizeof(m->setup_error), err[0] ? err :
+                      result ? "The prepared game image did not retain its original source."
+                             : "Game image preparation failed; previous selection retained.");
+        }
+        return;
+    }
+
     if (kind == PREP_JOB_MOD_RESOURCE) {
         m->setup_progress_title[0] = 0;
         m->setup_status[0] = 0;
@@ -4256,22 +5198,22 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
                          : (err[0] ? err : "Content import failed; previous selection retained."));
         return;
     }
-
-    if (kind == PREP_JOB_TOOLCHAIN) {
+    if (kind == PREP_JOB_DLC) {
+        m->dlc_importing = false;
+        m->dlc_failed = !result;
         m->setup_progress_title[0] = '\0';
-        if (result) {
-            m->setup_tc_ready = true;
-            m->setup_tc_update_available = false;
-            m->setup_tc_update_skipped = false;
-            m->setup_page = 1;
-            m->setup_error[0] = '\0';
-            safe_copy(m->setup_status, sizeof(m->setup_status),
-                      "Build tools ready — continue with BIOS and disc.");
-        } else {
-            m->setup_status[0] = '\0';
-            safe_copy(m->setup_error, sizeof(m->setup_error),
-                      err[0] ? err : "Toolchain install failed.");
+        m->setup_error[0] = '\0';
+        m->setup_status[0] = '\0';
+        free(m->dlc_report);m->dlc_report=g_prep_job.dlc_report;g_prep_job.dlc_report=NULL;
+        free(g_prep_job.dlc_items);g_prep_job.dlc_items=NULL;
+        if (g_prep_job.dlc_succeeded) {
+            safe_copy(m->dlc_path, sizeof(m->dlc_path), out_path);
+            m->dlc_file_count=m->dlc_file_count_source?*m->dlc_file_count_source:g_prep_job.dlc_succeeded;
         }
+        snprintf(m->dlc_status,sizeof m->dlc_status,"%zu installed%s%zu failed",
+            g_prep_job.dlc_succeeded,", ",g_prep_job.dlc_count-g_prep_job.dlc_succeeded);
+        if(result)snprintf(m->dlc_status,sizeof m->dlc_status,"%zu installed%s",g_prep_job.dlc_count,
+            m->in_session?"; restart to use":"");
         return;
     }
 
@@ -4352,6 +5294,19 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
     }
 
     if (result && out_path[0]) {
+        if(m->system_media_imported) {
+            m->system_media_imported(out_path);
+            safe_copy(m->system_media_source,sizeof m->system_media_source,m->system_media_source_path);
+            if(m->dlc_file_count_source) {
+                m->dlc_file_count=*m->dlc_file_count_source;
+                safe_copy(m->dlc_path,sizeof m->dlc_path,m->dlc_path_source);
+            }
+            if(m->dlc_status_source) {
+                safe_copy(m->dlc_status,sizeof(m->dlc_status),m->dlc_status_source);
+                m->dlc_failed=false;
+                free(m->dlc_report);m->dlc_report=NULL;
+            }
+        }
         launcher_model_set_rom(m, out_path);
         m->setup_error[0] = '\0';
         if (m->rebuild_after_prepare && m->rebuild_with_progress_cb) {
@@ -4451,7 +5406,15 @@ int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path
     }
     const RecompLauncherCCardPaths* paths = m->card_paths;
     int refused = 0;
-    if (create) {
+    char imported[sizeof(m->s.memcard_path[slot])] = {0};
+    if (create==2 && path[0] && paths->import_file) {
+        refused=paths->import_file(paths->ctx,slot,path,imported,sizeof(imported),error,cap);
+        imported[sizeof(imported)-1]=0;
+        error[cap-1]=0;
+        if (!refused && !imported[0]) refused=1;
+        if (!refused) path=imported;
+    }
+    if (create && create!=2) {
         if (!paths->create || !path[0]) {
             safe_copy(error, cap, "Creating memory cards is unavailable.");
             return 0;
@@ -4469,7 +5432,88 @@ int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path
     }
     safe_copy(m->s.memcard_path[slot], sizeof(m->s.memcard_path[slot]), path);
     error[0] = 0;
+    lm_inspect_host_card(m, slot);
     return 1;
+}
+
+// Resolve an opted-in enabled empty slot, then cache the host's inspection.
+int launcher_model_import_card_path(LauncherModel* m,int slot,const char* source) {
+    return launcher_model_select_card_path(m,slot,source,2);
+}
+
+// Resolve an opted-in enabled empty slot, then cache the host's inspection.
+// A default-resolution error is cached as invalid so it can explain blocked
+// Play; ordinary empty slots and hosts without these hooks behave as before.
+static void lm_inspect_host_card(LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot > 1) return;
+    memset(&m->host_card_info[slot], 0, sizeof(m->host_card_info[slot]));
+    m->host_card_inspected[slot] = false;
+    const RecompLauncherCCardPaths* paths = m->card_paths;
+    if (!paths || slot >= paths->slot_count) return;
+    if (!m->in_session && slot < launcher_model_host_card_slot_count(m) &&
+        paths->resolve_empty && !m->s.memcard_path[slot][0] &&
+        launcher_model_host_card_enabled(m, slot)) {
+        char path[sizeof(m->s.memcard_path[slot])] = {0};
+        char* error = m->card_path_error[slot];
+        const size_t cap = sizeof(m->card_path_error[slot]);
+        error[0] = 0;
+        const int refused = paths->resolve_empty(paths->ctx, slot, path, sizeof(path), error, cap);
+        path[sizeof(path) - 1] = 0;
+        error[cap - 1] = 0;
+        if (!refused && path[0] && launcher_model_select_card_path(m, slot, path, 0))
+            return; /* select inspected the adopted non-empty path */
+        if (!error[0]) safe_copy(error, cap, "The default memory card could not be prepared.");
+        safe_copy(m->host_card_info[slot].status, sizeof(m->host_card_info[slot].status), error);
+        m->host_card_inspected[slot] = true;
+        return;
+    }
+    if (!paths->inspect || !m->s.memcard_path[slot][0]) return;
+    RecompLauncherCCardInfo info;
+    memset(&info, 0, sizeof(info));
+    if (paths->inspect(paths->ctx, slot, m->s.memcard_path[slot], &info) != 0) return;
+    info.status[sizeof(info.status) - 1] = 0;
+    info.valid = info.valid != 0;
+    if (info.capacity < 0) info.capacity = 0;
+    info.used = info.capacity > 0 ? clampi(info.used, 0, info.capacity) : 0;
+    m->host_card_info[slot] = info;
+    m->host_card_inspected[slot] = true;
+}
+
+int launcher_model_host_card_has_switch(const LauncherModel* m) {
+    return launcher_model_host_card_slot_count(m) > 0 && m->card_paths->enable_switch != 0;
+}
+
+int launcher_model_host_card_enabled(const LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot > 1) return 0;
+    if (!launcher_model_host_card_has_switch(m)) return 1;
+    return m->s.memcard_enabled[slot] > 0;
+}
+
+void launcher_model_toggle_host_card(LauncherModel* m, int slot) {
+    if (!m || slot < 0 || slot >= launcher_model_host_card_slot_count(m)) return;
+    if (!launcher_model_host_card_has_switch(m) || m->in_session) return;
+    m->s.memcard_enabled[slot] = m->s.memcard_enabled[slot] > 0 ? 0 : 1;
+    if (m->s.memcard_enabled[slot] > 0 && !m->s.memcard_path[slot][0] &&
+        m->card_paths->resolve_empty) lm_inspect_host_card(m, slot);
+}
+
+int launcher_model_host_card_blocking_slot(const LauncherModel* m) {
+    if (!m || m->in_session) return -1;
+    const int slots = launcher_model_host_card_slot_count(m);
+    for (int slot = 0; slot < slots; ++slot) {
+        if (!launcher_model_host_card_enabled(m, slot))
+            continue;
+        if (!m->s.memcard_path[slot][0] &&
+            !(m->card_paths->resolve_empty && m->host_card_inspected[slot])) continue;
+        if (m->host_card_inspected[slot] && !m->host_card_info[slot].valid) return slot;
+    }
+    return -1;
+}
+
+void launcher_model_refresh_host_cards(LauncherModel* m) {
+    if (!m || m->in_session) return;
+    lm_inspect_host_card(m, 0);
+    lm_inspect_host_card(m, 1);
 }
 
 void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* path) {
@@ -4536,13 +5580,44 @@ int launcher_model_netplay_room_max_players(const LauncherModel* m,
 int launcher_model_visible_player_count(const LauncherModel* m) {
     if (!m) return 1;
     int n = m->player_count > 0 ? m->player_count : 1;
-    if (n==1 && m->has_native_mouse && (m->s.player_src[0]==RECOMP_LAUNCHER_SRC_MOUSE ||
-        m->s.player_src[1]==RECOMP_LAUNCHER_SRC_MOUSE)) n=2;
+    if (m->local_player_limit)
+        n = clampi(m->local_player_limit(m->local_player_context), 1, n);
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const RecompLauncherCControllerType* type = &m->controller_types[i];
+        if ((type->ports & 1u) && type->mode == m->s.pad_mode[0] &&
+            type->player_limit > 0 && type->player_limit < n)
+            n = type->player_limit;
+    }
+    /* A one-player title shows port 2 only while port 2 holds the mouse (a
+     * saved pad + port 2 mouse layout); a mouse in port 1 adds no tab. */
+    if (n==1 && m->has_native_mouse && m->s.player_src[1]==RECOMP_LAUNCHER_SRC_MOUSE) n=2;
     if (n > LNG_MAX_PLAYERS) n = LNG_MAX_PLAYERS;
     if (launcher_model_multitap_available(m) && !m->s.multitap_enabled) {
         if (n > 2) n = 2;
     }
     return n;
+}
+
+unsigned launcher_model_connected_ports(const LauncherModel* m) {
+    if (!m || m->in_session) return 0;
+    unsigned connected = 0;
+    bool keyboard = false;
+    const int count = launcher_model_visible_player_count(m);
+    for (int i = 0; i < count; ++i) {
+        if ((m->s.player_src[i] == 1 || m->s.player_src[i] == RECOMP_LAUNCHER_SRC_BOTH) && !keyboard) {
+            keyboard = true;
+            connected |= 1u << i;
+        } else if ((m->s.player_src[i] == 2 || m->s.player_src[i] == RECOMP_LAUNCHER_SRC_BOTH) && m->player_pad_id[i]) {
+            /* Live IDs are deduplicated by sync_physical_sources. */
+            connected |= 1u << i;
+        }
+    }
+    return connected;
+}
+
+int launcher_model_missing_controller(const LauncherModel* m) {
+    if (!m || !m->missing_local_controller || m->in_session) return 0;
+    return m->missing_local_controller(m->local_player_context, launcher_model_connected_ports(m));
 }
 
 int launcher_model_player_tabs(const LauncherModel* m) {
@@ -4581,6 +5656,19 @@ int launcher_model_player_tab(const LauncherModel* m) {
 
 void launcher_model_set_player_tab(LauncherModel* m, int player) {
     if (m) m->player_tab = clampi(player, 0, LNG_MAX_PLAYERS - 1);
+}
+
+int launcher_model_device_missing(const LauncherModel* m, int player) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (!m || player < 0 || player >= LNG_MAX_PLAYERS) return 0;
+    if (!m->controller_types && !(prof && prof->id && launcher_console_selects_devices(prof->id))) return 0;
+    return m->s.player_src[player] == 2 && !m->player_pad_id[player];
+}
+
+int launcher_model_dashboard_deadzone(const LauncherModel* m, int player) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    return prof && prof->id && !strcmp(prof->id, "psx") &&
+           player >= 0 && player < LNG_MAX_PLAYERS && m->s.player_src[player] == 2;
 }
 
 int launcher_model_dashboard_tabbed(const LauncherModel* m) {
@@ -4899,6 +5987,73 @@ static bool lm_copy_file(const char* src, const char* dst) {
     return lm_copy_open_files(in, out);
 }
 
+#if defined(_WIN32)
+#  define LM_IS_PATH_SEP(c) ((c) == '/' || (c) == '\\')
+#else
+#  define LM_IS_PATH_SEP(c) ((c) == '/')
+#endif
+static bool lm_is_dir_utf8(const char* path) {
+#if defined(_WIN32)
+    wchar_t* wide = lm_native_save_path_wide(path);
+    if (!wide) return false;
+    const DWORD attributes = GetFileAttributesW(wide);
+    free(wide);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+#endif
+}
+// Creates the missing parent folders of a file path. Only an import writes
+// folders; the save path lookup, which the save card calls every frame, never
+// touches the disk. Roots (/, C:\, \\server\share\, \\?\) are never created.
+static bool lm_make_parent_dirs(const char* path) {
+    char dir[600];
+    int length = snprintf(dir, sizeof(dir), "%s", path);
+    if (length < 0 || (size_t)length >= sizeof(dir)) return false;
+    size_t root = 0;
+#if defined(_WIN32)
+    if (LM_IS_PATH_SEP(dir[0]) && LM_IS_PATH_SEP(dir[1])) {
+        root = 2;
+        int skip = 2;                         // \\server\share\ ...
+        if ((dir[2] == '?' || dir[2] == '.') && LM_IS_PATH_SEP(dir[3])) {
+            root = 4;                         // \\?\C:\ or \\?\UNC\server\share\ ...
+            if (!_strnicmp(dir + 4, "UNC", 3) && LM_IS_PATH_SEP(dir[7])) root = 8;
+            else skip = 1;
+        }
+        for (; skip > 0 && dir[root]; --skip) {
+            while (dir[root] && !LM_IS_PATH_SEP(dir[root])) ++root;
+            if (dir[root]) ++root;
+        }
+    } else if (isalpha((unsigned char)dir[0]) && dir[1] == ':') {
+        root = LM_IS_PATH_SEP(dir[2]) ? 3 : 2;
+    } else if (LM_IS_PATH_SEP(dir[0])) {
+        root = 1;
+    }
+#else
+    if (LM_IS_PATH_SEP(dir[0])) root = 1;
+#endif
+    size_t last = (size_t)length;
+    for (size_t i = root; dir[i]; ++i) if (LM_IS_PATH_SEP(dir[i])) last = i;
+    if (last == (size_t)length) return true;  // no folder part beyond the root
+    dir[last] = 0;
+    if (lm_is_dir_utf8(dir)) return true;
+    for (size_t i = root; i <= last; ++i) {
+        if (i < last && !LM_IS_PATH_SEP(dir[i])) continue;
+        const char c = dir[i];
+        dir[i] = 0;
+        // Existing components fail harmlessly; the final check decides.
+#if defined(_WIN32)
+        wchar_t* wide = lm_native_save_path_wide(dir);
+        if (wide) { CreateDirectoryW(wide, NULL); free(wide); }
+#else
+        mkdir(dir, 0755);
+#endif
+        dir[i] = c;
+    }
+    return lm_is_dir_utf8(dir);
+}
+
 // A sibling staging file is exclusively created. The current save is never
 // opened for writing, and only a completely read/flushed/closed copy commits.
 static bool lm_import_file_atomic(const char* src, const char* dst) {
@@ -4907,6 +6062,7 @@ static bool lm_import_file_atomic(const char* src, const char* dst) {
     if (length < 0 || (size_t)length >= sizeof(temp)) return false;
     FILE* in = lm_fopen_utf8(src, "rb");
     if (!in) return false;
+    if (!lm_make_parent_dirs(dst)) { fclose(in); return false; }
     FILE* out = NULL;
 #if defined(_WIN32)
     wchar_t* wide = lm_native_save_path_wide(temp);
@@ -4968,6 +6124,14 @@ void launcher_model_import_sram(LauncherModel* m, const char* src) {
         safe_copy(m->sram_status, sizeof(m->sram_status), "That file is already the current save.");
         return;
     }
+    if (m->native_save_host && m->native_save_host->import_file) {
+        char message[sizeof(m->sram_status)] = "";
+        const int refused = m->native_save_host->import_file(m->native_save_host->ctx, src, message, sizeof(message));
+        message[sizeof(message) - 1] = 0;
+        safe_copy(m->sram_status, sizeof(m->sram_status), message[0] ? message :
+                  refused ? "Could not import the save; the existing save was kept." : "Save imported.");
+        return;
+    }
     // A host that knows its native save size refuses truncated saves and
     // emulator containers before anything is staged or backed up.
     const long length = launcher_native_save_size(src);
@@ -4994,6 +6158,14 @@ void launcher_model_import_sram(LauncherModel* m, const char* src) {
 void launcher_model_clear_sram(LauncherModel* m) {
     const char* path = launcher_model_native_save_path(m);
     if (!path || !path[0]) return;
+    if (m->native_save_host && m->native_save_host->clear) {
+        char message[sizeof(m->sram_status)] = "";
+        const int refused = m->native_save_host->clear(m->native_save_host->ctx, message, sizeof(message));
+        message[sizeof(message) - 1] = 0;
+        safe_copy(m->sram_status, sizeof(m->sram_status), message[0] ? message :
+                  refused ? "Could not clear the save; it was kept." : "");
+        return;
+    }
     char bak[600]; int length = snprintf(bak, sizeof(bak), "%s.bak", path);
     if (length < 0 || (size_t)length >= sizeof(bak)) return;
     FILE* existing = lm_fopen_utf8(path, "rb");
@@ -5003,6 +6175,73 @@ void launcher_model_clear_sram(LauncherModel* m) {
     }
 }
 
+int launcher_model_preset_count(const LauncherModel* m) {
+    const RecompLauncherCModProvider* p = m ? m->mods : NULL;
+    if (!p || !p->preset_count || !p->preset_get || !p->preset_current || !p->preset_apply)
+        return 0;
+    int n = p->preset_count(p->ctx);
+    return n > 0 && n <= 64 ? n : 0;
+}
+bool launcher_model_preset_get(const LauncherModel* m, int index,
+                               RecompLauncherCModPreset* out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    const RecompLauncherCModProvider* p = m ? m->mods : NULL;
+    if (!p || !p->preset_get || !p->preset_get(p->ctx, index, out)) return false;
+    LM_TERMINATE(out->id);
+    LM_TERMINATE(out->name);
+    LM_TERMINATE(out->description);
+    return true;
+}
+void launcher_model_note_mod_installed(LauncherModel* m, const char* installed) {
+    const char* notice = m->mods && m->mods->install_notice ? m->mods->install_notice(m->mods->ctx) : NULL;
+    safe_copy(m->mod_status, sizeof(m->mod_status), notice && *notice ? notice : installed);
+}
+int launcher_model_apply_preset(LauncherModel* m, const char* id) {
+    if (!id) return 0;
+    int n = launcher_model_preset_count(m);
+    for (int i = 0; i < n; ++i) {
+        RecompLauncherCModPreset preset = {0};
+        if (!launcher_model_preset_get(m, i, &preset) || strcmp(preset.id, id)) continue;
+        if (m->mods->preset_apply(m->mods->ctx, id, &m->s)) {
+            m->mod_status[0] = 0;
+            return 1;
+        }
+        const char* error = m->mods->last_error ? m->mods->last_error(m->mods->ctx) : NULL;
+        safe_copy(m->mod_status, sizeof(m->mod_status), error && *error ? error : "Unable to apply preset");
+        return 0;
+    }
+    return 0;
+}
+static int preset_operation_result(LauncherModel* m, int ok, const char* fallback) {
+    if (ok) m->mod_status[0] = 0;
+    else {
+        const char* error = m->mods->last_error ? m->mods->last_error(m->mods->ctx) : NULL;
+        safe_copy(m->mod_status, sizeof(m->mod_status), error && *error ? error : fallback);
+    }
+    return ok;
+}
+int launcher_model_store_preset(LauncherModel* m, const char* id,
+                               const char* name, int capture_current) {
+    if (!m || !m->mods || !m->mods->preset_store) return 0;
+    int ok = m->mods->preset_store(m->mods->ctx, id, name, capture_current ? &m->s : NULL);
+    return preset_operation_result(m, ok, "Unable to save preset");
+}
+int launcher_model_delete_preset(LauncherModel* m, const char* id) {
+    if (!m || !m->mods || !m->mods->preset_delete || !id) return 0;
+    int ok = m->mods->preset_delete(m->mods->ctx, id);
+    return preset_operation_result(m, ok, "Unable to delete preset");
+}
+int launcher_model_set_msu1_pack(LauncherModel* m, const char* id) {
+    if (!m || !m->msu1_supported || !id || !m->msu1_packs || m->num_msu1_packs <= 0) return 0;
+    if (!*id) { m->s.msu1_pack[0] = 0; return 1; }
+    for (int i = 0; i < m->num_msu1_packs; ++i)
+        if (m->msu1_packs[i].id && !strcmp(id, m->msu1_packs[i].id) && strlen(id) < sizeof(m->s.msu1_pack)) {
+            safe_copy(m->s.msu1_pack, sizeof(m->s.msu1_pack), id);
+            return 1;
+        }
+    return 0;
+}
 void launcher_model_toggle_msu1(LauncherModel* m) {
     if (!m->msu1_supported) return;
     m->s.msu1_enabled = !m->s.msu1_enabled;
@@ -5120,10 +6359,10 @@ void launcher_model_password_commit(LauncherModel* m, const char* text) {
         if (!f)
             return;
 
-        long size = lm_file_size(f);
+        int64_t size = lm_file_size(f);
         if (size < min_size) {
             fseek(f, 0, SEEK_END);
-            lm_write_zero_padding(f, (long)min_size - size);
+            lm_write_zero_padding(f, (long)((int64_t)min_size - size));
         }
 
         LmMmxPassRecord rec;
@@ -5439,7 +6678,8 @@ void launcher_model_set_pad_mode(LauncherModel* m, int player, int mode) {
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     const ControllerSpec* spec = prof ? &prof->controller : NULL;
-    if (mode == RECOMP_LAUNCHER_PAD_MODE_NEGCON && launcher_model_negcon_mode_available(m)) {
+    if ((mode == RECOMP_LAUNCHER_PAD_MODE_NEGCON && launcher_model_negcon_mode_available(m)) ||
+        (mode == RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD && launcher_model_analog_hold_mode_available(m))) {
         m->s.pad_mode[player] = mode;
         return;
     }
@@ -5467,7 +6707,15 @@ int launcher_model_negcon_mode_available(const LauncherModel* m) {
     return m && m->has_native_negcon && prof && prof->id && !strcmp(prof->id,"psx");
 }
 
+int launcher_model_analog_hold_mode_available(const LauncherModel* m) {
+    const SystemProfile* prof=m?(const SystemProfile*)m->profile:NULL;
+    return m && m->has_analog_hold_mode && prof && prof->id && !strcmp(prof->id,"psx");
+}
+
 int launcher_model_active_button_count(const LauncherModel* m, int player) {
+    const RecompLauncherCFixedController* fixed = launcher_model_fixed_controller(m, player);
+    if (fixed && fixed->binding_labels && fixed->binding_count > 0)
+        return clampi(fixed->binding_count, 0, LNG_MAX_BUTTONS);
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     int bc = prof ? prof->controller.button_count : LNG_BTN_COUNT;
     if (prof && prof->controller.modes && prof->controller.mode_count > 0) {
@@ -5478,9 +6726,29 @@ int launcher_model_active_button_count(const LauncherModel* m, int player) {
                 break;
             }
     }
+    bc += m->virtual_button_count;   /* 0 unless the host declared rows */
     if (bc > LNG_MAX_BUTTONS) bc = LNG_MAX_BUTTONS;
     if (bc < 0) bc = 0;
     return bc;
+}
+
+const char* launcher_model_button_label(const LauncherModel* m, int button) {
+    const SystemProfile* prof = m ? (const SystemProfile*)m->profile : NULL;
+    if (!prof || button < 0) return "?";
+    const RecompLauncherCFixedController* fixed = launcher_model_fixed_controller(m, m->cfg_player);
+    if (fixed && fixed->binding_labels && button < fixed->binding_count)
+        return fixed->binding_labels[button];
+    const int base = prof->controller.button_count;
+    if (button < base) {
+        const char* label = prof->controller.buttons
+            ? prof->controller.buttons[button].label : NULL;
+        return label ? label : "?";
+    }
+    button -= base;
+    if (button >= m->virtual_button_count || !m->virtual_button_labels)
+        return "?";
+    const char* label = m->virtual_button_labels[button];
+    return label ? label : "?";
 }
 
 int launcher_model_mouse_source_available(const LauncherModel* m) {
@@ -5496,15 +6764,257 @@ int launcher_model_guncon_source_available(const LauncherModel* m) {
 int launcher_model_source_is_pointer(int kind) {
     return kind==RECOMP_LAUNCHER_SRC_MOUSE || kind==RECOMP_LAUNCHER_SRC_GUNCON;
 }
+
+// ---- Type (emulated device) / Input (physical device) ----------------------
+
+static int pointer_kind_available(const LauncherModel* m, int kind) {
+    if (kind == RECOMP_LAUNCHER_SRC_MOUSE) return launcher_model_mouse_source_available(m);
+    if (kind == RECOMP_LAUNCHER_SRC_GUNCON) return launcher_model_guncon_source_available(m);
+    return 0;
+}
+
+/* Type tooltips: one short line each (about 60 characters at most). */
+static const char kAnalogHoldHelp[] = "DualShock held in analog mode; F3 does not switch it.";
+static const char kNegconHelp[] = "Namco neGcon racing pad; twist with the left stick.";
+static const char kPs1MouseHelp[] = "Sony PS1 Mouse, driven by your mouse.";
+static const char kGunconHelp[] = "Namco GunCon, aimed and fired with your mouse.";
+
+/* Name of a title-locked pad mode: the profile's locked list first, then the
+ * modes a player picks from, as the Type list showed before. */
+static void locked_pad_mode_name(const LauncherModel* m, int mode,
+                                 const char** label, const char** help) {
+    const SystemProfile* prof = (const SystemProfile*)m->profile;
+    const ControllerSpec* spec = prof ? &prof->controller : NULL;
+    *label = NULL; *help = NULL;
+    if (spec && spec->locked_modes)
+        for (int i = 0; i < spec->locked_mode_count; ++i)
+            if (spec->locked_modes[i].mode == mode) {
+                *label = spec->locked_modes[i].label;
+                *help = spec->locked_modes[i].help;
+                return;
+            }
+    if (mode == RECOMP_LAUNCHER_PAD_MODE_NEGCON && launcher_model_negcon_mode_available(m)) {
+        *label = "NeGcon"; *help = kNegconHelp; return;
+    }
+    if (spec && spec->modes && spec->mode_count > 0) {
+        for (int i = 0; i < spec->mode_count; ++i)
+            if (spec->modes[i].mode == mode) {
+                *label = spec->modes[i].label;
+                *help = spec->modes[i].help;
+                return;
+            }
+        return;
+    }
+    if (mode == 1) *label = "Analog";
+    else if (mode == 2) *label = "D-Pad";
+}
+
+int launcher_model_port_types(const LauncherModel* m, LauncherPortType* out, int max) {
+    return launcher_model_player_port_types(m, 0, out, max);
+}
+
+int launcher_model_player_port_types(const LauncherModel* m, int player, LauncherPortType* out, int max) {
+    int n = 0;
+    if (!m) return 0;
+#define LM_PORT_TYPE(pm, ptr, lbl, hlp) do {                                   \
+        if (out && n < max) {                                                  \
+            out[n].pad_mode = (pm); out[n].pointer = (ptr);                    \
+            out[n].label = (lbl); out[n].help = (hlp);                         \
+        }                                                                      \
+        ++n;                                                                   \
+    } while (0)
+    if (m->controller_types) {
+        if (player < 0 || player >= m->player_count) return 0;
+        for (int i = 0; i < m->controller_type_count; ++i) {
+            const RecompLauncherCControllerType* type = &m->controller_types[i];
+            if ((type->ports & (1u << player)) && type->label)
+                LM_PORT_TYPE(type->mode, 0, type->label, type->help);
+        }
+        return n;
+    }
+    const SystemProfile* prof = (const SystemProfile*)m->profile;
+    const ControllerSpec* spec = prof ? &prof->controller : NULL;
+    if (m->pad_mode_supported) {
+        if (!m->pad_mode_selectable) {
+            const char* label; const char* help;
+            locked_pad_mode_name(m, m->locked_pad_mode, &label, &help);
+            LM_PORT_TYPE(m->locked_pad_mode, 0, label ? label : "\xE2\x80\x94", help);
+        } else if (spec && spec->modes && spec->mode_count > 0) {
+            for (int i = 0; i < spec->mode_count; ++i)
+                LM_PORT_TYPE(spec->modes[i].mode, 0, spec->modes[i].label, spec->modes[i].help);
+            if (launcher_model_analog_hold_mode_available(m))
+                LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD, 0, "DualShock (Analog)", kAnalogHoldHelp);
+            if (launcher_model_negcon_mode_available(m))
+                LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_NEGCON, 0, "NeGcon", kNegconHelp);
+        } else {
+            LM_PORT_TYPE(1, 0, "Analog", NULL);
+            LM_PORT_TYPE(2, 0, "D-Pad", NULL);
+            if (launcher_model_analog_hold_mode_available(m))
+                LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_ANALOG_HOLD, 0, "DualShock (Analog)", kAnalogHoldHelp);
+            if (launcher_model_negcon_mode_available(m))
+                LM_PORT_TYPE(RECOMP_LAUNCHER_PAD_MODE_NEGCON, 0, "NeGcon", kNegconHelp);
+        }
+    }
+    if (launcher_model_mouse_source_available(m))
+        LM_PORT_TYPE(-1, RECOMP_LAUNCHER_SRC_MOUSE, "PS1 Mouse", kPs1MouseHelp);
+    if (launcher_model_guncon_source_available(m))
+        LM_PORT_TYPE(-1, RECOMP_LAUNCHER_SRC_GUNCON, "GunCon", kGunconHelp);
+#undef LM_PORT_TYPE
+    return n;
+}
+
+int launcher_model_port_type_pointer(const LauncherModel* m, int player) {
+    if (!m) return 0;
+    player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
+    const int src = m->s.player_src[player];
+    if (launcher_model_source_is_pointer(src))
+        return pointer_kind_available(m, src) ? src : 0;
+    const int chosen = m->port_pointer_type[player];
+    if (src == 0 && pointer_kind_available(m, chosen)) return chosen;
+    return 0;
+}
+
+int launcher_model_device_option_shown(const LauncherModel* m, int player,
+                                       const RecompLauncherCModOption* option) {
+    if (!m || !option || !option->device_option) return 0;
+    if (player < 0 || player >= LNG_MAX_PLAYERS) return 0;
+    const int pointer = launcher_model_port_type_pointer(m, player);
+    if (option->device_pointer) return pointer == option->device_pointer;
+    if (pointer) return 0;
+    return option->device_pad_mode == 0 ||
+           m->s.pad_mode[player] == option->device_pad_mode;
+}
+
+int launcher_model_port_type_index(const LauncherModel* m, int player) {
+    LauncherPortType t[LNG_PORT_TYPE_MAX];
+    int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
+    if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
+    player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
+    const int ptr = launcher_model_port_type_pointer(m, player);
+    if (ptr) {
+        for (int i = 0; i < n; ++i) if (t[i].pointer == ptr) return i;
+        return -1;
+    }
+    if (m->controller_types) {
+        for (int i = 0; i < n; ++i)
+            if (t[i].pad_mode == m->s.pad_mode[player]) return i;
+        return -1;
+    }
+    if (!m->pad_mode_supported) return -1;
+    if (!m->pad_mode_selectable) return (n > 0 && !t[0].pointer) ? 0 : -1;
+    int shown = m->s.pad_mode[player];
+    /* The legacy set: a keyboard is digital whatever the stored mode says. */
+    if (pad_mode_is_psx_legacy(m) && m->s.player_src[player] == 1 && shown == 1) shown = 2;
+    for (int i = 0; i < n; ++i)
+        if (!t[i].pointer && t[i].pad_mode == shown) return i;
+    return -1;
+}
+
+const char* launcher_model_port_type_label(const LauncherModel* m, int player) {
+    LauncherPortType t[LNG_PORT_TYPE_MAX];
+    const int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
+    const int i = launcher_model_port_type_index(m, player);
+    return (i >= 0 && i < n && i < LNG_PORT_TYPE_MAX) ? t[i].label : "\xE2\x80\x94";
+}
+
+/* The other visible seat whose pointer device holds the host mouse, or -1.
+ * In a one-card title (PS1 Mouse + pad) port 2 belongs to Player 1, so the
+ * mouse there is Player 1's own. */
+static int pointer_holder(const LauncherModel* m, int player) {
+    const int seats = launcher_model_visible_player_count(m);
+    const int pair = launcher_model_mouse_pair_available(m);
+    for (int o = 0; o < seats && o < LNG_MAX_PLAYERS; ++o) {
+        if (o == player || (pair && player == 0 && o == 1)) continue;
+        if (launcher_model_source_is_pointer(m->s.player_src[o])) return o;
+    }
+    return -1;
+}
+
+int launcher_model_pointer_free_for(const LauncherModel* m, int player) {
+    return m && pointer_holder(m, clampi(player, 0, LNG_MAX_PLAYERS - 1)) < 0;
+}
+
+const char* launcher_model_port_type_unavailable(const LauncherModel* m, int player, int index) {
+    LauncherPortType t[LNG_PORT_TYPE_MAX];
+    int n = launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
+    if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
+    if (index < 0 || index >= n) return "Not offered for this game.";
+    player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
+    if (m->controller_types)
+        return player < launcher_model_visible_player_count(m) ? NULL : "This port is disabled.";
+    if (t[index].pointer) {
+        static char why[96];
+        const int o = pointer_holder(m, player);
+        if (o < 0) return NULL;
+        snprintf(why, sizeof why, "Player %d's %s already uses the mouse.", o + 1,
+                 m->s.player_src[o] == RECOMP_LAUNCHER_SRC_GUNCON ? "GunCon" : "PS1 Mouse");
+        return why;
+    }
+    if (!m->pad_mode_selectable) return NULL;   /* the one locked entry */
+    if (pad_mode_is_psx_legacy(m) && m->s.player_src[player] == 1 && t[index].pad_mode == 1)
+        return "A keyboard has no analog sticks.";
+    return NULL;
+}
+
+/* An Input pick changes the seat picked and nothing else. It used to route
+ * Player 1 of a one-card PSX title through launcher_model_set_primary_source,
+ * which moved Player 1's keyboard or pad into port 2 when the PS1 Mouse was
+ * picked (and so opened a Player 2 tab). The runtime presents the mouse on
+ * any port, so it stays where the player put it. */
+void launcher_model_choose_source(LauncherModel* m, int player, int kind,
+                                  uint32_t pad_id, const char* pad_name,
+                                  const char* pad_guid) {
+    launcher_model_set_source(m, player, kind, pad_id, pad_name, pad_guid);
+}
+
+void launcher_model_set_port_type(LauncherModel* m, int player, int index) {
+    LauncherPortType t[LNG_PORT_TYPE_MAX];
+    if (!m || launcher_model_port_type_unavailable(m, player, index)) return;
+    launcher_model_player_port_types(m, player, t, LNG_PORT_TYPE_MAX);
+    player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
+    const LauncherPortType e = t[index];
+    if (m->controller_types) {
+        m->s.pad_mode[player] = e.pad_mode;
+        m->player_tab = launcher_model_player_tab(m);
+        return;
+    }
+    if (e.pointer) {
+        /* The host mouse is the only input a pointer device has. */
+        if (m->s.player_src[player] != e.pointer) {
+            /* One host mouse: a one-card title's saved port 2 mouse (the
+             * same player's) moves here rather than being duplicated. */
+            if (player == 0 && launcher_model_mouse_pair_available(m) &&
+                launcher_model_source_is_pointer(m->s.player_src[1]))
+                launcher_model_set_source(m, 1, 0, 0, NULL, NULL);
+            launcher_model_set_source(m, player, e.pointer, 0, NULL, NULL);
+        }
+        m->port_pointer_type[player] = e.pointer;
+        return;
+    }
+    if (launcher_model_port_type_pointer(m, player)) {
+        /* Back to a pad: the mouse cannot drive one, the keyboard can. */
+        m->port_pointer_type[player] = 0;
+        if (launcher_model_source_is_pointer(m->s.player_src[player]))
+            launcher_model_choose_source(m, player, 1, 0, NULL, NULL);
+    }
+    launcher_model_set_pad_mode(m, player, e.pad_mode);   /* no-op when locked */
+}
+
+/* Step the seat's Input through the physical devices its Type takes: None,
+ * Keyboard, Gamepad for a pad type; None and the Mouse for a pointer type. */
 void launcher_model_cycle_player_src(LauncherModel* m, int player) {
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
-    for (int i=0;i<5;++i) {
-        m->s.player_src[player]=(m->s.player_src[player]+1)%5;
-        if (m->s.player_src[player]==RECOMP_LAUNCHER_SRC_MOUSE && !launcher_model_mouse_source_available(m)) continue;
-        if (m->s.player_src[player]==RECOMP_LAUNCHER_SRC_GUNCON && !launcher_model_guncon_source_available(m)) continue;
-        break;
+    const int ptr = launcher_model_port_type_pointer(m, player);
+    if (ptr) {
+        launcher_model_set_source(m, player, m->s.player_src[player] == ptr ? 0 : ptr,
+                                  0, NULL, NULL);
+        return;
     }
+    const int next=(clampi(m->s.player_src[player], 0, 2) + 1) % 3;
+    if(source_uses_keyboard(next) && !claim_player_keyboard(m))return;
+    m->s.player_src[player]=next;
     apply_default_pad_mode_for_source(m, player);
+    return_slot_keyboard(m);
 }
 
 void launcher_model_deadzone_delta(LauncherModel* m, int player, int delta) {
@@ -5525,9 +7035,20 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
         kind = 0;
     if (kind == RECOMP_LAUNCHER_SRC_GUNCON && !launcher_model_guncon_source_available(m))
         kind = 0;
-    kind = clampi(kind, 0, RECOMP_LAUNCHER_SRC_GUNCON);
+    if (kind == RECOMP_LAUNCHER_SRC_BOTH && !m->combined_input_supported) kind=0;
+    kind = clampi(kind, 0, RECOMP_LAUNCHER_SRC_BOTH);
+    if(source_uses_keyboard(kind) && !claim_player_keyboard(m))return;
+    const int was = m->s.player_src[player];
     m->s.player_src[player] = kind;
-    if (kind == 2) {
+    /* The Mouse as Input carries its pointer Type; a keyboard or a gamepad
+     * means a pad Type. None keeps the Type the seat had. */
+    if (launcher_model_source_is_pointer(kind)) m->port_pointer_type[player] = kind;
+    else if (kind != 0) m->port_pointer_type[player] = 0;
+    else if (launcher_model_source_is_pointer(was)) m->port_pointer_type[player] = was;
+    m->s.player_gamepad_identity[player][0]=0;
+    safe_copy(m->s.player_gamepad_name[player],sizeof m->s.player_gamepad_name[player],
+              (kind==2 || kind==RECOMP_LAUNCHER_SRC_BOTH) && pad_name?pad_name:"");
+    if (kind == 2 || kind == RECOMP_LAUNCHER_SRC_BOTH) {
         /* A deliberate SNES picker move transfers this physical controller.
          * Same-model pads have separate instances and remain independent. */
         if (m->profile && m->profile->id && !strcmp(m->profile->id,"snes"))
@@ -5536,7 +7057,7 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
                     m->s.player_gamepad_instance[other]==pad_id+1)
                     launcher_model_set_source(m,other,0,0,NULL,NULL);
         m->player_pad_id[player] = pad_id;
-        m->s.player_gamepad_instance[player] = pad_id + 1;
+        m->s.player_gamepad_instance[player] = kind==RECOMP_LAUNCHER_SRC_BOTH && !pad_name && !pad_guid?0:pad_id+1;
         safe_copy(m->player_pad_name[player], sizeof(m->player_pad_name[player]),
                   pad_name ? pad_name : "Gamepad");
         safe_copy(m->s.player_gamepad_guid[player],
@@ -5549,6 +7070,7 @@ void launcher_model_set_source(LauncherModel* m, int player, int kind,
         m->s.player_gamepad_guid[player][0] = '\0';
     }
     apply_default_pad_mode_for_source(m, player);
+    return_slot_keyboard(m);
 }
 
 // ---- PS1 Mouse + pad --------------------------------------------
@@ -5585,6 +7107,7 @@ static void swap_seats_0_1(LauncherModel* m) {
     t = m->s.player_src[0]; m->s.player_src[0] = m->s.player_src[1]; m->s.player_src[1] = t;
     t = m->s.pad_mode[0];   m->s.pad_mode[0]   = m->s.pad_mode[1];   m->s.pad_mode[1]   = t;
     t = m->s.deadzone[0];   m->s.deadzone[0]   = m->s.deadzone[1];   m->s.deadzone[1]   = t;
+    t = m->port_pointer_type[0]; m->port_pointer_type[0] = m->port_pointer_type[1]; m->port_pointer_type[1] = t;
     memcpy(g, m->s.player_gamepad_guid[0], sizeof(g));
     memcpy(m->s.player_gamepad_guid[0], m->s.player_gamepad_guid[1], sizeof(g));
     memcpy(m->s.player_gamepad_guid[1], g, sizeof(g));
@@ -5679,7 +7202,8 @@ void launcher_model_begin_capture(LauncherModel* m, int b) {
 }
 void launcher_model_begin_capture_slot(LauncherModel* m, int b, int slot) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
-    int bc = prof ? prof->controller.button_count : LNG_BTN_COUNT;
+    int bc = (prof ? prof->controller.button_count : LNG_BTN_COUNT) +
+             m->virtual_button_count;
     if (bc > LNG_MAX_BUTTONS) bc = LNG_MAX_BUTTONS;
     if (b < 0 || b >= bc) return;
     m->hk_capturing  = false;
@@ -5827,9 +7351,45 @@ void launcher_model_begin_hk_capture(LauncherModel* m, LngHotkey h) {
     m->capturing    = false;
     m->camera_capturing = false;
     m->hk_capturing = true;
+    m->hk_capture_pad = false;
     m->capture_hk   = h;
 }
-void launcher_model_cancel_hk_capture(LauncherModel* m) { m->hk_capturing = false; }
+void launcher_model_cancel_hk_capture(LauncherModel* m) {
+    m->hk_capturing = false;
+    m->hk_capture_pad = false;
+    m->hk_capture_buttons = 0;
+}
+
+void launcher_model_begin_hk_pad_capture(LauncherModel* m, LngHotkey h) {
+    if (!m || h < 0 || h >= LNG_HK_COUNT || !(m->hotkey_pad_mask & (1u << h))) return;
+    launcher_model_cancel_capture(m);
+    launcher_model_begin_hk_capture(m, h);
+    m->hk_capture_pad = true;
+    m->hk_capture_buttons = 0;
+}
+
+bool launcher_model_hk_pad_button(LauncherModel* m, uint32_t which, uint32_t bit,
+                                  bool down, uint32_t* finished) {
+    const uint32_t select = 1u << 4;           /* SDL's "back" */
+    const uint32_t system = (1u << 5) |        /* guide */
+        (0xffffffffu & ~(RECOMP_PAD_HOTKEY_LEFT_TRIGGER | RECOMP_PAD_HOTKEY_RIGHT_TRIGGER) &
+         ~((1u << 15) - 1u));                  /* paddles, touchpad and other extras */
+    if (!m || !m->hk_capturing || !m->hk_capture_pad || !bit) return false;
+    if (m->hk_capture_buttons && which != m->hk_capture_which) return false;
+    if (down) {
+        m->hk_capture_which = which;
+        m->hk_capture_buttons |= bit;
+        return false;
+    }
+    /* The release of the press that opened the capture is not part of it. */
+    if (!(m->hk_capture_buttons & bit)) return false;
+    uint32_t mask = m->hk_capture_buttons;
+    m->hk_capture_buttons = 0;
+    if (mask == select) return false;
+    if (!(mask & (mask - 1u)) && !(mask & system)) mask |= select;
+    if (finished) *finished = mask;
+    return true;
+}
 
 void launcher_model_begin_camera_capture(LauncherModel* m, int action) {
     if (!m || action < 0 || action >= LNG_CAMERA_BIND_COUNT) return;
@@ -5859,7 +7419,8 @@ const char* launcher_model_freq_label(const LauncherModel* m) {
 
 const char* launcher_model_player_src_label(const LauncherModel* m, int player) {
     player = clampi(player, 0, LNG_MAX_PLAYERS - 1);
-    int src = clampi(m->s.player_src[player], 0, RECOMP_LAUNCHER_SRC_GUNCON);
+    int src = clampi(m->s.player_src[player], 0, RECOMP_LAUNCHER_SRC_BOTH);
+    if (src == RECOMP_LAUNCHER_SRC_BOTH && !m->combined_input_supported)src=0;
     if (src == RECOMP_LAUNCHER_SRC_MOUSE && !launcher_model_mouse_source_available(m))
         src = 0;
     if (src == RECOMP_LAUNCHER_SRC_GUNCON && !launcher_model_guncon_source_available(m))
@@ -5870,6 +7431,9 @@ const char* launcher_model_player_src_label(const LauncherModel* m, int player) 
         if (m->player_pad_name[player][0] &&
             strcmp(m->player_pad_name[player], "Gamepad") != 0)
             return m->player_pad_name[player];
+        const SystemProfile* profile=(const SystemProfile*)m->profile;
+        if(profile && profile->id && launcher_console_selects_devices(profile->id))
+            return m->s.player_gamepad_name[player][0]?m->s.player_gamepad_name[player]:"Gamepad (choose device)";
         if (m->s.player_gamepad_guid[player][0])
             return m->s.player_gamepad_guid[player];
     }
@@ -5891,8 +7455,17 @@ const char* launcher_hotkey_name(LngHotkey h) {
 }
 
 const char* launcher_view_name(LngView v) {
-    if (v < 0 || v > LNG_VIEW_LOBBY) return "?";
+    if (v < 0 || v >= LNG_VIEW__COUNT) return "?";
     return kViewNames[v];
+}
+
+bool launcher_model_netplay_needs_signin(const LauncherModel* m) {
+    const RecompLauncherCNetplayCallbacks* np = m->netplay;
+    if (!np || m->netplay_mode != 2) return false;
+    if (np->in_lobby ? np->in_lobby(np->ctx) != 0 : m->netplay_local_room)
+        return false;
+    return !np->account_state ||
+           np->account_state(np->ctx) != RECOMP_LAUNCHER_ACCOUNT_SIGNED_IN;
 }
 
 const char* launcher_model_relay_error_text(const char* err, bool ice_mode) {
@@ -5919,4 +7492,123 @@ const char* launcher_model_relay_error_text(const char* err, bool ice_mode) {
                "port forwarding/UPnP and remove any spectators.";
     }
     return NULL;
+}
+
+bool launcher_model_set_peripheral(LauncherModel* m, int slot,
+                                  const RecompLauncherCPeripheralConfig* config) {
+    if (!m || !m->peripherals || !m->peripheral_apply_cb || !config ||
+        slot < 0 || slot >= m->num_peripherals) return false;
+    RecompLauncherCPeripheral* p = &m->peripherals[slot];
+    if (!p->kinds || config->kind < 0 || config->kind >= p->num_kinds ||
+        !memchr(config->image_path, 0, sizeof(config->image_path)) ||
+        !memchr(config->save_path, 0, sizeof(config->save_path)) ||
+        (p->kinds[config->kind].needs_image && !config->image_path[0])) {
+        safe_copy(p->error, sizeof(p->error), "Select a valid device and image first.");
+        return false;
+    }
+    p->error[0] = 0;
+    if (!m->peripheral_apply_cb(m->peripheral_ctx, slot, config,
+                                p->error, sizeof(p->error))) {
+        if (!p->error[0]) safe_copy(p->error, sizeof(p->error), "The device could not be attached.");
+        return false;
+    }
+    p->config = *config;
+    p->keyboard_waits = 0;
+    if(p->keyboard_kind>0 && config->kind==p->keyboard_kind)
+        for(int player=0;player<m->player_count;++player) {
+            if(m->s.player_src[player]==RECOMP_LAUNCHER_SRC_BOTH) {
+                m->s.player_src[player]=2; /* the gamepad beside it stays */
+                apply_default_pad_mode_for_source(m,player);
+            } else if(source_uses_keyboard(m->s.player_src[player]))
+                launcher_model_set_source(m,player,0,0,NULL,NULL);
+        }
+    if (!p->reader_kind && !p->gba_kind) p->ready = 1;
+    return true;
+}
+
+bool launcher_model_set_system_media_key_path(LauncherModel* m,const char* path) {
+    if(!m || m->setup_preparing || !m->system_media_keys_path)return false;
+    if(!path)path="";
+    m->system_media_keys_error[0]=0;
+    if(m->system_media_keys_set) {
+        if(!m->system_media_keys_set(path,m->system_media_keys_error,sizeof m->system_media_keys_error))return false;
+    } else {
+        if(strlen(path)>=m->system_media_keys_capacity)return false;
+        strcpy(m->system_media_keys_path,path);
+    }
+    m->system_media_keys_ready=m->system_media_keys_path[0]!=0;
+    if(m->system_media_keys_ready && m->system_media_pending[0]) {
+        char pending[sizeof m->system_media_pending];safe_copy(pending,sizeof pending,m->system_media_pending);
+        launcher_model_start_prepare_disc(m,pending);
+    }
+    return true;
+}
+
+void launcher_model_import_dlcs(LauncherModel* m,const char* const* paths,size_t count) {
+    if(!m || !m->import_dlc_cb || m->setup_preparing || !paths || !count)return;
+    if(m->system_media_keys_required && !m->system_media_keys_ready) {
+        m->dlc_failed=true;safe_copy(m->dlc_status,sizeof m->dlc_status,"Common key required in Settings");return;
+    }
+    if(count>(SIZE_MAX-1)/1056) {
+        m->dlc_failed=true;safe_copy(m->dlc_status,sizeof m->dlc_status,"Too many DLC files selected");return;
+    }
+    PrepDlcItem* items=(PrepDlcItem*)calloc(count,sizeof(*items));
+    const size_t capacity=count*1056+1;char* report=(char*)calloc(capacity,1);
+    if(!items || !report) {
+        free(items);free(report);m->dlc_failed=true;
+        safe_copy(m->dlc_status,sizeof m->dlc_status,"Not enough memory to import the selection");return;
+    }
+    for(size_t i=0;i<count;++i) {
+        safe_copy(items[i].path,sizeof items[i].path,paths[i]?paths[i]:"");
+        if(!paths[i] || !paths[i][0] || strlen(paths[i])>=sizeof items[i].path)
+            safe_copy(items[i].error,sizeof items[i].error,"Invalid or overlong DLC path");
+    }
+    memset(&g_prep_job,0,sizeof g_prep_job);
+    g_prep_job.m=m;g_prep_job.kind=PREP_JOB_DLC;g_prep_job.progress_pct=-1.0f;
+    g_prep_job.dlc_items=items;g_prep_job.dlc_count=count;
+    g_prep_job.dlc_report=report;g_prep_job.dlc_report_capacity=capacity;
+    free(m->dlc_report);m->dlc_report=NULL;
+    m->dlc_importing=true;m->dlc_failed=false;m->setup_preparing=true;
+    m->setup_prepare_pulse=0;m->setup_prepare_fraction=-1;m->setup_error[0]=0;
+    safe_copy(m->setup_progress_title,sizeof m->setup_progress_title,"Importing DLC");
+    safe_copy(m->setup_status,sizeof m->setup_status,"Importing DLC");
+    if(!prep_spawn_thread(m)) {
+        free(items);free(report);g_prep_job.dlc_items=NULL;g_prep_job.dlc_report=NULL;
+        m->dlc_importing=false;m->dlc_failed=true;
+        safe_copy(m->dlc_status,sizeof m->dlc_status,m->setup_error);
+    }
+}
+
+void launcher_model_import_dlc(LauncherModel* m,const char* path) {
+    const char* paths[]={path};launcher_model_import_dlcs(m,paths,1);
+}
+
+void launcher_model_set_physical_source(LauncherModel* m,int player,const LauncherPad* pad) {
+    if(!m || !pad || player<0 || player>=LNG_MAX_PLAYERS)return;
+    launcher_model_set_source(m,player,2,pad->id,pad->name,pad->guid);
+    safe_copy(m->s.player_gamepad_identity[player],sizeof m->s.player_gamepad_identity[player],
+              pad->identity[0]?pad->identity:"manual");
+}
+
+void launcher_model_sync_physical_sources(LauncherModel* m,const LauncherPad* pads,int count) {
+    if(!m || !pads || count<0 || count>LNG_MAX_PADS)return;
+    int players=launcher_model_visible_player_count(m);
+    if(players>LNG_MAX_PLAYERS)players=LNG_MAX_PLAYERS;
+    for(int p=0;p<players;++p) {
+        m->player_pad_id[p]=0;
+        if(m->s.player_src[p]!=2)continue;
+        const char* guid=m->s.player_gamepad_guid[p];
+        const char* identity=m->s.player_gamepad_identity[p];
+        int index=launcher_input_resolve(pads,count,guid,identity,m->s.player_gamepad_instance[p]);
+        if(!*identity && !m->s.player_gamepad_instance[p])
+            for(int q=0;q<players;++q)if(q!=p && m->s.player_src[q]==2 && !strcmp(guid,m->s.player_gamepad_guid[q]))index=-1;
+        for(int q=0;index>=0 && q<p;++q)if(m->s.player_src[q]==2 && m->player_pad_id[q]==pads[index].id)index=-1;
+        if(index>=0) {
+            m->player_pad_id[p]=pads[index].id;m->s.player_gamepad_instance[p]=pads[index].id+1;
+            if(!*identity)safe_copy(m->s.player_gamepad_identity[p],sizeof m->s.player_gamepad_identity[p],pads[index].identity[0]?pads[index].identity:"manual");
+            safe_copy(m->s.player_gamepad_name[p],sizeof m->s.player_gamepad_name[p],pads[index].name);
+            launcher_input_pad_label(pads,count,index,m->player_pad_name[p],sizeof m->player_pad_name[p]);
+        } else safe_copy(m->player_pad_name[p],sizeof m->player_pad_name[p],
+                         m->s.player_gamepad_name[p][0]?m->s.player_gamepad_name[p]:"Gamepad (choose device)");
+    }
 }

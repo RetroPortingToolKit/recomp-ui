@@ -676,6 +676,46 @@ static int text_width(const char *text, int scale) {
     return count * 6 * scale;
 }
 
+/* Bytes of `text` that hold its first `glyphs` glyphs, and the last space
+ * among them (0 if none). */
+static size_t glyph_prefix(const char *text, int glyphs, size_t *space) {
+    size_t n = 0;
+    *space = 0;
+    for (; text[n]; ++n) {
+        if ((unsigned char)text[n] >= 0x80) continue;
+        if (glyphs-- <= 0) break;
+        if (text[n] == ' ') *space = n;
+    }
+    if (text[n] == ' ') *space = n;
+    return n;
+}
+
+/* Footer text wraps at spaces over up to `lines` rows, `line_h` apart; a word
+ * wider than a row is split. Text that still does not fit ends in "...",
+ * after the last word that fits, or mid-word if that word fills the row. */
+static void draw_text_wrapped(void *pixels, int width, int height, int pitch,
+                              int x, int y, int line_h, int lines, int scale,
+                              uint32_t color, const char *text, int max_x) {
+    const int fit = (max_x - x + scale) / (6 * scale);
+    char line[256];
+    for (int l = 0; text && l < lines; ++l, y += line_h) {
+        while (*text == ' ') ++text;
+        if (text_width(text, 1) / 6 <= fit) {
+            draw_text(pixels,width,height,pitch,x,y,scale,color,text,max_x);
+            return;
+        }
+        const int last = l == lines - 1;
+        size_t space, n = glyph_prefix(text, last ? fit - 3 : fit, &space);
+        if (space) n = space;
+        if (n > sizeof line - 4) n = sizeof line - 4;
+        while (n && text[n - 1] == ' ') --n;
+        memcpy(line, text, n);
+        strcpy(line + n, last ? "..." : "");
+        draw_text(pixels,width,height,pitch,x,y,scale,color,line,max_x);
+        text += n;
+    }
+}
+
 static void item_value(RecompRuntimeUi *ui, const RecompRuntimeUiItem *item,
                        char *out, size_t out_size) {
     if (item->type == RECOMP_RUNTIME_UI_ACTION) {
@@ -1001,20 +1041,44 @@ void recomp_runtime_ui_render_argb8888(RecompRuntimeUi *ui, void *pixels,
     }
 
     const char *help = "UP/DOWN SELECT  LEFT/RIGHT CHANGE  ENTER ACCEPT";
+    const RecompRuntimeUiItem *help_item = NULL;
+    /* The hook gets the row's full path, built from the model (never from a
+     * display buffer); a path that does not fit is not passed at all. */
+    char help_path[512] = "";
+    int help_path_len = -1;
     if (ui->in_section) {
-        char folder[96];
-        const RecompRuntimeUiItem *item = recomp_runtime_ui_page_entry(
-            ui, ui->row_index, folder, sizeof(folder));
-        if (item && item->description && *item->description) help = item->description;
-        else if (!item && folder[0]) help = "ENTER OPEN  ESC BACK";
+        char page[256];
+        const char *folder = NULL;
+        size_t folder_len = 0;
+        page_walk(ui, ui->row_index, &help_item, &folder, &folder_len);
+        open_page_path(ui, page, sizeof(page));
+        if (help_item && help_item->description && *help_item->description) help = help_item->description;
+        else if (!help_item && folder_len) help = "ENTER OPEN  ESC BACK";
+        if (help_item) help_path_len = snprintf(help_path, sizeof(help_path), "%s", page);
+        else if (folder_len)
+            help_path_len = snprintf(help_path, sizeof(help_path), "%s/%.*s", page,
+                                     (int)folder_len, folder);
+    } else if (ui->section_index < ui->section_count) {
+        help_path_len = snprintf(help_path, sizeof(help_path), "%s", ui->sections[ui->section_index]);
+    }
+    if (ui->config.callbacks.footer_hint && help_path_len > 0 &&
+        (size_t)help_path_len < sizeof(help_path) && !layout.touch) {
+        const char *hint = ui->config.callbacks.footer_hint(
+            ui->config.callbacks.context, help_item, help_path);
+        if (hint) help = hint;
     }
     rect(pixels,width,height,pitch,panel_x+pad,footer_y-4*scale,
          panel_w-pad*2,scale,border,255);
     if(layout.touch) {
         static const char *labels[]={"Back","Up","Down","Close"};
         for(int i=0;i<4;++i)runtime_button(pixels,width,height,pitch,layout.footer[i],scale,border,white,labels[i]);
-    } else draw_text(pixels,width,height,pitch,panel_x+pad,footer_y+3*scale,scale,
-                     muted,help,panel_x+panel_w-pad);
+    } else {
+        /* A second line uses the status row while no status is up. */
+        const int help_y = footer_y+3*scale, status_y = panel_y+panel_h-12*scale;
+        draw_text_wrapped(pixels,width,height,pitch,panel_x+pad,help_y,
+                          status_y-help_y,ui->status_frames ? 1 : 2,scale,muted,
+                          help,panel_x+panel_w-pad);
+    }
     if (ui->status_frames) {
         int status_w = text_width(ui->status, scale);
         draw_text(pixels,width,height,pitch,panel_x+panel_w-pad-status_w,

@@ -12,8 +12,22 @@
 //   mod-select:N                          select a provider feature by index
 //   mod-option:ID:VALUE                    set the selected feature's option
 //   resource-import:ID:PATH                import a selected feature resource
+//   rom:PATH                              select the ROM, no OS dialog
+//   system-file:ID|PATH                    select a host system file, no OS dialog
+//   home-file:ID|PATH                      a pick with Home's own Browse button of file ID
+//                                          ("rom" or a required system file), no OS dialog
+//   home-files                            report Home's file rows and why Play is off (stderr)
+//   companion-file:PATH                   the pick in that prompt, without its file dialog
+//   companion-cancel                      Cancel in the prompt for a file the picked image needs
 //   wait-ready                            wait for an owned preparation job
-//   import-save:PATH                      import a native save as the Saves row does
+//   play                                  press PLAY through its normal launch gate
+//   import-save:PATH                      preview selected game's native save (legacy: import SRAM)
+//   import-save-source:N                  select Home game tab N (0-based)
+//   import-save-file:N                    choose valid host-listed native source N
+//   import-save-review                    open the normal import confirmation
+//   import-save-confirm                   confirm replacement of the selected destination save
+//   import-save-cancel                    cancel confirmation without changing progress
+//   view:custom_content                  requires host content-provider opt-in
 //   player:0|1                           which player the controller view edits
 //   tab:N                                open player N's tab on the dashboard (0-based)
 //   cardtab:N                            open memory card N's tab on the dashboard (0-based)
@@ -26,13 +40,20 @@
 //   netplay:play                         use the normal host Play action/gate
 //   netplay:wait-start                   await the host's normal launch
 //   netplay:leave                        leave through the normal room action
+//   dlc:PATH                             import a prefilled optional DLC pack
 //   size:WxH                             resize the window (tests live reflow)
 //   click:X,Y[,BUTTON]                   synthetic SDL click (default left)
+//   hover:X,Y                            moves the pointer there
+//   vpad:BUTTON,0|1                      a virtual controller's button, up or down (SDL3)
+//   mod-install:PATH, mods                a package from a file; prints the features
+//   mod-enable:0|1                       the feature that mod-select:N chose
 //   key:escape                           synthetic key press
 //   capassist:ACTION,PAD                 capture named host shortcut (PAD=0/1)
 //   padbutton:BUTTON                     synthetic gamepad button press
 //   padaxis:AXIS,VALUE                   synthetic gamepad axis event
 //   wait:N                               idle N frames (let layout settle)
+//   content-import:TYPE|PATH|TITLE        import through host API, no OS picker
+//   content-submit / content-cancel       confirm or cancel the review
 //   shot:PATH                            write a PNG of the current frame
 //   quit                                 exit the launcher
 //
@@ -44,7 +65,8 @@
 //
 // LNG_TEST_HIDDEN=1 (with LNG_SCRIPT) creates the window hidden on both the
 // SDL2 and SDL3 backends, so automated runs never appear on the desktop or
-// take focus; shot: still captures the rendered frame.
+// take focus; shot: still captures the rendered frame. The system's file
+// dialogs, links and folders stay closed too (launcher_test_hidden.h).
 
 #ifndef LAUNCHER_NG_DEBUG_H
 #define LAUNCHER_NG_DEBUG_H
@@ -70,6 +92,10 @@ void launcher_debug_init_script(const char* script);
  * Return 0 while the real room is pending, 1 when done, -1 on invalid/refused.
  * This is only consulted for netplay: commands in an explicit LNG_SCRIPT. */
 void launcher_debug_set_netplay_handler(int (*handler)(LauncherModel*, const char*));
+/* Same action as the backend's PLAY button. Nonzero means accepted. */
+void launcher_debug_set_play_handler(int (*handler)(LauncherModel*));
+/* Also called when asynchronous preparation completes between debug steps. */
+void launcher_debug_note_launch(void);
 
 // Advance the script by one frame. Call once per frame AFTER rendering and
 // BEFORE presenting, so `shot:` captures the completed frame. Sets

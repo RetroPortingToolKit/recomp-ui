@@ -81,8 +81,27 @@ static const char* const kPsxDiscPatterns[] = {
     ((int)(sizeof(kPsxDiscPatterns) / sizeof(kPsxDiscPatterns[0])))
 
 // ---- SystemProfile row ----------------------------------------------------------
+// The pad types a player picks from (the Type list, beside the physical Input
+// list). psxrecomp presents mode 1 as a live DualShock: it powers up in
+// digital mode, and the game (config command 0x44) or the emulated Analog
+// button (the Analog-mode hotkey, F3 by default, or a pad's Misc1 button)
+// switches it to analog (psxrecomp docs/CONTROLLER_MODE.md). A steering wheel as the input presents a JogCon instead.
+// Mode 2 behaves the same unless a title locks it, so it is not listed. The
+// held-analog DualShock (pad_mode 4), neGcon, PS1 Mouse and GunCon join this
+// list when the host offers them.
 static const PadModeDef kPsxPadModes[] = {
-    { 1, "Auto", LNG_PSX_PAD_BUTTON_COUNT },
+    { 1, "Auto (DualShock)", LNG_PSX_PAD_BUTTON_COUNT,
+      "DualShock; the game or F3 switches analog." },
+};
+
+// What a title that locks its pad type (game.toml [controller] lock_mode)
+// fixes in the port: the runtime boots that device and the Analog button
+// does nothing.
+static const PadModeDef kPsxLockedPadModes[] = {
+    { 1, "DualShock (Analog)", LNG_PSX_PAD_BUTTON_COUNT,
+      "Locked by this game: DualShock in analog mode." },
+    { 2, "Digital Pad", LNG_PSX_PAD_BUTTON_COUNT,
+      "Locked by this game: digital pad, no sticks." },
 };
 
 static const SystemProfile kSystemProfilePsx = {
@@ -102,6 +121,8 @@ static const SystemProfile kSystemProfilePsx = {
         /* has_pak */ 0,
         /* player_tabs */ 1,      // the memory cards sit under the controller
                                   // card: one tab per player, not a grid
+        /* locked_modes */ kPsxLockedPadModes,
+        /* locked_mode_count */ (int)(sizeof(kPsxLockedPadModes) / sizeof(kPsxLockedPadModes[0])),
     },
     // MEMCARD is PSX's real target shape (2 slots): the standalone "save" panel
     // (see kPanelsDashboardPsx above) renders a dual-slot picker + 15-block
@@ -189,7 +210,8 @@ static inline void launcher_profile_apply_psx(RecompLauncherCGameInfo* gi) {
     gi->has_frame_interp = 0; gi->has_spu_hq = 0; gi->has_skip_fmv = 0;
     gi->has_scanlines = 0;
     gi->has_turbo_loads = 1; gi->has_bios = 1;
-    gi->has_deadzone_pct = 1;
+    // PSX has per-player sliders. The legacy single slider rounds P1 and copies it to P2.
+    gi->has_deadzone_pct = 0;
     gi->has_rewind_depth = 0;
     gi->linear_filter_hidden = 1;
     gi->frame_generation_hidden = 1;

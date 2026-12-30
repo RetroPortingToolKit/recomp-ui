@@ -1,3 +1,7 @@
+#include "recomp_camera.h"
+#include <fstream>
+#include <sstream>
+#include <array>
 #include "launcher_mod_integer.h"
 #include "launcher_mod_text.h"
 // launcher_imgui.cpp — Dear ImGui (MIT) backend for the next-gen launcher.
@@ -21,12 +25,14 @@
 #include "launcher_input.h"
 #include "launcher_netplay_delay.h"
 #include "launcher_files.h"
+#include "launcher_test_hidden.h"
 #include "launcher_directory_url.h"
 #include "launcher_artwork.h"
 #include "launcher_audio_buffer.h"
 #include "launcher_quick_mods.h"
 #include "launcher_debug.h"
 #include "launcher_binds.h"
+#include "pad_binds.h"
 #include "mouse_bindings.h"
 #include "launcher_udp_port.h"
 #include "launcher_panels.h"
@@ -41,7 +47,10 @@
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "consoles/ps2/ps2_background.hpp"
+#include "consoles/gamecube/gamecube_background.hpp"
+#include "consoles/3ds/3ds_background.hpp"
 #include "launcher_nav.h"
 #include "launcher_mod_button.h"
 #include "launcher_player_tabs.h" // the dashboard tab strips
@@ -135,6 +144,8 @@ struct ShaderPresetEntry {
 };
 
 static std::vector<ShaderPresetEntry> g_shader_presets;
+
+#include "camera_zoom.inl"
 
 namespace { std::string asset(const char* rel); }
 static std::string s_assets_directory;
@@ -395,7 +406,46 @@ bool download_icon_button(const char* id, float side, bool enabled,
 }
 // g_th moved to external linkage above the anonymous namespace (see note).
 
+LauncherTexture g_type_art[LNG_PORT_TYPE_MAX];
 LauncherTexture g_boxart, g_pad, g_pad_analog, g_pad_digital, g_brand, g_memcard, g_fixed_controller;
+LauncherTexture g_source_boxart;
+std::string g_source_boxart_path;
+/* Native-save operations borrow the provider through the same owned worker
+ * used for Mods preparation. No model or UI pointer crosses into the job. */
+struct SaveImportState {
+    LauncherModCommitJob job;
+    const RecompLauncherCSaveImportProvider* provider = nullptr;
+    int source = 0, file = 0;
+    bool importing = false, close_requested = false;
+    static int run(void* context, const char* path) {
+        auto& state = *static_cast<SaveImportState*>(context);
+        return state.importing ? state.provider->commit(state.provider->ctx, state.source, state.file)
+                               : state.provider->preview(state.provider->ctx, state.source, path);
+    }
+    static const char* error(void* context) {
+        const auto& state = *static_cast<SaveImportState*>(context);
+        const char* message = state.provider->last_error ? state.provider->last_error(state.provider->ctx) : nullptr;
+        return message && message[0] ? message : "The save operation failed.";
+    }
+    void queue(LauncherModel* m) {
+        if (!m->save_import_request || job.pending()) return;
+        provider = m->save_imports;
+        source = m->save_import_source;
+        file = m->save_import_confirm_file;
+        importing = m->save_import_request == 2;
+        m->save_import_request = 0;
+        if (!provider || !provider->preview || !provider->commit ||
+            !job.queue(run, error, this, m->save_import_path)) {
+            std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s",
+                          job.error()[0] ? job.error() : "The save operation could not start.");
+        }
+    }
+};
+static SaveImportState* s_save_import = nullptr;
+static bool launch_commit_pending();
+static bool provider_job_pending() {
+    return launch_commit_pending() || (s_save_import && s_save_import->job.pending());
+}
 struct ArtworkGallery {
     std::string serial;
     launcher_artwork::Catalog catalog;
@@ -429,7 +479,7 @@ int         g_pad_count = 0;
 // PLAY button. See the arming note in the event loop.
 static bool s_pad_nav_armed = false;
 
-char        g_pick_buf[512] = {};    // ROM picker result
+char        g_pick_buf[1024] = {};    // ROM picker result
 
 /* ---------------------------------------------------------------------------
  * File pickers: ONE entry point, and a fallback nothing can bypass.
@@ -453,7 +503,7 @@ char        g_pick_buf[512] = {};    // ROM picker result
  * file; tests/check_no_raw_pickers.py fails the build if they come back.
  * ------------------------------------------------------------------------ */
 
-enum class PickMode { OpenFile, SaveFile, Folder };
+enum class PickMode { OpenFile, OpenFiles, SaveFile, Folder };
 
 struct PickRequest {
     PickMode mode = PickMode::OpenFile;
@@ -468,6 +518,8 @@ struct PickRequest {
      * frame as the click on the native path, and whenever the user confirms on
      * the built-in path -- callers must not assume either. */
     std::function<void(const char*)> on_pick;
+    bool allow_folder = false;
+    std::function<void(std::vector<std::string>)> on_pick_many;
 };
 
 struct BuiltinPickerState {
@@ -484,6 +536,9 @@ struct BuiltinPickerState {
     std::vector<std::string> patterns;
     std::string description;
     std::function<void(const char*)> on_pick;
+    bool allow_folder = false;
+    std::vector<std::string> selected_many;
+    std::function<void(std::vector<std::string>)> on_pick_many;
 };
 BuiltinPickerState g_picker;
 
@@ -493,10 +548,10 @@ static std::string lower_ascii(std::string s) {
     return s;
 }
 
-static bool builtin_picker_matches(const std::filesystem::path& path) {
-    if (g_picker.patterns.empty()) return true;
+static bool picker_matches(const std::filesystem::path& path,const std::vector<std::string>& patterns) {
+    if (patterns.empty()) return true;
     const std::string filename = lower_ascii(path.filename().string());
-    for (const std::string& raw : g_picker.patterns) {
+    for (const std::string& raw : patterns) {
         const std::string pattern = lower_ascii(raw);
         if (pattern.empty() || pattern == "*" || pattern == "*.*") return true;
         if (pattern.size() > 1 && pattern[0] == '*' &&
@@ -507,6 +562,9 @@ static bool builtin_picker_matches(const std::filesystem::path& path) {
         if (filename == pattern) return true;
     }
     return false;
+}
+static bool builtin_picker_matches(const std::filesystem::path& path) {
+    return picker_matches(path,g_picker.patterns);
 }
 
 /* Where the browser opens. The caller's hint wins; the rest is the generic
@@ -539,6 +597,7 @@ static std::filesystem::path builtin_picker_initial_path(
 /* Prefer native (zenity/kdialog on Linux, tinyfiledialogs elsewhere). Fall
  * back to the in-app browser when native is unavailable or returns -1. */
 static bool prefer_builtin_file_picker(void) {
+    if (launcher_test_hidden()) return true;
 #if defined(__linux__)
     if (const char* env = std::getenv("RECOMP_UI_BUILTIN_FILE_PICKER")) {
         return env[0] != '\0' && std::strcmp(env, "0") != 0 &&
@@ -553,6 +612,17 @@ static bool prefer_builtin_file_picker(void) {
  * then keeps an explicit "Use the built-in browser" control visible, so the
  * player is never left with a button whose only native backend is broken. */
 static bool g_native_picker_failed = false;
+
+/* Links and folders open in another program, except in a hidden run. */
+static bool open_url(const char* url) {
+    if (launcher_test_hidden()) { SDL_SetError("not in a hidden run"); return false; }
+#if defined(LNG_SDL3)
+    return SDL_OpenURL(url);
+#else
+    return SDL_OpenURL(url) == 0;
+#endif
+}
+static bool open_in_shell(ImGuiContext*, const char* url) { return open_url(url); }
 
 /* True when the ROM row should show that explicit control: either the host has
  * no zenity/kdialog at all, or the one it has has already failed on us. */
@@ -574,6 +644,8 @@ static void open_builtin_picker(LauncherModel* m, PickRequest&& req) {
                                (int)filter_patterns.size(), filter_label, sizeof(filter_label));
     g_picker.description = filter_label;
     g_picker.on_pick = std::move(req.on_pick);
+    g_picker.on_pick_many = std::move(req.on_pick_many);
+    g_picker.allow_folder = req.allow_folder;
 
     const char* fallback_title = req.mode == PickMode::Folder     ? "Select folder"
                                  : req.mode == PickMode::SaveFile ? "Save file"
@@ -604,10 +676,18 @@ static void builtin_picker_finish(const char* path) {
     g_picker = BuiltinPickerState{};
     if (cb) cb(path);
 }
+static void builtin_picker_finish_many(std::vector<std::string> paths) {
+    auto cb=std::move(g_picker.on_pick_many);
+    g_picker=BuiltinPickerState{};
+    if(cb)cb(std::move(paths));
+}
 
 /* THE picker entry point. Native first, built-in browser when native cannot
  * run. Every Browse button in this file goes through here. */
 static void ui_pick(LauncherModel* m, PickRequest req) {
+    // The shared browser supports a file checklist and folder selection in
+    // one request, including on hosts whose native dialog can offer only one.
+    if(req.mode==PickMode::OpenFiles){open_builtin_picker(m,std::move(req));return;}
     if (!prefer_builtin_file_picker() &&
         launcher_native_file_picker_available()) {
         std::vector<const char*> pats;
@@ -621,6 +701,7 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
 
         int r = -1;
         switch (req.mode) {
+        case PickMode::OpenFiles: break; // handled by the shared browser above
         case PickMode::OpenFile:
             r = launcher_try_pick_file(title, pp, npat, desc, g_pick_buf,
                                        sizeof(g_pick_buf));
@@ -780,6 +861,71 @@ static void request_bios_picker(LauncherModel* m, const char* title,
     ui_pick(m, std::move(req));
 }
 
+static void request_dlc_picker(LauncherModel* m) {
+    if (!m || !m->import_dlc_cb || m->setup_preparing) return;
+    PickRequest req;
+    req.title = "DLC";req.mode=PickMode::OpenFiles;req.allow_folder=true;
+    if (m->dlc_patterns && m->num_dlc_patterns > 0) {
+        for (int i = 0; i < m->num_dlc_patterns; ++i)
+            if (m->dlc_patterns[i]) req.patterns.push_back(m->dlc_patterns[i]);
+    }
+    req.description = m->dlc_filter_desc ? m->dlc_filter_desc : "DLC pack";
+    req.start_path = m->dlc_path;
+    req.on_pick_many = [m,patterns=req.patterns](std::vector<std::string> selected) {
+        if(selected.empty())return;
+        namespace fs=std::filesystem;
+        std::vector<std::string> files;std::error_code ec;
+        for(const auto& path:selected) {
+            if(fs::is_directory(fs::u8path(path),ec)) {
+                fs::directory_iterator it(fs::u8path(path),ec);
+                if(ec)break;
+                for(const auto& entry:it) {
+                    if(entry.is_regular_file(ec) && picker_matches(entry.path(),patterns))files.push_back(entry.path().string());
+                    if(ec)break;
+                }
+            } else if(!ec)files.push_back(path);
+            if(ec)break;
+        }
+        if(ec || files.empty()) {
+            std::free(m->dlc_report);m->dlc_report=nullptr;
+            m->dlc_failed=true;
+            std::snprintf(m->dlc_status,sizeof m->dlc_status,"%s",ec?"Folder could not be read":"No DLC files found");return;
+        }
+        std::sort(files.begin(),files.end());files.erase(std::unique(files.begin(),files.end()),files.end());
+        std::vector<const char*> paths;for(const auto& path:files)paths.push_back(path.c_str());
+        launcher_model_import_dlcs(m,paths.data(),paths.size());
+    };
+    ui_pick(m, std::move(req));
+}
+
+/* The picker globs named by a title or mod: "*.cue;*.bin" or "*.cue, *.bin". */
+static std::vector<std::string> split_file_patterns(const char* list) {
+    std::vector<std::string> patterns;
+    char pattern[128];
+    while (launcher_next_file_pattern(&list, pattern, sizeof(pattern)))
+        patterns.push_back(pattern);
+    return patterns;
+}
+
+/* The picker of a declared system file, for the System card and for Home. The
+ * file types are the host's own list. */
+static void request_system_file_picker(LauncherModel* m, const LngFileRow& row,
+                                       bool home, bool builtin) {
+    PickRequest req;
+    req.title = std::string("Select ") + row.label;
+    req.description = row.label;
+    req.start_path = row.path;
+    req.patterns = split_file_patterns(row.patterns);
+    if (req.patterns.empty()) req.patterns = {"*"};
+    req.on_pick = [m, home, id = std::string(row.id)](const char* selected) {
+        if (!selected) return;
+        if (home) launcher_model_pick_home_file(m, id.c_str(), selected);
+        else launcher_model_set_system_file(m, id.c_str(), selected);
+    };
+    if (builtin) open_builtin_picker(m, std::move(req));
+    else ui_pick(m, std::move(req));
+}
+
 // The picker title for a named required system file ("Select FDS BIOS
 // (disksys.rom)"), else NULL.
 static const char* named_bios_picker_title(const LauncherModel* m) {
@@ -794,7 +940,7 @@ static void draw_builtin_rom_picker_contents(LauncherModel* m,
                                              bool standalone_popup) {
     namespace fs = std::filesystem;
     ImGui::TextColored(col(th.accent), "%s", g_picker.title);
-    ImGui::TextColored(col(th.text_muted),
+    if(g_picker.mode!=PickMode::OpenFiles)ImGui::TextColored(col(th.text_muted),
                        "Built-in browser (no desktop file-picker service required)");
     if (!g_picker.description.empty())
         ImGui::TextColored(col(th.text_muted), "Showing: %s",
@@ -874,6 +1020,15 @@ static void draw_builtin_rom_picker_contents(LauncherModel* m,
         const std::string name = entry.path.filename().string();
         std::string label = entry.directory ? "[Folder] " + name : name;
         label += "##" + entry.path.string();
+        if(g_picker.mode==PickMode::OpenFiles && !entry.directory) {
+            const auto path=entry.path.string();auto found=std::find(g_picker.selected_many.begin(),g_picker.selected_many.end(),path);
+            bool checked=found!=g_picker.selected_many.end();
+            if(ImGui::Checkbox(label.c_str(),&checked)) {
+                if(checked)g_picker.selected_many.push_back(path);
+                else g_picker.selected_many.erase(found);
+            }
+            continue;
+        }
         const bool selected =
             !entry.directory && entry.path.string() == g_picker.selected;
         if (ImGui::Selectable(label.c_str(), selected,
@@ -896,6 +1051,30 @@ static void draw_builtin_rom_picker_contents(LauncherModel* m,
 
     /* Folder mode has nothing to type a filename into: the folder field above
      * is the answer. */
+    if(g_picker.mode==PickMode::OpenFiles) {
+        ImGui::Text("%zu selected",g_picker.selected_many.size());
+        if(ImGui::Button("Add selected",ImVec2(px(160),px(34)))) {
+            if(!g_picker.selected_many.empty()) {
+                auto files=std::move(g_picker.selected_many);
+                if(standalone_popup)ImGui::CloseCurrentPopup();
+                builtin_picker_finish_many(std::move(files));return;
+            }
+        }
+        if(g_picker.allow_folder) {
+            ImGui::SameLine();
+            if(ImGui::Button("Use this folder",ImVec2(px(160),px(34)))) {
+                std::vector<std::string> folder={g_picker.directory};
+                if(standalone_popup)ImGui::CloseCurrentPopup();
+                builtin_picker_finish_many(std::move(folder));return;
+            }
+        }
+        ImGui::SameLine();
+        if(ImGui::Button(ui_text("Cancel"),ImVec2(px(110),px(34)))) {
+            if(standalone_popup)ImGui::CloseCurrentPopup();builtin_picker_finish_many({});return;
+        }
+        if(g_picker.error[0])ImGui::TextColored(col(th.warn),"%s",g_picker.error);
+        return;
+    }
     if (g_picker.mode != PickMode::Folder) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(g_picker.mode == PickMode::SaveFile ? "Save as"
@@ -1646,6 +1825,14 @@ ImU32 imcol(const LngColor& c, float a = 1.0f) {
 void draw_crt_background(ImVec2 origin, ImVec2 size) {
     const LauncherTheme& th = *g_th;
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    if (th.background_style == 4) {
+        handheld3ds::background(bg,origin,size,ImGui::GetTime(),imcol(th.background),imcol(th.background2));
+        return;
+    }
+    if (th.background_style == 2) {
+        draw_gamecube_background(bg,origin,size,ImGui::GetTime());
+        return;
+    }
     if (th.background_style == 1) {
         draw_ps2_startup_background(bg, origin, size, (float)ImGui::GetTime());
         return;
@@ -1668,6 +1855,27 @@ void draw_crt_background(ImVec2 origin, ImVec2 size) {
             for(int i=0;i<=96;++i){float x=(float)i/96;
                 ImVec2 next(origin.x+x*size.x,origin.y+size.y*(.48f+.085f*std::sin(x*5.4f+t*.16f+band*.35f)+band*.028f));
                 if(i)bg->AddLine(last,next,IM_COL32(155,210,242,48-band*8),14.0f-band*2.0f);last=next;
+            }
+        }
+    }
+
+    if (th.background_style == 3) {
+        // Like the PSP's ambient waves, this is native vector presentation:
+        // resolution independent, behind the UI, and independent of gameplay.
+        const float phase = (float)ImGui::GetTime() * .035f;
+        const float radius = std::min(size.x, size.y) * .43f;
+        const ImVec2 center(origin.x + size.x * .81f, origin.y + size.y * .47f);
+        for (int band = 0; band < 3; ++band) {
+            ImVec2 last;
+            for (int i = 0; i <= 160; ++i) {
+                const float u = (float)i / 160.f;
+                const float a = u * 13.4f + phase + band * .12f;
+                const float r = radius * (.05f + .95f * u);
+                const ImVec2 next(center.x + std::cos(a) * r,
+                                  center.y + std::sin(a) * r);
+                if (i) bg->AddLine(last, next, imcol(th.accent, .045f - band * .011f),
+                                  px(10.f - band * 2.f));
+                last = next;
             }
         }
     }
@@ -1723,6 +1931,61 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
     if (on) dl->AddCircleFilled(c, r, ImGui::GetColorU32(col(good)));
     else    dl->AddCircle(c, r, ImGui::GetColorU32(col(off)), 0, px(1.5f));
     ImGui::Dummy(ImVec2(r * 2, s)); ImGui::SameLine(0, px(8));
+}
+// True while the last item is under the mouse, or selected by keyboard or controller:
+// then a tooltip opens beside the item, as the mouse is somewhere else.
+// Only for a console whose profile says so (help_marks_in_nav); else the mouse alone.
+static bool g_help_in_nav = false;
+static bool help_wanted(ImGuiHoveredFlags flags = 0, bool in_nav = g_help_in_nav) {
+    if (!in_nav) return ImGui::IsItemHovered(flags);
+    if (ImGui::IsItemHovered(flags | ImGuiHoveredFlags_NoNavOverride)) return true;  // (the mouse only)
+    if (!ImGui::IsItemFocused() || !ImGui::GetIO().NavVisible) return false;
+    const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRect(ImVec2(mn.x - px(3), mn.y - px(3)), ImVec2(mx.x + px(3), mx.y + px(3)),
+                                        imcol(g_th->focus_ring), px(g_th->radius_sm), 0, px(g_th->focus_ring_width));
+    ImGui::SetNextWindowPos(ImVec2(mx.x + px(8), mx.y + px(4)));
+    return true;
+}
+// A text that has more to say: drawn and placed as ImGui::TextColored does, but
+// the keyboard and the controller reach it too. `id` tells it from others in
+// the window; `row_h` centres it in a row of that height (a mark a host asked for,
+// always reachable). True: show the tooltip.
+static const char* const kHelpMark = "(?)";
+static bool help_text(const char* id, const char* text, ImVec4 color, float row_h = 0) {
+    if (!g_help_in_nav && row_h <= 0) {
+        ImGui::TextColored(color, "%s", text);
+        return ImGui::IsItemHovered();
+    }
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window->SkipItems) return false;
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    const float down = row_h > 0 ? (row_h - size.y) * 0.5f : window->DC.CurrLineTextBaseOffset;
+    const ImVec2 at(window->DC.CursorPos.x, window->DC.CursorPos.y + down);
+    ImGui::ItemSize(size, 0.0f);
+    if (!ImGui::ItemAdd(ImRect(at, ImVec2(at.x + size.x, at.y + size.y)), window->GetID(id))) return false;
+    window->DrawList->AddText(at, ImGui::GetColorU32(color), text);
+    return help_wanted(0, true);
+}
+static void help_tooltip(const char* text, float wrap) {
+    ImGui::BeginTooltip();
+    if (wrap > 0) ImGui::PushTextWrapPos(wrap);
+    ImGui::TextUnformatted(text);
+    if (wrap > 0) ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+// A button and, with `help`, its marker, together `size` wide.
+static bool button_with_help(const char* label, ImVec2 size, const char* help, bool default_focus = false) {
+    const float gap = px(6);
+    if (help) size.x -= ImGui::CalcTextSize(kHelpMark).x + gap;
+    const bool pressed = ImGui::Button(label, size);
+    // (a default focus inside a card does not take: the arrow keys then start from the header)
+    if (default_focus && !help) ImGui::SetItemDefaultFocus();
+    if (default_focus && help && ImGui::IsWindowAppearing()) ImGui::FocusItem();
+    if (help) {
+        ImGui::SameLine(0, gap);
+        if (help_text(help, kHelpMark, col(g_th->text_muted), size.y)) help_tooltip(ui_text(help), px(360));
+    }
+    return pressed;
 }
 // The primary neon CTA (PLAY): glow + violet gradient + play triangle. Fully
 // custom-drawn over an InvisibleButton so it looks nothing like a stock button.
@@ -1826,6 +2089,21 @@ void image_fit_centered(const LauncherTexture& t, float box_w, float box_h, floa
 }
 
 void eyebrow(const char* s) { eyebrow_tracked(ui_text(s)); }
+/* While set, keyboard and gamepad focus moves through the containers and cards
+ * drawn instead of stopping at each as an item to enter and leave: Home of a
+ * game with file rows, where the way is ROM -> file -> PLAY (draw_ui). */
+static bool g_nav_through_cards = false;
+static void nav_through_cards(ImGuiChildFlags& flags, ImGuiWindowFlags& wflags) {
+    if (!g_nav_through_cards) return;
+#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19090
+    flags |= ImGuiChildFlags_NavFlattened;
+    (void)wflags;
+#else
+    wflags |= ImGuiWindowFlags_NavFlattened;
+    (void)flags;
+#endif
+}
+
 // A card: filled + bordered. Hugs its content by default; `fill_h` stretches it
 // to the remaining height (used by the dashboard columns so the layout doesn't
 // leave a big empty gap under short cards).
@@ -1841,6 +2119,7 @@ bool begin_panel(const char* id, float logical_w = 0.0f, bool fill_h = false,
     ImGuiWindowFlags wflags = no_scroll ? (ImGuiWindowFlags_NoScrollbar |
                                            ImGuiWindowFlags_NoScrollWithMouse)
                                         : 0;
+    nav_through_cards(flags, wflags);
     return ImGui::BeginChild(id, ImVec2(px(logical_w), 0.0f), flags, wflags);
 }
 void end_panel() { ImGui::EndChild(); }
@@ -1850,6 +2129,7 @@ void end_panel() { ImGui::EndChild(); }
 // which reads as "dead space".
 bool begin_container(const char* id, ImVec2 size, ImGuiChildFlags flags = ImGuiChildFlags_None,
                      ImGuiWindowFlags wflags = 0) {
+    nav_through_cards(flags, wflags);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     const bool visible = ImGui::BeginChild(id, size, flags, wflags);
     // Only this layout container is transparent. Restore the card color before
@@ -2093,13 +2373,13 @@ struct SettingsChoice { int value; const char* label; };
  */
 int settings_combo_row(const char* label, const LauncherTheme& th,
                        const char* id, const SettingsChoice* choices,
-                       int count, int current) {
+                       int count, int current, float least_w = 0.0f) {
     const char* current_label = "";
     for (int i = 0; i < count; ++i)
         if (choices[i].value == current) { current_label = choices[i].label; break; }
 
-    const float w = settings_fit_w(label, th, settings_widest_text(count,
-        [&](int i) { return choices[i].label; }), true);
+    const float w = std::max(least_w, settings_fit_w(label, th, settings_widest_text(count,
+        [&](int i) { return choices[i].label; }), true));
     row_label_right(label, th, w);
     ImGui::SetNextItemWidth(w);
     int picked = current;
@@ -2145,13 +2425,22 @@ static const SettingsChoice kRunAheadChoices[RECOMP_LAUNCHER_RUN_AHEAD_MAX + 1] 
     {0, "Off"}, {1, "1 frame"}, {2, "2 frames"}, {3, "3 frames"}, {4, "4 frames"}
 };
 
+/* The Screen layout list's width, 0 without one. Window scale and Fullscreen
+ * stand right above it and are as wide. */
+static float screen_layout_w(const LauncherModel* m, const LauncherTheme& th) {
+    const int n = m->display_layout_labels ? m->num_display_layouts : 0;
+    return n <= 0 ? 0.0f : settings_fit_w("Screen layout", th, settings_widest_text(n,
+        [&](int i) { return m->display_layout_labels[i]; }), true);
+}
+
 /* The three rows those lists drive, so the legacy and deep Display surfaces
  * cannot drift apart in what they offer. */
 void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
     ImGui::BeginDisabled(m->s.fullscreen != 0);
     const int picked = settings_combo_row("Window scale", th, "##window_scale",
                                           kScaleChoices, LNG_WINDOW_SCALE_MAX,
-                                          m->s.window_scale < 1 ? 1 : m->s.window_scale);
+                                          m->s.window_scale < 1 ? 1 : m->s.window_scale,
+                                          screen_layout_w(m, th));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", ui_text("Window scale applies to windowed mode only."));
     launcher_model_set_scale(m, picked);
@@ -2160,11 +2449,32 @@ void row_window_scale(LauncherModel* m, const LauncherTheme& th) {
 
 void row_fullscreen(LauncherModel* m, const LauncherTheme& th) {
     const int n = (int)(sizeof kFullscreenChoices / sizeof kFullscreenChoices[0]);
-    const float w = settings_fit_w("Fullscreen", th, settings_widest_text(n,
-        [](int i) { return kFullscreenChoices[i].label; }), true);
+    const float w = std::max(screen_layout_w(m, th), settings_fit_w("Fullscreen", th, settings_widest_text(n,
+        [](int i) { return kFullscreenChoices[i].label; }), true));
     row_label_right("Fullscreen",th,w);
     ImGui::SetNextItemWidth(w);
     fullscreen_combo(m,"##fullscreen");
+}
+
+/* The host's layouts of its screens. Greyed, as Window scale is in full screen,
+ * while the controller with the second screen is not chosen. */
+void row_screen_layout(LauncherModel* m, const LauncherTheme& th) {
+    const int n = m->display_layout_labels ? m->num_display_layouts : 0;
+    if (n <= 0) return;
+    const char* const waits_for = launcher_model_display_layout_waits_for(m);
+    ImGui::BeginDisabled(waits_for != nullptr);
+    const float w = screen_layout_w(m, th);
+    row_label_right("Screen layout", th, w);
+    ImGui::SetNextItemWidth(w);
+    if (ImGui::BeginCombo("##screen_layout", ui_text(launcher_model_display_layout_label(m)))) {
+        for (int i = 0; i < n; ++i)
+            if (ImGui::Selectable(ui_text(m->display_layout_labels[i]), m->s.display_layout == i))
+                launcher_model_set_display_layout(m, i);
+        ImGui::EndCombo();
+    }
+    if (waits_for && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Screen layout applies to the %s only.", waits_for);
+    ImGui::EndDisabled();
 }
 
 void row_run_ahead(LauncherModel* m, const LauncherTheme& th) {
@@ -2338,6 +2648,20 @@ static void reveal_disc_note_in_body() {
         g_disc_note_top, g_disc_note_bottom, view_top,
         view_top + ImGui::GetWindowHeight(), px(10.0f));
     if (move != 0.0f) ImGui::SetScrollY(ImGui::GetScrollY() + move);
+}
+
+// "No disc selected" and its like: the muted ring and the words, centered.
+static void draw_empty_headline(const char* text, const LauncherTheme& th, float availw) {
+    const LauncherTexture& icon = verdict_texture(0);
+    const float ih = ImGui::GetTextLineHeight() * 1.35f;
+    const float iw = (icon.id && icon.h > 0) ? ih * ((float)icon.w / (float)icon.h) : ih;
+    const float w = iw + px(6) + ImGui::CalcTextSize(text).x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availw - w) * 0.5f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    if (icon.id) ImGui::GetWindowDrawList()->AddImage(tid(icon), p, ImVec2(p.x + iw, p.y + ih));
+    ImGui::Dummy(ImVec2(iw, ih));
+    ImGui::SameLine(0, px(6));
+    ImGui::TextColored(col(th.text_muted), "%s", text);
 }
 
 void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
@@ -2687,17 +3011,625 @@ static void draw_cover_line(const LauncherTheme& th, ImVec2 slot_min, ImVec2 slo
                 nullptr, x1 - x0 - px(12.0f));
 }
 
+/* Original vector artwork for a system launcher. It scales with the card and
+ * does not require a game image or a copyrighted system screenshot. */
+static void channel_grid_art(float width, float height) {
+    const float w = std::min(width, height * 1.6f), h = w / 1.6f;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - w) * .5f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 white = IM_COL32(239, 246, 249, 255);
+    const ImU32 blue = IM_COL32(54, 183, 221, 255);
+    dl->AddRectFilled(p, ImVec2(p.x+w,p.y+h), IM_COL32(207,221,228,255), w*.045f);
+    const float gap=w*.025f, cw=(w-gap*5)/4, ch=h*.22f;
+    for(int row=0;row<3;++row) for(int c=0;c<4;++c) {
+        const ImVec2 a(p.x+gap+(cw+gap)*c,p.y+gap+(ch+gap)*row);
+        const ImVec2 b(a.x+cw,a.y+ch);
+        dl->AddRectFilled(a,b,white,w*.018f);
+        dl->AddRect(a,b,blue,w*.018f,0,std::max(1.0f,w*.003f));
+        if(row==0 && c==0) {
+            const ImVec2 center((a.x+b.x)*.5f,(a.y+b.y)*.5f);
+            dl->AddCircle(center,ch*.31f,blue,24,std::max(1.0f,w*.005f));
+            dl->AddCircleFilled(center,ch*.08f,blue,16);
+        } else {
+            const ImU32 shade=IM_COL32(126+c*20,180+row*15,208+c*8,255);
+            dl->AddRectFilled(ImVec2(a.x+cw*.2f,a.y+ch*.28f),
+                              ImVec2(b.x-cw*.2f,b.y-ch*.28f),shade,w*.015f);
+        }
+    }
+    dl->AddCircleFilled(ImVec2(p.x+w*.08f,p.y+h*.9f),h*.045f,white,24);
+    dl->AddCircle(ImVec2(p.x+w*.08f,p.y+h*.9f),h*.045f,blue,24,w*.003f);
+    dl->AddRectFilled(ImVec2(p.x+w*.76f,p.y+h*.87f),
+                      ImVec2(p.x+w*.94f,p.y+h*.93f),white,w*.015f);
+    ImGui::Dummy(ImVec2(w,h));
+}
+
+static void request_system_media(LauncherModel* m, bool folder, bool backup = false) {
+    PickRequest req;
+    req.mode = folder ? PickMode::Folder : PickMode::OpenFile;
+    req.title = folder ? "Select extracted system folder" :
+        backup ? "Select original system NAND backup" : m->system_media_keys_required ? (m->rom_noun && !strcmp(m->rom_noun,"Disc") ? "Select original game disc" : "Select original game WAD") : "Select system NAND backup";
+    if(backup) {
+        req.patterns={"*.bin"};req.description="Original BootMii NAND backup (nand.bin)";
+    } else if (!folder) {
+        for (int i=0;m->rom_patterns && i<m->num_rom_patterns;++i)
+            if(m->rom_patterns[i]) req.patterns.emplace_back(m->rom_patterns[i]);
+        req.description=m->rom_filter_desc ? m->rom_filter_desc : "System backup";
+    }
+    req.on_pick=[m](const char* path) {
+        if(path) launcher_model_start_prepare_disc(m,path);
+    };
+    ui_pick(m,std::move(req));
+}
+
+static void media_help(const char* text) {
+    ImGui::SameLine();
+    if(help_text(text,kHelpMark,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)))help_tooltip(text,0);
+}
+static void draw_system_media_keys(LauncherModel* m,const LauncherTheme& th) {
+    if(!m->system_media_keys_path || !m->system_media_keys_capacity)return;
+    const bool required=m->system_media_keys_required;
+    const char* name=m->system_media_keys_name ? m->system_media_keys_name : "Console keys (optional)";
+    if(!required && !ImGui::TreeNode(name))return;
+    ImGui::PushID("system_media_keys");
+    ImGui::TextColored(col(th.accent),"%s",name);
+    media_help(m->system_media_keys_note ? m->system_media_keys_note :
+        "Select matching keys.bin for an encrypted NAND backup without embedded keys. Extracted folders do not need it.");
+    const char* path=m->system_media_keys_path;
+    const char* filename=path;for(const char* p=path;*p;++p)if(*p=='/' || *p=='\\')filename=p+1;
+    ImGui::TextWrapped("%s",*path?filename:"Not selected");
+    if(*path && ImGui::IsItemHovered())ImGui::SetTooltip("%s",path);
+    if(ImGui::Button(required?"Select key file...":"Select keys backup...")) {
+        PickRequest req;req.title=required?"Wii common key":"Console keys";
+        for(int i=0;m->system_media_keys_patterns && i<m->num_system_media_keys_patterns;++i)
+            if(m->system_media_keys_patterns[i])req.patterns.emplace_back(m->system_media_keys_patterns[i]);
+        if(req.patterns.empty())req.patterns={"*.bin"};
+        req.description=m->system_media_keys_filter_desc?m->system_media_keys_filter_desc:"Console keys backup (keys.bin)";
+        req.on_pick=[m](const char* path){if(path)launcher_model_set_system_media_key_path(m,path);};
+        ui_pick(m,std::move(req));
+    }
+    if(*path) {
+        ImGui::SameLine();
+        if(ImGui::Button("Clear"))launcher_model_set_system_media_key_path(m,"");
+    }
+    if(required) {
+        ImGui::SameLine();ImGui::TextColored(col(m->system_media_keys_ready?th.good:th.warn),"%s",m->system_media_keys_ready?"Ready":"Required");
+    }
+    if(m->system_media_keys_error[0]) {
+        ImGui::TextColored(col(th.warn),"File rejected");media_help(m->system_media_keys_error);
+    }
+    ImGui::PopID();if(!required)ImGui::TreePop();
+}
+
+static const char* rui_basename(const char* path);
+
+static void draw_dlc_import(LauncherModel* m,const LauncherTheme& th,float width) {
+    if(!m->import_dlc_cb)return;
+    ImGui::Dummy(ImVec2(0,px(12)));
+    ImGui::TextColored(col(th.accent),"DLC");
+    media_help("Optional downloadable content. Features included in these packs will be missing without them. Select one or more DLC files, or a folder containing them.");
+    if(m->dlc_file_count) {
+        if(m->dlc_file_count==1)ImGui::TextWrapped("%s",rui_basename(m->dlc_path));
+        else ImGui::Text("%zu files",m->dlc_file_count);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_path);
+    }
+    const bool key_missing=m->system_media_keys_required && !m->system_media_keys_ready;
+    ImGui::BeginDisabled(m->setup_preparing || key_missing);
+    if(ImGui::Button("Add DLC packs...",ImVec2(width,px(34))))request_dlc_picker(m);
+    ImGui::EndDisabled();
+    if(key_missing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Select the common key in Settings first.");
+    if(m->dlc_failed) {
+        ImGui::TextColored(col(th.warn),"Some files could not be added");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",m->dlc_report?m->dlc_report:m->dlc_status);
+    }
+}
+
+static void draw_system_media(LauncherModel* m,const LauncherTheme& th,float width) {
+    const bool compact=m->system_media_keys_required;
+    const bool disc=compact && m->rom_noun && !strcmp(m->rom_noun,"Disc");
+    if(m->channel_grid_art || (compact && g_boxart.id)) {
+        if(g_boxart.id) {
+            // Disc covers can fill the unused card above the picker. Reserve
+            // the source, button and a wrapped error even at small sizes.
+            float height=120.0f;
+            if(disc && !m->import_dlc_cb && !m->system_media_folders) {
+                const float card=g_game_visible_h-2.0f*ImGui::GetStyle().WindowPadding.y;
+                height=std::clamp((card-px(196.0f))/px(1.0f),96.0f,420.0f);
+            }
+            hero_boxart_centered(g_boxart,height,width);
+        }
+        else channel_grid_art(width,px(120));
+        ImGui::Dummy(ImVec2(0,px(16)));
+    }
+    if(compact) {
+        ImGui::TextColored(col(th.accent),"%s",m->prepare_section_title?m->prepare_section_title:"Game WAD");
+        media_help(m->system_media_note?m->system_media_note:"Select your original game file.");
+    } else {
+        ImGui::TextColored(col(th.accent),"%s",m->system_media_title);
+        ImGui::TextWrapped("%s",m->system_media_status && *m->system_media_status?m->system_media_status:"System files have not been imported.");
+        if(m->system_media_note)ImGui::TextWrapped("%s",m->system_media_note);
+    }
+    if(compact) {
+        const bool verified=launcher_model_rom_verified(m);
+        const char* source=m->system_media_pending[0]?m->system_media_pending:m->system_media_source;
+        if(*source) {
+            ImGui::TextWrapped("%s",rui_basename(source));
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",source);
+        } else ImGui::TextColored(col(verified?th.good:th.text_muted),"%s",verified?"Ready":"Not selected");
+        if(!disc && m->system_media_pending[0])media_help("Select the common key in Settings to finish importing this WAD.");
+    }
+    ImGui::BeginDisabled(m->setup_preparing || m->in_session || !m->prepare_disc_cb);
+    const char* label=compact && m->prepare_disc_label?m->prepare_disc_label:"Import NAND backup...";
+    if(ImGui::Button(label,ImVec2(width,px(34))))request_system_media(m,false);
+    if(compact) {
+        draw_dlc_import(m,th,width);
+        if(m->system_media_folders && m->system_media_advanced && *m->system_media_advanced) {
+            ImGui::Dummy(ImVec2(0,px(16)));ImGui::Separator();
+            ImGui::TextColored(col(th.accent),"Original system data");
+            media_help("Use an original console backup or extracted system folder. Matching console keys must be beside nand.bin or in its footer. Existing profiles and saves are preserved.");
+            if(ImGui::Button("Import system backup...",ImVec2(width,px(34))))request_system_media(m,false,true);
+            if(ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))request_system_media(m,true);
+            if(m->system_media_status)ImGui::TextWrapped("%s",m->system_media_status);
+        }
+    } else {
+        if(m->system_media_folders && ImGui::Button("Import extracted folder...",ImVec2(width,px(34))))request_system_media(m,true);
+        draw_system_media_keys(m,th);
+    }
+    ImGui::EndDisabled();
+    if(disc && !m->setup_preparing) {
+        const char* error=m->setup_error[0]?m->setup_error:
+            !m->system_media_keys_ready?"Choose your Wii common key in Settings.":
+            m->rom_verdict==LNG_ROM_UNREADABLE?m->rom_detail:nullptr;
+        if(error && *error) {
+            ImGui::PushStyleColor(ImGuiCol_Text,col(th.warn));
+            ImGui::TextWrapped("%s",error);
+            ImGui::PopStyleColor();
+        }
+    } else if(m->setup_error[0]) {
+        ImGui::TextColored(col(th.warn),"Import failed");media_help(m->setup_error);
+    }
+    if(!compact && m->setup_status[0])ImGui::TextWrapped("%s",m->setup_status);
+    const bool details=!compact || (m->system_media_advanced && *m->system_media_advanced);
+    if(details && m->rom_present && ImGui::TreeNode("System file details")) {
+        ImGui::TextWrapped("%s",m->rom_full);ImGui::TreePop();
+    }
+}
+
+static RuiPlayerTabsLook dash_tabs_look(const LauncherTheme& th);
+static const char* rui_basename(const char* path);
+
+static void request_save_import_picker(LauncherModel* m, int source, bool builtin) {
+    RecompLauncherCSaveImportPreview preview{};
+    if (provider_job_pending() || !launcher_model_save_import_get(m, source, &preview)) return;
+    PickRequest request;
+    request.title = "Choose a native save";
+    for (int i = 0; preview.patterns && i < preview.num_patterns; ++i)
+        if (preview.patterns[i]) request.patterns.emplace_back(preview.patterns[i]);
+    if (preview.filter_desc) request.description = preview.filter_desc;
+    request.start_path = preview.path;
+    request.on_pick = [m, source](const char* path) {
+        if (path && !provider_job_pending()) launcher_model_save_import_preview(m, source, path);
+    };
+    if (builtin) open_builtin_picker(m, std::move(request));
+    else ui_pick(m, std::move(request));
+}
+
+static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int source, float width) {
+    RecompLauncherCSaveImportPreview preview{};
+    if (!launcher_model_save_import_get(m, source, &preview)) return false;
+    const float import_top = ImGui::GetCursorPosY();
+    ImGui::PushID("native_save_import");
+    ImGui::Separator();
+    const LngColor filename_colour = preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID ? th.warn :
+        preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_DONE ? th.good : th.text_muted;
+    ImGui::TextColored(col(filename_colour), "%s", preview.path[0] ? rui_basename(preview.path) : "No file selected");
+    if (preview.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", preview.path);
+    ImGui::Dummy(ImVec2(0, px(10)));
+    ImGui::BeginDisabled(m->in_session || m->setup_preparing || m->save_import_request != 0);
+    const float clear_w = px(70.0f), gap = px(8.0f);
+    if (ImGui::Button("Choose Save", ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
+        request_save_import_picker(m, source, false);
+    ImGui::SameLine(0, gap);
+    ImGui::BeginDisabled(!preview.path[0]);
+    if (ImGui::Button(ui_text("Clear"), ImVec2(clear_w, px(34))))
+        launcher_model_save_import_preview(m, source, "");
+    ImGui::EndDisabled();
+    if (builtin_file_picker_should_be_offered()) {
+        if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
+            request_save_import_picker(m, source, true);
+    }
+    ImGui::EndDisabled();
+    if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID && preview.status_text[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", preview.status_text);
+        ImGui::PopStyleColor();
+    }
+    if (m->save_import_error[0] && m->save_import_source == source &&
+        std::strcmp(m->save_import_error, preview.status_text) != 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->save_import_error);
+        ImGui::PopStyleColor();
+    }
+    if (m->save_import_reveal && m->save_import_source == source &&
+        !provider_job_pending() && !m->save_import_request) {
+        ImGui::SetScrollFromPosY(import_top, 0.0f);
+        m->save_import_reveal = false;
+    }
+    ImGui::PopID();
+    return true;
+}
+
+/* A picked image that needs another file (RecompLauncherCRomIdentity.companion):
+ * asked for in the same step, and again after a wrong one, until it fits or the
+ * player cancels. */
+static void draw_companion_prompt(LauncherModel* m, const LauncherTheme& th) {
+    LngFileRow row;
+    if (g_picker.active || m->in_session || !launcher_model_companion_row(m, &row)) return;
+    static const char* const kPopup = "###companion_file";
+    char title[128], line[128];
+    launcher_model_rom_headline(m, line, sizeof(line));
+    std::snprintf(title, sizeof(title), "%s%s", line, kPopup);
+    ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(460));
+    if (row.state == LNG_FILE_REFUSED) {
+        ImGui::TextColored(col(th.warn), "%s", row.status);
+        ImGui::Spacing();
+    }
+    ImGui::TextUnformatted(m->companion_ask[0] ? m->companion_ask : row.status);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(px(460), px(12)));
+    const bool cancel = ImGui::Button(ui_text("Cancel"), ImVec2(px(120), px(32))) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    ImGui::SameLine();
+    std::snprintf(line, sizeof(line), "%s %s", ui_text("Browse For"), ui_text(row.noun));
+    const bool browse = ImGui::Button(line, ImVec2(px(220), px(32)));
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
+    if (cancel || browse) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    if (cancel) launcher_model_companion_cancel(m);
+    else if (browse) request_system_file_picker(m, row, false, false);
+}
+
+static void draw_save_import_confirm(LauncherModel* m) {
+    if (m->save_import_confirm_open) ImGui::OpenPopup("Import save?");
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(px(430), 0), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Import save?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        RecompLauncherCRomSource source{};
+        RecompLauncherCSaveImportPreview preview{};
+        const bool available = m->save_import_confirm_open &&
+            launcher_model_rom_source_get(m, m->save_import_source, &source) &&
+            launcher_model_save_import_get(m, m->save_import_source, &preview);
+        if (!available) {
+            launcher_model_save_import_cancel(m);
+            ImGui::CloseCurrentPopup();
+        } else {
+            if (preview.file_count > 1) {
+                for (int i = 0; i < preview.file_count; ++i) {
+                    const auto& file = preview.files[i];
+                    ImGui::PushID(file.number);
+                    ImGui::BeginDisabled(!file.valid);
+                    char fallback[32];
+                    std::snprintf(fallback, sizeof(fallback), "Save %d", file.number);
+                    if (ImGui::RadioButton(file.label[0] ? file.label : fallback,
+                            m->save_import_file[m->save_import_source] == file.number))
+                        launcher_model_save_import_select_file(m, m->save_import_source, file.number);
+                    ImGui::EndDisabled();
+                    if (file.summary[0]) ImGui::TextWrapped("%s", file.summary);
+                    ImGui::PopID();
+                }
+                ImGui::Spacing();
+            }
+            ImGui::TextWrapped(m->save_import_confirm_file ? "Use this save for %s?" : "Choose a saved file for %s.",
+                source.label[0] ? source.label : "this game");
+            ImGui::TextWrapped("%s", preview.target_exists
+                ? "This replaces the selected destination save. Other saved progress is preserved."
+                : "Other saved progress is preserved.");
+            ImGui::Spacing();
+            if (ImGui::Button(ui_text("Cancel"), ImVec2(px(120), 0))) {
+                launcher_model_save_import_cancel(m);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!m->save_import_confirm_file);
+            if (ImGui::Button(preview.target_exists ? "Replace Save" : "Import Save", ImVec2(px(150), 0))) {
+                if (!launcher_model_save_import_confirm(m, m->save_import_source))
+                    std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s", "The save preview changed. Choose the source file again.");
+                launcher_model_save_import_cancel(m);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+static void request_rom_source_picker(LauncherModel* m, int index, bool builtin) {
+    RecompLauncherCRomSource source{};
+    if (!launcher_model_rom_source_get(m, index, &source)) return;
+    if (source.primary) {
+        const SystemProfile* profile = (const SystemProfile*)m->profile;
+        RomFilterSpec filter = active_rom_filter(m, profile);
+        if (source.patterns && source.num_patterns > 0)
+            filter = {source.patterns, source.num_patterns, source.filter_desc};
+        const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+        const std::string title = std::string("Select ") + noun + (m->import_sbi_cb ? " / SBI" : "");
+        PickRequest request = rom_pick_request(m, title.c_str(), filter.patterns, filter.pattern_count, filter.desc, false);
+        request.on_pick = [m](const char* path) { if (path) launcher_model_set_rom(m, path); };
+        if (builtin) open_builtin_picker(m, std::move(request));
+        else ui_pick(m, std::move(request));
+        return;
+    }
+    const std::string title = std::string("Select ") + (source.label[0] ? source.label : "game image");
+    PickRequest request = rom_pick_request(m, title.c_str(), source.patterns,
+        source.num_patterns, source.filter_desc, false);
+    if (source.path[0]) request.start_path = source.path;
+    request.on_pick = [m, index](const char* path) {
+        if (path) launcher_model_set_rom_source(m, index, path);
+    };
+    if (builtin) open_builtin_picker(m, std::move(request));
+    else ui_pick(m, std::move(request));
+}
+
+static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float width) {
+    const int count = launcher_model_rom_source_count(m);
+    if (!count) {
+        ImGui::TextWrapped("The required game images could not be listed.");
+        return;
+    }
+    RecompLauncherCRomSource sources[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    const char* labels[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    bool dots[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    ImU32 colours[RECOMP_LAUNCHER_MAX_ROM_SOURCES]{};
+    const LngColor invalid = lng_rgba(0.95f, 0.28f, 0.30f, 1.0f);
+    for (int i = 0; i < count; ++i) {
+        if (!launcher_model_rom_source_get(m, i, &sources[i])) {
+            std::snprintf(sources[i].label, sizeof(sources[i].label), "Game %d", i + 1);
+            sources[i].status = RECOMP_LAUNCHER_ROM_SOURCE_INVALID;
+        }
+        labels[i] = sources[i].label[0] ? sources[i].label : "Game image";
+        dots[i] = sources[i].status != RECOMP_LAUNCHER_ROM_SOURCE_MISSING;
+        colours[i] = imcol(sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? th.good :
+            sources[i].status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? invalid : th.text_muted);
+    }
+    m->rom_source_selected = std::clamp(m->rom_source_selected, 0, count - 1);
+    m->rom_source_selected = rui_tab_rows("game_sources", count, m->rom_source_selected,
+        labels, dots, width, dash_tabs_look(th), kRuiPlayerTabsRow, 0, nullptr, colours);
+    const auto& source = sources[m->rom_source_selected];
+    ImGui::Dummy(ImVec2(0, px(10)));
+    const std::string artwork = source.boxart_path;
+    if (artwork != g_source_boxart_path) {
+        launcher_texture_free(&g_source_boxart);
+        g_source_boxart_path = artwork;
+        if (!artwork.empty()) g_source_boxart = launcher_texture_load(asset(artwork.c_str()).c_str());
+    }
+    RecompLauncherCSaveImportPreview save_preview{};
+    const bool save_import = launcher_model_save_import_get(m, m->rom_source_selected, &save_preview);
+    // Native-save setup belongs beneath the ROM picker. Let artwork yield to
+    // the Choose Save control even before a source has been previewed.
+    const float reserve = px(210.0f + (save_import ? 88.0f :
+        m->saves_supported && source.primary ? 90.0f : 0.0f)) +
+        (builtin_file_picker_should_be_offered() ? px(70.0f) : 0.0f) +
+        ImGui::CalcTextSize(source.status_text, nullptr, false, width).y;
+    const float art_h = std::min(px(320.0f), g_game_visible_h - reserve);
+    if (art_h >= px(save_import ? 64.0f : 96.0f)) {
+        const auto& texture = artwork.empty() && source.primary ? g_boxart : g_source_boxart;
+        if (source.primary && m->profile && m->profile->verify.mode == 1) {
+            const ImVec2 corner = ImGui::GetCursorPos(), screen = ImGui::GetCursorScreenPos();
+            draw_artwork_gallery(m, art_h, width);
+            if (cover_applies(m)) {
+                draw_cover_line(th, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), screen.x, screen.x + width);
+                draw_cover_buttons(m, th, corner, width);
+            }
+        } else hero_boxart_centered(texture, art_h / px(1.0f), width);
+        ImGui::Dummy(ImVec2(0, px(10)));
+    }
+    const LngColor status_colour = source.status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? th.good :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? invalid : th.text_muted;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    ImGui::TextColored(col(status_colour), "%s", source.status_text[0] ? source.status_text :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_VERIFIED ? "Original game image verified" :
+        source.status == RECOMP_LAUNCHER_ROM_SOURCE_INVALID ? "This game image is not supported" : "Choose this game image");
+    ImGui::TextColored(col(th.text_muted), "%s", source.path[0] ? rui_basename(source.path) : "No file selected");
+    if (source.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", source.path);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, px(10)));
+    ImGui::BeginDisabled(m->in_session || m->setup_preparing);
+    const float clear_w = px(70.0f), gap = px(8.0f);
+    const char* noun = m->rom_noun && m->rom_noun[0] ? m->rom_noun : "ROM";
+    char browse_label[128];
+    std::snprintf(browse_label, sizeof(browse_label), "%s %s", ui_text("Browse For"), ui_text(noun));
+    if (ImGui::Button(browse_label, ImVec2(std::max(px(80.0f), width - clear_w - gap), px(34))))
+        request_rom_source_picker(m, m->rom_source_selected, false);
+    ImGui::SameLine(0, gap);
+    ImGui::BeginDisabled(!source.path[0]);
+    if (ImGui::Button(ui_text("Clear"), ImVec2(clear_w, px(34))))
+        launcher_model_set_rom_source(m, m->rom_source_selected, "");
+    ImGui::EndDisabled();
+    if (builtin_file_picker_should_be_offered()) {
+        ImGui::TextWrapped("Use the built-in file browser if the desktop picker is unavailable.");
+        if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
+            request_rom_source_picker(m, m->rom_source_selected, true);
+    }
+    ImGui::EndDisabled();
+    if (!launcher_model_rom_sources_ready(m)) {
+        ImGui::Dummy(ImVec2(0, px(6)));
+        ImGui::TextWrapped("Select every required game image to enable Play.");
+    }
+    if (m->setup_error[0]) ImGui::TextWrapped("%s", m->setup_error);
+    draw_save_import(m, th, m->rom_source_selected, width);
+
+}
+
+/* The row of Home where the keyboard and the gamepad start: the first file
+ * that keeps PLAY off, as ImGui cannot Tab away from a disabled PLAY. -1: PLAY
+ * itself, as on every Home without file rows, unless its Browse has a help. */
+static int home_start_row(const LauncherModel* m) {
+    LngFileRow row;
+    const int count = launcher_model_home_file_count(m);
+    if (count < (m->rom_browse_help ? 1 : 2)) return -1;
+    for (int i = m->rom_sources ? 1 : 0; i < count; ++i)
+        if (launcher_model_home_file_get(m, i, &row) && row.state != LNG_FILE_READY) return i;
+    return -1;
+}
+
+// Home's rows below the ROM: one per file the game needs beside it
+// (launcher_model_home_file_get), each drawn as the ROM is -- marked headline,
+// reason, File, Browse. Nothing for a game that needs only its ROM. With
+// `measure` nothing is drawn; the height the rows take is returned either way.
+static float draw_home_files(LauncherModel* m, const LauncherTheme& th, float availw,
+                             bool measure = false) {
+    const int count = launcher_model_home_file_count(m);
+    const bool offered = launcher_model_home_offers_files(m);
+    const float gap = ImGui::GetStyle().ItemSpacing.y, line = ImGui::GetTextLineHeight();
+    const float mark_w = line + px(6);
+    const bool builtin = builtin_file_picker_should_be_offered();
+    float height = 0;
+    const auto note = [&](const char* text) {
+        height += ImGui::CalcTextSize(text, nullptr, false, availw).y + gap;
+        if (measure) return;
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+        ImGui::TextColored(col(th.warn), "%s", text);
+        ImGui::PopTextWrapPos();
+    };
+    if (offered)
+        if (const char* error = launcher_model_system_files_error(m)) note(ui_text(error));
+    if (!measure) ImGui::BeginDisabled(launcher_model_system_files_locked(m));
+    for (int i = 1; i < count; ++i) {
+        LngFileRow row;
+        if (!launcher_model_home_file_get(m, i, &row)) continue;
+        const bool ready = row.state == LNG_FILE_READY;
+        const float text_w = availw - mark_w;
+        const ImVec2 head = ImGui::CalcTextSize(row.headline, nullptr, false, text_w);
+        const float detail_h = row.detail[0] ? ImGui::CalcTextSize(row.detail, nullptr, false, availw).y + gap : 0;
+        const float table_h = line + ImGui::GetStyle().CellPadding.y * 2.0f;
+        height += px(12) + gap + head.y + gap + detail_h + table_h + gap + px(6) + gap + px(34) + gap +
+                  (builtin ? px(28) + gap : 0);
+        if (measure) continue;
+        ImGui::PushID(row.id);
+        ImGui::Dummy(ImVec2(0, px(12)));
+        if (head.x + mark_w < availw && head.y <= line * 1.5f)      // one line: centered, as the ROM's
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availw - mark_w - head.x) * 0.5f);
+        state_mark(ready, th);
+        ImGui::SameLine(0, px(6));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_w);
+        ImGui::TextColored(col(ready ? th.good : th.warn), "%s", row.headline);
+        ImGui::PopTextWrapPos();
+        if (row.detail[0]) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+            ImGui::TextColored(col(th.text_muted), "%s", row.detail);
+            ImGui::PopTextWrapPos();
+        }
+        if (ImGui::BeginTable("meta", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, px(76));
+            ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
+            kv_row("File", row.name, th, false, false);
+            ImGui::EndTable();
+            if (row.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", row.path);
+        }
+        ImGui::Dummy(ImVec2(0, px(6)));
+        char label[96];
+        snprintf(label, sizeof(label), "%s %s", ui_text("Browse For"), ui_text(row.noun));
+        if (ImGui::Button(label, ImVec2(availw, px(34))))
+            request_system_file_picker(m, row, /*home=*/true, /*builtin=*/false);
+        if (home_start_row(m) == i) ImGui::SetItemDefaultFocus();
+        if (builtin) {       // the ROM's row says why
+            snprintf(label, sizeof(label), "%s %s (built-in)", ui_text("Browse For"), ui_text(row.noun));
+            if (ImGui::Button(label, ImVec2(availw, px(28))))
+                request_system_file_picker(m, row, /*home=*/true, /*builtin=*/true);
+        }
+        ImGui::PopID();
+    }
+    if (!measure) ImGui::EndDisabled();
+    if (offered && m->system_file_error[0]) note(m->system_file_error);
+    return height;
+}
+
+/* The image of an extracted game, picked by its folder (GameInfo.rom_directory_entry). */
+static bool rom_directory_offered(const LauncherModel* m) {
+    return m->rom_directory_entry && m->rom_directory_entry[0] &&
+        !std::strpbrk(m->rom_directory_entry, "\\:") && m->rom_directory_entry[0] != '/' &&
+        !std::strstr(m->rom_directory_entry, "..") &&
+        std::strcmp(m->rom_directory_entry, ".") != 0 &&
+        !m->in_session && !m->disc_selection_locked;
+}
+static void request_rom_directory(LauncherModel* m) {
+    PickRequest request;
+    request.mode = PickMode::Folder;
+    request.title = "Select extracted game folder";
+    request.start_path = m->rom_full;
+    const std::string entry = m->rom_directory_entry;
+    request.on_pick = [m, entry](const char* folder) {
+        if (!folder || !folder[0]) return;
+        namespace fs = std::filesystem;
+        const fs::path directory = fs::u8path(folder);
+        fs::path selected = directory / fs::u8path(entry);
+        std::error_code ec;
+        if (!fs::is_regular_file(selected, ec)) {
+            /* Retail unpackers may preserve a different filename case
+             * on case-sensitive hosts. Inspect this folder only: the
+             * picked one, also for an entry in a folder of it, whose
+             * own folder the player may have picked. */
+            const size_t slash = entry.find_last_of('/');
+            const std::string leaf = slash == std::string::npos ? entry : entry.substr(slash + 1);
+            selected.clear();
+            ec.clear();
+            for (fs::directory_iterator it(directory, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                const std::string name = launcher_directory_utf8_bytes(it->path().filename());
+                std::error_code type_error;
+                if (SDL_strcasecmp(name.c_str(), leaf.c_str()) != 0 ||
+                    !it->is_regular_file(type_error) || type_error) continue;
+                if (!selected.empty()) {
+                    std::snprintf(m->setup_error, sizeof(m->setup_error),
+                        "This folder contains more than one file named %s. Select the intended file directly.", entry.c_str());
+                    return;
+                }
+                selected = it->path();
+            }
+            if (ec || selected.empty()) {
+                if (ec)
+                    std::snprintf(m->setup_error, sizeof(m->setup_error), "%s",
+                        "The extracted folder could not be read.");
+                else
+                    std::snprintf(m->setup_error, sizeof(m->setup_error),
+                        "The extracted folder does not contain %s.", entry.c_str());
+                return;
+            }
+        }
+        const std::string path = launcher_directory_utf8_bytes(selected);
+        launcher_model_set_rom(m, path.c_str());
+    };
+    ui_pick(m, std::move(request));
+}
+
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
     if (!begin_panel("game", 0, fill_h)) { end_panel(); return; }
     // No "GAME" eyebrow: the box art itself tells the user this is the game.
     const float availw = ImGui::GetContentRegionAvail().x;
+    if(m->system_media_title) {
+        draw_system_media(m,th,availw);
+        end_panel();
+        return;
+    }
+    if (m->rom_sources) {
+        draw_rom_sources(m, th, availw);
+        draw_home_files(m, th, availw);
+        RecompLauncherCRomSource selected{};
+        if (!launcher_model_rom_source_get(m, m->rom_source_selected, &selected) || !selected.primary) {
+            end_panel(); return;
+        }
+    }
+    const bool disc_verdict = m->profile && m->profile->verify.mode == 1;
+    if (!m->rom_sources) {
     const ImVec2 corner = ImGui::GetCursorPos();
     const ImVec2 corner_screen = ImGui::GetCursorScreenPos();
 
     // Verify module: verify.mode==1 systems (PSX) render a disc-verdict block
     // (icon + Serial/Region/ISO checklist) here instead of the CRC/SHA line;
     // mode==0 systems (SNES/cart) keep the CRC/SHA line exactly as before.
-    const bool disc_verdict = m->profile && m->profile->verify.mode == 1;
     const bool linked_ps2 = m->profile && m->profile->id && !strcmp(m->profile->id,"ps2");
 
     // Box art on top (centered), everything else BELOW it. Height is derived
@@ -2716,13 +3648,24 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         const bool disc_inset = disc_verdict && launcher_model_dashboard_tabbed(m) &&
                                 launcher_model_disc_count(m) > 1;
         if (launcher_model_disc_count(m) > 1) reserve += px(disc_inset ? 92.0f : 62.0f);
+        if (m->import_dlc_cb) {
+            reserve += px(88.0f);
+            if (m->dlc_path[0]) reserve += ImGui::GetTextLineHeightWithSpacing();
+            if (m->dlc_status[0])
+                reserve += ImGui::CalcTextSize(m->dlc_status, nullptr, false, availw).y;
+        }
         if (m->saves_supported) reserve += px(96.0f);    // compact SAVES row below Change ROM
+        // What the last import or clear said: a refusal can be a long sentence.
+        if (const char* said = launcher_model_save_status(m); said[0])
+            reserve += ImGui::CalcTextSize(said, nullptr, false, availw).y
+                       + ImGui::GetStyle().ItemSpacing.y;
         if (m->password_save_path || m->password_sram_path)
             reserve += px(96.0f);                      // password-save row (same footprint)
         if (m->bios_name && launcher_model_bios_missing(m)) reserve += px(110.0f);  // "required" notice
         if (m->msu1_patch_available) reserve += px(198.0f);  // MSU-1 patch-available sub-block
                                                               // (title + up-to-3-line wrapped note + 2 stacked buttons)
         if (builtin_file_picker_should_be_offered()) reserve += px(84.0f);
+        reserve += draw_home_files(m, th, availw, /*measure=*/true);
         if (m->setup_error[0])
             reserve += ImGui::CalcTextSize(m->setup_error, nullptr, false, availw).y
                        + ImGui::GetStyle().ItemSpacing.y;
@@ -2733,6 +3676,11 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         const float card_h = g_game_visible_h - ImGui::GetStyle().WindowPadding.y * 2.0f;
         float art_h = card_h - reserve;
         if (art_h > px(368.0f)) art_h = px(368.0f);   // allow a larger hero box art (~15% bigger than before)
+        // Compact PSX windows still have a scrolling dashboard. Keep
+        // the disc cover visible above the verification and file controls.
+        if (disc_verdict && g_boxart.id && card_h >= px(340.0f) &&
+            m->profile->id && !strcmp(m->profile->id, "psx"))
+            art_h = std::max(art_h, px(128.0f));
         // Artwork yields to controls when the card is short.
         if (art_h >= px(96.0f)) {
             if (linked_ps2 && !g_boxart.id) {
@@ -2776,7 +3724,6 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
             ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, px(84));
             ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("status", ImGuiTableColumnFlags_WidthFixed, px(1));
-            kv_row("Platform", m->platform ? m->platform : "PLAYSTATION 2", th, false, false);
             if (m->region && m->region[0]) kv_row("Region", m->region, th, false, false);
             if (m->rom_present) kv_row("Game ID", m->rom_file, th, false, false);
             ImGui::EndTable();
@@ -2798,6 +3745,10 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     if (disc_verdict) {
         draw_verdict_block(m, th, availw, !launcher_model_dashboard_tabbed(m),
                            /*reveal_note=*/true);
+    } else if (launcher_model_empty_card(m)) {
+        char line[64];
+        launcher_model_rom_headline(m, line, sizeof(line));
+        draw_empty_headline(line, th, availw);
     } else {
         const bool verified = launcher_model_rom_verified(m);
         char line[64];
@@ -2835,8 +3786,8 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         // don't repeat it here. Otherwise show Region only when the host gave
         // one — an empty value would render a bare "Region" label with nothing
         // beside it, which reads as a bug.
-        if (!disc_verdict && m->region[0])
-            kv_row("Region", m->region, th, false, false);
+        if (const char* region = launcher_model_region_label(m); !disc_verdict && region[0])
+            kv_row("Region", region, th, false, false);
         kv_row("File",   m->rom_file, th, false, false);
         ImGui::EndTable();
     }
@@ -2861,7 +3812,10 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
                  ui_text("Browse For"), ui_text(noun));
     if (m->import_sbi_cb)
         std::strncat(change_label, " / SBI", sizeof(change_label) - std::strlen(change_label) - 1);
-    if (ImGui::Button(change_label, ImVec2(availw, px(34)))) {
+    // A host that names the folder button has it beside this one, half the width each.
+    const bool beside = m->rom_directory_label && rom_directory_offered(m);
+    const float browse_w = beside ? (availw - px(th.spacing_sm)) * 0.5f : availw;
+    if (button_with_help(change_label, ImVec2(browse_w, px(34)), m->rom_browse_help, home_start_row(m) == 0)) {
         // Native file dialog filter comes from the active console's
         // SystemProfile.rom_filter — never a hardcoded per-system set. Every
         // shipped profile supplies one; the fallback is console-NEUTRAL (all
@@ -2880,6 +3834,10 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
                                filter.desc, false);
         else
             request_rom_picker(m, title, NULL, 0, NULL, false);
+    }
+    if (beside) {
+        ImGui::SameLine(0, px(th.spacing_sm));
+        if (button_with_help(ui_text(m->rom_directory_label), ImVec2(browse_w, px(34)), m->rom_directory_help)) request_rom_directory(m);
     }
 
     // No desktop file-picker service, or the one this host has just failed:
@@ -2914,12 +3872,27 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
 
     } else ImGui::TextDisabled("%s", ui_text("This disc was chosen before the game started. To change it, quit and start again."));
 
+    draw_home_files(m, th, availw);
+    } // Original single-source artwork, metadata and picker.
+
+    if (m->prepare_on_select && m->setup_status[0]) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
+        ImGui::TextColored(col(th.text_muted), "%s", m->setup_status);
+        ImGui::PopTextWrapPos();
+    }
+
+    if (rom_directory_offered(m) && !m->rom_directory_label) {
+        if (button_with_help(ui_text("Choose extracted folder..."), ImVec2(availw, px(30)), m->rom_directory_help))
+            request_rom_directory(m);
+    }
+
     // Disc to boot: which image of a multi-disc set PLAY boots, in an inset of
     // its own under the Browse button (the tabbed dashboard). It is the Disc
     // Selection list, so the Serial rows above and the number on the Browse
     // button follow it.
-    if (disc_verdict && launcher_model_dashboard_tabbed(m))
-        draw_disc_selector(m, th, availw, true);
+    if (disc_verdict && (m->rom_sources || launcher_model_dashboard_tabbed(m)))
+        draw_disc_selector(m, th, availw, launcher_model_dashboard_tabbed(m));
+    draw_dlc_import(m,th,availw);
 
     // A required system file the host could not find (GameInfo.bios_name):
     // say so where the player is looking and point at Settings, which owns the
@@ -2984,7 +3957,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // Content lives in draw_save_row() (the Save module's shared row-drawer,
     // also used standalone by panel_save's own card — see below); folding it
     // in here, uncarded, is what preserves today's exact GAME-card layout.
-    if (m->saves_supported || m->password_save_path || m->password_sram_path) {
+    if (!m->save_imports && (m->saves_supported || m->password_save_path || m->password_sram_path)) {
         ImGui::Dummy(ImVec2(0, px(8)));
         ImGui::PushStyleColor(ImGuiCol_Separator, col(th.border));
         ImGui::Separator();
@@ -3089,9 +4062,17 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw*2 - px(th.spacing_sm));
     static const char* kSramPatterns[] = { "*.srm", "*.sav" };
     ImGui::BeginDisabled(!sp[0]);
-    if (ImGui::Button("Import", ImVec2(bw, px(30)))) {
-        ui_pick_file(m, "Import SRAM save", {"*.srm", "*.sav"},
-                     "Battery save (.srm .sav)", [m](const char* path) {
+    const char* import_label = m->native_save_host ? m->native_save_host->import_label : nullptr;
+    if (ImGui::Button(ui_text(import_label ? import_label : "Import"), ImVec2(bw, px(30)))) {
+        std::vector<std::string> patterns = {"*.srm", "*.sav"};
+        const char* title = "Import SRAM save";
+        const char* description = "Battery save (.srm .sav)";
+        if (const auto* host = m->native_save_host; host && host->patterns && host->pattern_count > 0) {
+            title = "Import save";
+            patterns.assign(host->patterns, host->patterns + host->pattern_count);
+            description = host->filter_description;
+        }
+        ui_pick_file(m, title, patterns, description, [m](const char* path) {
                          if (path)
                              launcher_model_import_sram(m, path);   // backs up existing to .bak, then copies in
                      });
@@ -3395,13 +4376,51 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
     ImGui::PushID(slot);
     char fallback[32];
     snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), slot + 1);
-    ImGui::TextUnformatted(spec.label ? spec.label : fallback);
+    // A switched slot gets the same section heading as the player panel.
+    // Enabled sits below it and disconnects the card without forgetting its
+    // path. The dimmed contents remain editable while off. Hosts without the
+    // optional switch retain their path-only presentation and Eject action.
+    const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
+    const bool enabled = launcher_model_host_card_enabled(m, slot) != 0;
+    const bool inspected = m->host_card_inspected[slot];
+    const RecompLauncherCCardInfo& info = m->host_card_info[slot];
+    if (has_switch) {
+        eyebrow(spec.label ? spec.label : fallback);
+        ImGui::BeginDisabled(m->in_session);
+        bool enabled_box = enabled;
+        if (ImGui::Checkbox(ui_text("Enabled"), &enabled_box))
+            launcher_model_toggle_host_card(m, slot);
+        ImGui::EndDisabled();
+    } else {
+        ImGui::TextUnformatted(spec.label ? spec.label : fallback);
+    }
+    if (inspected && info.capacity > 0) {
+        ImGui::SameLine(0, px(12.0f));
+        ImGui::TextColored(col(th.text_muted), "%d / %d", info.used, info.capacity);
+    }
+    if (has_switch)
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
+                            ImGui::GetStyle().Alpha * (enabled ? 1.0f : 0.4f));
     char filename[512];
     memcard_slot_name(m, slot, filename, sizeof(filename));
     ImGui::TextWrapped("%s", m->s.memcard_path[slot][0] ? filename :
         spec.empty_label ? spec.empty_label : ui_text("No card"));
     if (m->s.memcard_path[slot][0] && ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", m->s.memcard_path[slot]);
+    if (inspected) {
+        if (info.capacity > 0) {
+            // Used blocks in the accent colour, as the PlayStation block strip.
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col(th.accent));
+            ImGui::ProgressBar((float)info.used / (float)info.capacity,
+                               ImVec2(-1, px(18.0f)), "");
+            ImGui::PopStyleColor();
+        }
+        if (info.status[0]) {
+            ImGui::PushStyleColor(ImGuiCol_Text, col(info.valid ? th.text_muted : th.warn));
+            ImGui::TextWrapped("%s", info.status);
+            ImGui::PopStyleColor();
+        }
+    }
     std::vector<std::string> patterns;
     if (spec.patterns) for (int i = 0; i < spec.pattern_count; ++i)
         if (spec.patterns[i]) patterns.emplace_back(spec.patterns[i]);
@@ -3409,7 +4428,7 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
     if (ImGui::Button(ui_text("Browse"))) {
         ui_pick_file(m, spec.label ? spec.label : fallback, patterns,
                      spec.filter_description, [m, slot](const char* path) {
-            if (path) (void)launcher_model_select_card_path(m, slot, path, 0);
+            if (path) (void)launcher_model_import_card_path(m, slot, path);
         });
     }
     if (paths.create) {
@@ -3421,12 +4440,15 @@ static void draw_host_card_slot(LauncherModel* m, const LauncherTheme& th, int s
             });
         }
     }
-    ImGui::SameLine(0, px(th.spacing_sm));
-    ImGui::BeginDisabled(!m->s.memcard_path[slot][0]);
-    if (ImGui::Button(ui_text("Eject")))
-        (void)launcher_model_select_card_path(m, slot, "", 0);
+    if (!has_switch) {
+        ImGui::SameLine(0, px(th.spacing_sm));
+        ImGui::BeginDisabled(!m->s.memcard_path[slot][0]);
+        if (ImGui::Button(ui_text("Eject")))
+            (void)launcher_model_select_card_path(m, slot, "", 0);
+        ImGui::EndDisabled();
+    }
     ImGui::EndDisabled();
-    ImGui::EndDisabled();
+    if (has_switch) ImGui::PopStyleVar();
     if (m->in_session)
         ImGui::TextWrapped("%s", ui_text("Close the game before changing memory cards."));
     if (m->card_path_error[slot][0]) {
@@ -3442,14 +4464,26 @@ static void draw_host_card_paths(LauncherModel* m, const LauncherTheme& th) {
     const float avail = ImGui::GetContentRegionAvail().x;
     if (launcher_model_card_tabs(m)) {
         char fallback[2][32];
+        char counted[2][96];
         const char* labels[2];
-        const RuiTabIcon icons[2] = { RuiTabIcon::None, RuiTabIcon::None };
+        bool on[2];
+        const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
+        const bool show_usage = !(m->profile && launcher_console_is_gamecube(m->profile->id));
+        const RuiTabIcon icon = has_switch ? RuiTabIcon::StatusDot : RuiTabIcon::None;
+        const RuiTabIcon icons[2] = { icon, icon };
         for (int slot = 0; slot < slots; ++slot) {
             snprintf(fallback[slot], sizeof(fallback[slot]), "%s %d", ui_text("Card"), slot + 1);
             labels[slot] = m->card_paths->slots[slot].label ? m->card_paths->slots[slot].label : fallback[slot];
+            if (show_usage && m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
+                snprintf(counted[slot], sizeof(counted[slot]), "%s \xC2\xB7 %d/%d", labels[slot],
+                         m->host_card_info[slot].used, m->host_card_info[slot].capacity);
+                labels[slot] = counted[slot];
+            }
+            on[slot] = launcher_model_host_card_enabled(m, slot) != 0;
         }
         const int open = rui_tab_rows("host_card_tabs", slots, launcher_model_card_tab(m),
-            labels, nullptr, avail, dash_tabs_look(th), slots, 0, icons);
+            labels, has_switch ? on : nullptr, avail,
+            dash_tabs_look(th), slots, 0, icons);
         launcher_model_set_card_tab(m, open);
         begin_container("host_mc_tab", ImVec2(avail, 0), ImGuiChildFlags_AutoResizeY);
         if (begin_panel("host_mc", 0, false)) draw_host_card_slot(m, th, open);
@@ -3977,59 +5011,43 @@ void panel_tpak_draw(LauncherModel* m, const LauncherTheme* th) {
     }
 }
 
-// PSX-style pad-mode selector: Analog / D-Pad segmented row. Caller only draws
-// this when pad_mode_supported && pad_mode_selectable (a locked mode draws
-// nothing — there's nothing to pick). Hybrid is deliberately absent: it is a
-// mod-only mode a trusted game plugin requests at runtime, never a player
-// choice.
-struct PadModeOpt { int mode; const char* label; };
-enum { kPadModeOptMax = 8 };
-
-// The pad types a player chooses between, for the button row
-// (pad_mode_selector) and for the list (pad_mode_combo). Returns how many.
-static int pad_mode_options(const LauncherModel* m, PadModeOpt* segs) {
-    int n = 0;
-    // A console with a custom pad-mode list (ControllerSpec.modes, e.g. Genesis
-    // 3-Button/6-Button) drives the segments from that list; otherwise the
-    // legacy PSX-shaped Analog/D-Pad set.
+// The seat's Type -- the device the console sees in the port -- as a row of
+// buttons (pad_mode_selector) or a list (pad_mode_combo). The entries are the
+// model's (launcher_model_port_types): the profile's pad modes or the legacy
+// Analog/D-Pad set, the neGcon, and the pointer devices the host offers.
+// Hybrid is deliberately absent: it is a mod-only mode a trusted game plugin
+// requests at runtime, never a player choice. The physical device is the
+// Input list beside it (draw_source_selectables).
+static void port_type_pick(LauncherModel* m, int p, int index) {
+    const int was_pointer = launcher_model_port_type_pointer(m, p);
+    launcher_model_set_port_type(m, p, index);
     const SystemProfile* prof = (const SystemProfile*)m->profile;
-    if (prof && prof->controller.modes && prof->controller.mode_count > 0) {
-        int mc = prof->controller.mode_count;
-        if (mc > kPadModeOptMax) mc = kPadModeOptMax;
-        for (int i = 0; i < mc; ++i)
-            segs[n++] = { prof->controller.modes[i].mode, prof->controller.modes[i].label };
-        if (launcher_model_negcon_mode_available(m) && n < 8)
-            segs[n++] = { RECOMP_LAUNCHER_PAD_MODE_NEGCON, "NeGcon" };
-    } else {
-        segs[n++] = { 1, "Analog" };
-        segs[n++] = { 2, "D-Pad" };
-        // PSX: the port can present a Namco neGcon instead of a pad.
-        if (launcher_model_negcon_mode_available(m))
-            segs[n++] = { RECOMP_LAUNCHER_PAD_MODE_NEGCON, "NeGcon" };
-    }
-    return n;
+    if (prof && prof->id && !strcmp(prof->id, "psx") &&
+        (was_pointer || launcher_model_port_type_pointer(m, p)))
+        launcher_binds_refresh(m);
 }
 
-// Keyboard has no analog sticks — Analog is unavailable (PSX modes).
-static bool pad_mode_keyboard_is_digital(const LauncherModel* m, int p) {
-    const SystemProfile* prof = (const SystemProfile*)m->profile;
-    return m->s.player_src[p] == 1 &&
-           !(prof && prof->controller.modes && prof->controller.mode_count > 0);
+static void port_type_tooltip(const LauncherPortType& t, const char* why) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) return;
+    if (why) ImGui::SetTooltip("%s", ui_text(why));
+    else if (t.help) ImGui::SetTooltip("%s", ui_text(t.help));
 }
 
+// Caller draws this row only when the Type has more than one entry.
 void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w) {
-    PadModeOpt segs[kPadModeOptMax];
-    const int n = pad_mode_options(m, segs);
-    const bool kb_digital_only = pad_mode_keyboard_is_digital(m, p);
+    LauncherPortType segs[LNG_PORT_TYPE_MAX];
+    int n = launcher_model_player_port_types(m, p, segs, LNG_PORT_TYPE_MAX);
+    if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
+    if (n <= 0) return;
+    const int cur = launcher_model_port_type_index(m, p);
 
     const float gap = px(4.0f);
     const float seg_w = (w - gap * (n - 1)) / n;
     for (int i = 0; i < n; ++i) {
         if (i) ImGui::SameLine(0, gap);
-        bool sel = m->s.pad_mode[p] == segs[i].mode;
-        // Analog needs sticks; grey out on keyboard.
-        const bool stick_mode = (segs[i].mode == 1);
-        const bool disabled = kb_digital_only && stick_mode;
+        const bool sel = i == cur;
+        const char* why = launcher_model_port_type_unavailable(m, p, i);
+        const bool disabled = why != nullptr;
         ImGui::PushID(i);
         if (disabled) {
             ImGui::BeginDisabled();
@@ -4037,22 +5055,18 @@ void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col(th.control));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, col(th.control));
             ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
-            ImGui::Button(segs[i].label, ImVec2(seg_w, px(28)));
+            ImGui::Button(ui_text(segs[i].label), ImVec2(seg_w, px(28)));
             ImGui::PopStyleColor(4);
             ImGui::EndDisabled();
+            port_type_tooltip(segs[i], why);
         } else {
             ImGui::PushStyleColor(ImGuiCol_Button, sel ? col(th.accent) : col(th.control));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? col(th.accent) : col(th.control_hovered));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, col(th.accent));
             ImGui::PushStyleColor(ImGuiCol_Text, sel ? col(th.accent_text) : col(th.text));
-            if (ImGui::Button(segs[i].label, ImVec2(seg_w, px(28))))
-                launcher_model_set_pad_mode(m, p, segs[i].mode);
-            if (segs[i].mode == RECOMP_LAUNCHER_PAD_MODE_NEGCON &&
-                ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", ui_text(
-                    "Namco neGcon for racing games. Twist: left stick. "
-                    "I / II: right / left trigger (or Cross / Square). "
-                    "A: Circle. B: Triangle. R: R1. L: L1."));
+            if (ImGui::Button(ui_text(segs[i].label), ImVec2(seg_w, px(28))))
+                port_type_pick(m, p, i);
+            port_type_tooltip(segs[i], nullptr);
             ImGui::PopStyleColor(4);
         }
         ImGui::PopID();
@@ -4060,35 +5074,45 @@ void pad_mode_selector(LauncherModel* m, const LauncherTheme& th, int p, float w
 }
 
 // The same choice as pad_mode_selector, as a drop-down list `w` wide, for the
-// card of a tabbed dashboard. It calls the same launcher_model_set_pad_mode
-// with the same values. `live` false draws the list closed and greyed with the
-// type the seat has: a title locked to one pad type.
-static void pad_mode_combo(LauncherModel* m, int p, float w, bool live) {
-    PadModeOpt opts[kPadModeOptMax];
-    const int n = pad_mode_options(m, opts);
-    const bool kb_digital_only = pad_mode_keyboard_is_digital(m, p);
-    // Keyboard is digital at runtime whatever the stored type says; the list
-    // names what the player gets, and leaves the stored value alone.
-    const int shown = kb_digital_only && m->s.pad_mode[p] == 1 ? 2 : m->s.pad_mode[p];
-    const char* preview = "\xE2\x80\x94";
-    for (int i = 0; i < n; ++i)
-        if (opts[i].mode == shown) preview = opts[i].label;
+// card of a tabbed dashboard. A Type with a single entry (a title locked to
+// one pad type, and no pointer device offered) draws the list closed and
+// greyed with that entry.
+static void pad_mode_combo(LauncherModel* m, int p, float w) {
+    LauncherPortType opts[LNG_PORT_TYPE_MAX];
+    int n = launcher_model_player_port_types(m, p, opts, LNG_PORT_TYPE_MAX);
+    if (n > LNG_PORT_TYPE_MAX) n = LNG_PORT_TYPE_MAX;
+    const int cur = launcher_model_port_type_index(m, p);
+    const bool live = n > 1;
+    if (!live && m->controller_types && cur == 0) {
+        const auto at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
+        ImGui::GetWindowDrawList()->AddText(
+            ImVec2(at.x, at.y + ImGui::GetStyle().FramePadding.y),
+            ImGui::GetColorU32(ImGuiCol_Text), ui_text(opts[cur].label));
+        port_type_tooltip(opts[cur], nullptr);
+        return;
+    }
     ImGui::SetNextItemWidth(w);
     if (!live) ImGui::BeginDisabled();
-    if (ImGui::BeginCombo("##padtype", preview)) {
+    if (ImGui::BeginCombo("##padtype", ui_text(launcher_model_port_type_label(m, p)))) {
         for (int i = 0; i < n; ++i) {
-            // Analog needs sticks; grey out on keyboard.
-            const bool disabled = kb_digital_only && opts[i].mode == 1;
-            const bool sel = opts[i].mode == shown;
+            const char* why = launcher_model_port_type_unavailable(m, p, i);
+            const bool disabled = why != nullptr;
+            const bool sel = i == cur;
+            ImGui::PushID(i);
             if (disabled) ImGui::BeginDisabled();
-            if (ImGui::Selectable(opts[i].label, sel) && !disabled)
-                launcher_model_set_pad_mode(m, p, opts[i].mode);
+            if (ImGui::Selectable(ui_text(opts[i].label), sel) && !disabled)
+                port_type_pick(m, p, i);
             if (sel) ImGui::SetItemDefaultFocus();
             if (disabled) ImGui::EndDisabled();
+            port_type_tooltip(opts[i], why);
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }
     if (!live) ImGui::EndDisabled();
+    if (!live && cur >= 0 && cur < n)
+        port_type_tooltip(opts[cur], nullptr);
 }
 
 // Each player is its OWN self-contained card ("PLAYER 1" as its eyebrow), not a
@@ -4101,12 +5125,113 @@ static void pad_mode_combo(LauncherModel* m, int p, float w, bool live) {
 // (off); otherwise it is the single legacy "Keyboard" entry, byte-for-byte
 // identical to before for every non-mouse game.
 #include "launcher_host_input.inc"
+// The Input list holds PHYSICAL host devices only. The emulated device is the
+// seat's Type (pad_mode_combo / pad_mode_selector); a pointer Type (PS1 Mouse,
+// GunCon) is driven by the host mouse alone, so its Input list is None and
+// Mouse, and a pad Type's is None, Keyboard and the gamepads.
+static void draw_pointer_sources(LauncherModel* m, int p, int pointer) {
+    const bool free_mouse = launcher_model_pointer_free_for(m, p) != 0;
+    if (ImGui::Selectable(ui_text("None"), m->s.player_src[p] == 0)) {
+        launcher_model_choose_source(m, p, 0, 0, nullptr, nullptr);
+        launcher_binds_refresh(m);
+    }
+    ImGui::BeginDisabled(!free_mouse);
+    if (ImGui::Selectable(ui_text("Mouse"), m->s.player_src[p] == pointer) && free_mouse) {
+        launcher_model_choose_source(m, p, pointer, 0, nullptr, nullptr);
+        launcher_binds_refresh(m);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", ui_text(free_mouse
+            ? "Your mouse drives this device."
+            : "Another player's device already uses the mouse."));
+    ImGui::TextDisabled("%s", ui_text(pointer == RECOMP_LAUNCHER_SRC_GUNCON
+        ? "A GunCon is aimed with the mouse only."
+        : "A PS1 Mouse is driven by the mouse only."));
+}
+
+static bool offers_replay_input(const LauncherModel* m, int p) {
+    return p == 0 && !m->in_session && m->replay_input_path && m->replay_input_capacity > 1;
+}
+
+// A file source has no physical controls to configure. Use that row for
+// its optional display setting without growing the player card.
+static bool draw_replay_inputs(LauncherModel* m, int p) {
+    if (!offers_replay_input(m, p) || !m->replay_input_path[0] || !m->replay_show_inputs)
+        return false;
+    bool visible = *m->replay_show_inputs != 0;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(3), px(2)));
+    if (ImGui::Checkbox(ui_text("Show inputs"), &visible))
+        *m->replay_show_inputs = visible ? 1 : 0;
+    ImGui::PopStyleVar();
+    return true;
+}
+
+static const char* player_source_label(LauncherModel* m, int p) {
+    if (offers_replay_input(m, p) && m->replay_input_path[0]) {
+        static std::string label;
+        label = m->replay_input_path;
+        label = "Replay: " + label.substr(label.find_last_of("/\\") + 1);
+        return label.c_str();
+    }
+    return (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p)));
+}
+
+/* A connected wheel that cannot steer yet is not in the list; say what to do. */
+static void draw_wheel_advice() {
+    const char* advice = launcher_input_wheel_advice();
+    if (!advice) return;
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(300));
+    ImGui::TextUnformatted(ui_text("Racing wheel found, but not ready:"));
+    ImGui::TextUnformatted(ui_text(advice));
+    ImGui::PopTextWrapPos();
+}
+
+/* A connected device SDL has no layout for cannot be picked or bound. Say so,
+ * and what fixes it, instead of leaving it out in silence. */
+static void draw_unmapped_pad_advice() {
+    LauncherPad pads[4];
+    const int count = launcher_input_unmapped(pads, 4);
+    if (!count) return;
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(300));
+    ImGui::TextUnformatted(ui_text("Connected, but its button layout is not known:"));
+    for (int i = 0; i < count; ++i) {
+        ImGui::TextUnformatted(pads[i].name);
+        ImGui::TextDisabled("%s", pads[i].guid);
+    }
+    ImGui::TextUnformatted(ui_text("Put a gamecontrollerdb.txt with a line for this device "
+                                   "next to the game, then start it again."));
+    ImGui::PopTextWrapPos();
+}
+
 void draw_source_selectables(LauncherModel* m, int p) {
+    if (offers_replay_input(m, p)) {
+        const bool selected = m->replay_input_path[0] != 0;
+        if (ImGui::Selectable(selected ? "Choose another replay..." : "Replay file...", selected)) {
+            ui_pick_file(m, "Select a replay for Player 1", {"*.psxrpl"}, "PlayStation replay",
+                [m](const char* path) {
+                    if (path && *path && strlen(path) < m->replay_input_capacity)
+                        memcpy(m->replay_input_path, path, strlen(path) + 1);
+                });
+        }
+        if (selected) {
+            if (ImGui::Selectable("Return to live input")) {
+                m->replay_input_path[0] = 0;
+                if (m->replay_show_inputs) *m->replay_show_inputs = 0;
+            }
+            return;
+        }
+        ImGui::Separator();
+    }
     if(p==0 && host_input_available()) { draw_host_sources(m); return; }
+    if (const int pointer = launcher_model_port_type_pointer(m, p)) {
+        draw_pointer_sources(m, p, pointer);
+        return;
+    }
     auto choose=[&](int kind,uint32_t id,const char* name,const char* guid) {
-        if(p==0 && launcher_model_mouse_pair_available(m))
-            launcher_model_set_primary_source(m,kind,id,name,guid);
-        else launcher_model_set_source(m,p,kind,id,name,guid);
+        launcher_model_choose_source(m,p,kind,id,name,guid);
     };
     const SystemProfile* src_prof = (const SystemProfile*)m->profile;
     const bool psx = src_prof && src_prof->id && !strcmp(src_prof->id, "psx");
@@ -4117,6 +5242,10 @@ void draw_source_selectables(LauncherModel* m, int p) {
     if (ImGui::Selectable(ui_text("None"), m->s.player_src[p] == 0)) {
         choose(0, 0, nullptr, nullptr);
         if (psx) launcher_binds_refresh(m);
+    }
+    if (m->combined_input_supported && ImGui::Selectable(ui_text("Keyboard + Gamepad"),
+        m->s.player_src[p] == RECOMP_LAUNCHER_SRC_BOTH)) {
+        choose(RECOMP_LAUNCHER_SRC_BOTH, 0, nullptr, nullptr);
     }
     if (m->has_mouse_controls && p == 0) {
         const bool kbm = m->s.player_src[p] == 1 && m->s.mouse_enabled;
@@ -4132,30 +5261,33 @@ void draw_source_selectables(LauncherModel* m, int p) {
         }
     }
 
+    const bool wii=src_prof && src_prof->id && launcher_console_selects_devices(src_prof->id);
     // NES co-op seats select physical instances: identical pads share a GUID.
-    if (src_prof && src_prof->id && (!strcmp(src_prof->id, "nes") || !strcmp(src_prof->id,"ps2"))) {
+    if (wii || (src_prof && src_prof->id && (!strcmp(src_prof->id, "nes") || !strcmp(src_prof->id,"ps2")))) {
         for (int i = 0; i < g_pad_count; ++i) {
             const bool ps2=!strcmp(src_prof->id,"ps2");
             const bool guid_match = m->s.player_gamepad_guid[p][0] &&
                 g_pads[i].guid[0] &&
                 std::strcmp(m->s.player_gamepad_guid[p], g_pads[i].guid) == 0;
             const bool sel = m->s.player_src[p] == 2 &&
-                (ps2 ? m->player_pad_id[p] == g_pads[i].id : m->s.player_gamepad_instance[p] ?
+                ((ps2 || wii) ? m->player_pad_id[p] == g_pads[i].id : m->s.player_gamepad_instance[p] ?
                  m->s.player_gamepad_instance[p] == g_pads[i].id + 1 : guid_match);
             bool claimed=false;
             if(ps2) for(int other=0;other<2;++other) if(other!=p && m->s.player_src[other]==2 && m->player_pad_id[other]==g_pads[i].id) claimed=true;
             ImGui::PushID(i);
-            if(claimed) ImGui::BeginDisabled();
-            if (ImGui::Selectable(g_pads[i].name, sel) && !claimed) {
-                if (ps2) {
-                    launcher_model_set_source(m, p, 2, g_pads[i].id,
-                                              g_pads[i].name, g_pads[i].guid);
+            bool taken=claimed;
+            if(wii)for(int other=0;other<launcher_model_visible_player_count(m);++other)
+                if(other!=p && m->s.player_src[other]==2 && m->s.player_gamepad_instance[other]==g_pads[i].id+1)taken=true;
+            char label[96];launcher_input_pad_label(g_pads,g_pad_count,i,label,sizeof label);
+            if(taken)ImGui::BeginDisabled();
+            if(ImGui::Selectable(wii?label:g_pads[i].name,sel) && !taken) {
+                if(wii)launcher_model_set_physical_source(m,p,&g_pads[i]);
+                else if(ps2) {
+                    launcher_model_set_source(m,p,2,g_pads[i].id,g_pads[i].name,g_pads[i].guid);
                     launcher_binds_refresh(m);
-                } else {
-                    choose(2, g_pads[i].id, g_pads[i].name, g_pads[i].guid);
-                }
+                } else choose(2,g_pads[i].id,g_pads[i].name,g_pads[i].guid);
             }
-            if(claimed) ImGui::EndDisabled();
+            if(taken)ImGui::EndDisabled();
             ImGui::PopID();
         }
         if (g_pad_count == 0) {
@@ -4163,25 +5295,9 @@ void draw_source_selectables(LauncherModel* m, int p) {
             ImGui::Selectable(ui_text("(no gamepad connected)"));
             ImGui::EndDisabled();
         }
+        draw_wheel_advice();
+        draw_unmapped_pad_advice();
         return;
-    }
-
-    bool pointer_taken=false;
-    for(int o=0;o<launcher_model_visible_player_count(m);++o)
-        if(o!=p && launcher_model_source_is_pointer(m->s.player_src[o])) pointer_taken=true;
-    {
-        ImGui::BeginDisabled(pointer_taken);
-        if(launcher_model_mouse_source_available(m) &&
-           ImGui::Selectable(ui_text("PS1 Mouse"),m->s.player_src[p]==RECOMP_LAUNCHER_SRC_MOUSE) && !pointer_taken) {
-            choose(RECOMP_LAUNCHER_SRC_MOUSE,0,nullptr,nullptr); launcher_binds_refresh(m);
-        }
-        if(launcher_model_guncon_source_available(m) &&
-           ImGui::Selectable(ui_text("GunCon"),m->s.player_src[p]==RECOMP_LAUNCHER_SRC_GUNCON) && !pointer_taken) {
-            choose(RECOMP_LAUNCHER_SRC_GUNCON,0,nullptr,nullptr); launcher_binds_refresh(m);
-        }
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Native pointer device. GunCon buttons use keybinds.ini [guncon]; W defaults to an off-screen shot.");
-        ImGui::EndDisabled();
     }
 
     // Unified pad list (no duplicates): saved mappings + live devices.
@@ -4339,6 +5455,8 @@ void draw_source_selectables(LauncherModel* m, int p) {
         ImGui::Selectable(ui_text("(no gamepad connected)"));
         ImGui::EndDisabled();
     }
+    draw_wheel_advice();
+    draw_unmapped_pad_advice();
 }
 
 /* Local lobby seat for the pad card label. Membership is read-only;
@@ -4377,6 +5495,11 @@ static int np_guess_local_seat(const LauncherModel* m) {
 // which has pad modes but a SINGLE pad image) always show the generic
 // g_pad. The swap only happens when the profile actually ships the pair.
 static const LauncherTexture& player_pad_art(const LauncherModel* m, int pad_seat) {
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const auto& type = m->controller_types[i];
+        if ((type.ports & (1u << pad_seat)) && type.mode == m->s.pad_mode[pad_seat] &&
+            g_type_art[i].id) return g_type_art[i];
+    }
     const SystemProfile* aprof = (const SystemProfile*)m->profile;
     const bool has_swap_art = aprof && aprof->controller.image_analog != nullptr;
     // The art follows the SELECTED mode. The Analog / D-Pad pair right
@@ -4426,25 +5549,27 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     const float cw    = inner;   // controls span the card => flush by construction
 
     // pad art centered in the card (player_pad_art picks the picture).
+    bool show_pad_art=true;
     {
         // Center on the FITTED width so a near-square pad (N64) or a portrait
         // handheld (GB/GBC) sits centered, not left-shifted by the landscape
         // box's spare width.
-        image_fit_centered(player_pad_art(m, p), 120, 78, inner);
+        const auto& art=player_pad_art(m,p);
+        show_pad_art=!(m->system_media_title && !art.id);
+        if(show_pad_art)image_fit_centered(art,120,78,inner);
     }
-    ImGui::Dummy(ImVec2(0, px(6)));
+    if(show_pad_art)ImGui::Dummy(ImVec2(0, px(6)));
 
-    // Pad-mode selector: only when the game supports pad modes AND the mode
-    // is user-selectable (not locked to a single mode).
-    // A mouse seat has no pad type to choose.
-    if (m->pad_mode_supported && m->pad_mode_selectable &&
-        !launcher_model_source_is_pointer(m->s.player_src[p])) {
+    // Type selector: only when there is a choice -- pad modes the player may
+    // pick, or a pointer device the host offers. A title locked to one pad
+    // type with no pointer device draws nothing.
+    if (launcher_model_player_port_types(m, p, nullptr, 0) > 1) {
         pad_mode_selector(m, th, p, cw);
         ImGui::Dummy(ImVec2(0, px(6)));
     }
 
     ImGui::SetNextItemWidth(cw);
-    if (ImGui::BeginCombo("##src", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
+    if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
         draw_source_selectables(m, p);
         ImGui::EndCombo();
     }
@@ -4463,14 +5588,17 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     // status right) so the card stays short — that keeps the memory cards below
     // it from being pushed off the bottom. (Analog-stick deadzone lives on the
     // Configure page's per-player Deadzone stepper, not on this card.)
-    {
+    if (!draw_replay_inputs(m, p)) {
         const float gap  = px(th.spacing_sm);
         const float half = (cw - gap) * 0.5f;
         const float btnh = px(32);
         if (ImGui::Button(ui_text("Configure"), ImVec2(half, btnh))) launcher_model_open_config(m, p);
         ImGui::SameLine(0, gap);
-        const bool on = p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0;
-        const char* st = ui_text(on ? "connected" : "not assigned");
+        const bool missing_pad = m->profile && (launcher_console_is_saturn(m->profile->id) || launcher_console_selects_devices(m->profile->id)) &&
+                                 m->s.player_src[p] == 2 && !m->player_pad_id[p];
+        const bool on = !missing_pad &&
+            (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
+        const char* st = ui_text(on ? "connected" : missing_pad ? "disconnected" : "not assigned");
         const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
         // center the dot+label within the right half, vertically on the button
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (half - sw) * 0.5f);
@@ -4499,6 +5627,18 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     end_panel();
 }
 
+static void player_deadzone_slider(LauncherModel* m, int p, float width) {
+    int dz = m->s.deadzone[p];
+    // Preserve profiles with a larger custom range.
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::SliderInt("##dz", &dz, 0, dz > 50 ? 100 : 50, "%d%%",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+        launcher_model_set_deadzone(m, p, dz);
+        // Not on release: the Controller page reads the store back every frame.
+        launcher_binds_save_deadzone(m, p + 1);
+    }
+}
+
 // The controller card of a tabbed dashboard (ControllerSpec.player_tabs). It
 // has the controls of draw_player_panel with two differences. The pad type is
 // a list (Type) beside the device list (Input), not a row of buttons. And on a
@@ -4506,6 +5646,94 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
 // control is stretched across the card; a narrow card keeps the picture on
 // top. The model calls and the values they store are those of
 // draw_player_panel.
+static int controller_peripheral(const LauncherModel*, int);
+static void reader_file(LauncherModel*, int, const LauncherTheme&, float width, bool save,
+                        float labeled_field_x = -1.0f);
+
+// The handheld and cartridge are small thumbnails of much larger scans.
+// Filter across the source pixels so label lettering survives minification.
+static LauncherTexture load_controller_thumbnail(const char* path) {
+    auto texture = launcher_texture_load(path);
+#if !defined(LNG_GLES2) && !defined(__ANDROID__)
+    // GLES2 may require power-of-two dimensions for mipmapped textures.
+    using GenerateMipmaps = void (APIENTRY *)(GLenum);
+    auto generate = reinterpret_cast<GenerateMipmaps>(SDL_GL_GetProcAddress("glGenerateMipmap"));
+    if (texture.id && generate) {
+        glBindTexture(GL_TEXTURE_2D, texture.id);
+        generate(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+#endif
+    return texture;
+}
+
+static LauncherTexture g_handheld;
+static LauncherTexture g_cartridge_front[4];
+static std::string g_cartridge_path[4];
+
+static const LauncherTexture* cartridge_front(const RecompLauncherCPeripheral& device, int port) {
+    if (port < 0 || port >= 4) return nullptr;
+    auto& path = g_cartridge_path[port];
+    auto& front = g_cartridge_front[port];
+    if (path != device.cartridge_art) {
+        launcher_texture_free(&front);
+        path = device.cartridge_art;
+        if (!path.empty()) front = load_controller_thumbnail(asset(path.c_str()).c_str());
+    }
+    return !path.empty() && front.id && front.w > 0 && front.h > 0 ? &front : nullptr;
+}
+
+static constexpr float kCartridgeTop = 70.0f + 28.0f; // handheld height + gap
+static constexpr float kHandheldStackHeight = kCartridgeTop + 54.0f;
+
+// Keep the handheld visible as the controller. The smaller game pack below
+// reflects the ROM selection, independently of whether a save is ready.
+static void draw_handheld_stack(const RecompLauncherCPeripheral& device, int port, float width) {
+    const bool inserted = device.config.kind == device.gba_kind && device.config.image_path[0];
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float cx = at.x + width * 0.5f;
+    ImGui::Dummy(ImVec2(width, px(kHandheldStackHeight)));
+    auto* dl = ImGui::GetWindowDrawList();
+    if (g_handheld.id && g_handheld.w > 0 && g_handheld.h > 0) {
+        const float s = std::min(px(108) / g_handheld.w, px(70) / g_handheld.h);
+        const float half = g_handheld.w * s * 0.5f;
+        dl->AddImage(tid(g_handheld), ImVec2(cx - half, at.y),
+                     ImVec2(cx + half, at.y + g_handheld.h * s));
+    }
+
+    if (inserted) {
+        if (const auto* front = cartridge_front(device, port)) {
+            const float s = std::min(px(94) / front->w, px(54) / front->h);
+            const float half = front->w * s * 0.5f;
+            const float top = at.y + px(kCartridgeTop);
+            dl->AddImage(tid(*front), ImVec2(cx - half, top),
+                         ImVec2(cx + half, top + front->h * s));
+        }
+        return;
+    }
+
+    const auto pt = [&](float x, float y) { return ImVec2(cx + px(x), at.y + px(kCartridgeTop + 1 + y)); };
+    const auto plate = [&](float x, float y, float w, float h, ImU32 color, float radius) {
+        dl->AddRectFilled(pt(x, y), pt(x + w, y + h), color, px(radius));
+    };
+    const ImU32 shadow = IM_COL32(12, 14, 24, 190);
+    const ImU32 shell = IM_COL32(133, 137, 148, 255);
+    const ImU32 edge = IM_COL32(255, 255, 255, 60);
+    // Stepped shoulders, raised grip and recessed label well.
+    plate(-40, 3, 80, 49, shadow, 3);
+    plate(-39, 2, 78, 48, shell, 2);
+    plate(-42, 0, 84, 11, shell, 2);
+    plate(-41, 0, 82, 1, edge, 1);
+    plate(-39, 10, 78, 2, IM_COL32(0, 0, 0, 55), 0);
+    plate(-21, 3, 42, 5, IM_COL32(0, 0, 0, 48), 3);
+    for (float x : {-37.f, 25.f})
+        for (int y = 3; y <= 7; y += 2) plate(x, float(y), 12, 1, edge, 1);
+    plate(-32, 13, 64, 34, edge, 3);
+    plate(-32, 12, 64, 34, IM_COL32(0, 0, 0, 80), 3);
+    plate(-31, 13, 62, 32, shell, 2);
+}
+
 static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, float w) {
     char id[24];  snprintf(id, sizeof(id), "player%d", p);
     char eb[40];
@@ -4525,64 +5753,136 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     const float gap   = px(th.spacing_sm);
     const bool  wide  = inner >= px(kDashWideCard);
 
+    const int slot = controller_peripheral(m, p);
+    auto* device = slot >= 0 && m->peripherals[slot].gba_kind ? &m->peripherals[slot] : nullptr;
+    const bool gba = device && device->config.kind == device->gba_kind;
+    const bool off = device && device->off_when_zero && !device->config.kind;
+    const bool handheld = gba || off;
     float cw = inner;        // width of the controls
     float art_bottom = 0.0f; // wide: where the picture ends
     if (wide) {
         const float art_w = px(132.0f), art_gap = px(18.0f);
         const ImVec2 at = ImGui::GetCursorPos();
-        image_fit_centered(player_pad_art(m, p), 132, 86, art_w);
-        art_bottom = at.y + px(86.0f);
+        if (handheld) draw_handheld_stack(*device, p, art_w);
+        else image_fit_centered(player_pad_art(m, p), 132, 86, art_w);
+        art_bottom = at.y + px(handheld ? kHandheldStackHeight : 86.0f);
         ImGui::SetCursorPos(ImVec2(at.x + art_w + art_gap, at.y));
         cw = inner - art_w - art_gap;
         ImGui::BeginGroup();
     } else {
-        image_fit_centered(player_pad_art(m, p), 120, 78, inner);
+        if (handheld) draw_handheld_stack(*device, p, inner);
+        else image_fit_centered(player_pad_art(m, p), 120, 78, inner);
         ImGui::Dummy(ImVec2(0, px(6)));
     }
 
-    // Two lists side by side under their names: Type and Input. A console
-    // without pad types has the Input list alone.
-    const bool  show_type = m->pad_mode_supported != 0;
-    const float type_w = !show_type ? 0.0f : wide ? px(150.0f) : (cw - gap) * 0.4f;
+    // Two lists side by side under their names: Type (the emulated device)
+    // and Input (the physical device). A console without pad types or
+    // pointer devices has the Input list alone.
+    const bool  show_type = device || launcher_model_player_port_types(m, p, nullptr, 0) > 0;
+    // A wide card gives the Type list room for its longest entry ("Auto
+    // (DualShock)", "DualShock (Analog)"), up to half the controls; short
+    // lists (Genesis 3-Button / 6-Button) keep the old 150.
+    float type_need = 0.0f;
+    if (show_type && (wide || m->controller_types)) {
+        LauncherPortType types[LNG_PORT_TYPE_MAX];
+        int tn = launcher_model_player_port_types(m, p, types, LNG_PORT_TYPE_MAX);
+        if (tn > LNG_PORT_TYPE_MAX) tn = LNG_PORT_TYPE_MAX;
+        for (int i = 0; i < tn; ++i)
+            type_need = std::max(type_need, ImGui::CalcTextSize(ui_text(types[i].label)).x);
+        // Room for the arrow in the closed box and the popup's own padding.
+        type_need += ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f +
+                     ImGui::GetStyle().WindowPadding.x * 2.0f;
+    }
+    const float type_w = !show_type ? 0.0f
+        : device ? (cw - gap) * 0.5f
+        : m->controller_types ? std::min((cw - gap) * 0.5f,
+              std::max(px(128.0f), type_need - ImGui::GetStyle().WindowPadding.x * 2.0f))
+        : wide ? std::max(px(150.0f), std::min(type_need, (cw - gap) * 0.5f))
+               : (cw - gap) * 0.4f;
     float src_w = show_type ? cw - gap - type_w : cw;
     if (wide && src_w > px(300.0f)) src_w = px(300.0f);
     {
         const float x0 = ImGui::GetCursorPosX();
         if (show_type) {
             ImGui::TextColored(col(th.text_muted), "%s", ui_text("Type"));
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(x0 + type_w + gap);
+            if (!off) {
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(x0 + type_w + gap);
+            }
         }
-        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Input"));
+        if (!off) ImGui::TextColored(col(th.text_muted), "%s",
+            ui_text(gba && device->off_when_zero ? "Input (optional)" : "Input"));
     }
     if (show_type) {
-        pad_mode_combo(m, p, type_w, m->pad_mode_selectable);
-        ImGui::SameLine(0, gap);
+        if (device) {
+            ImGui::SetNextItemWidth(type_w);
+            if (ImGui::BeginCombo("##type", device->kinds[device->config.kind].label)) {
+                for (int k = 0; k < device->num_kinds; ++k) {
+                    if (ImGui::Selectable(device->kinds[k].label, k == device->config.kind)) {
+                        auto next = device->config;
+                        next.kind = k;
+                        launcher_model_set_peripheral(m, slot, &next);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered() && gba)
+                ImGui::SetTooltip("Connects automatically when the game asks for this socket.");
+        } else pad_mode_combo(m, p, type_w);
+        if (!off) ImGui::SameLine(0, gap);
     }
-    ImGui::SetNextItemWidth(src_w);
-    if (ImGui::BeginCombo("##src", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
-        draw_source_selectables(m, p);
-        ImGui::EndCombo();
-    }
-    ImGui::Dummy(ImVec2(0, px(6)));
-    // Configure and the connection state on one row. (Analog-stick deadzone
-    // lives on the Configure page's per-player Deadzone stepper.)
-    {
-        const float btnh = px(32);
-        const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
-        if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
-            launcher_model_open_config(m, p);
-        ImGui::SameLine(0, wide ? px(16.0f) : gap);
-        const bool on = p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0;
-        const char* st = ui_text(on ? "connected" : "not assigned");
-        if (!wide) {
-            // center the dot+label within the right half
-            const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (btnw - sw) * 0.5f);
+    if (!off) {
+        ImGui::SetNextItemWidth(src_w);
+        if (ImGui::BeginCombo("##src", player_source_label(m, p))) {
+            draw_source_selectables(m, p);
+            ImGui::EndCombo();
         }
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (btnh - ImGui::GetTextLineHeight()) * 0.5f);
-        draw_dot(on, th.good, th.text_muted);
-        ImGui::TextColored(on ? col(th.good) : col(th.text_muted), "%s", st);
+        if (gba) {
+            reader_file(m, slot, th, cw, false);
+            reader_file(m, slot, th, cw, true);
+            if (device->error[0] || (!device->ready && device->status[0] &&
+                                     (device->config.image_path[0] || device->config.save_path[0]))) {
+                ImGui::PushTextWrapPos();
+                ImGui::TextColored(col(th.warn), "%s", device->error[0] ? device->error : device->status);
+                ImGui::PopTextWrapPos();
+            }
+        } else ImGui::Dummy(ImVec2(0, px(6)));
+        // Configure and the connection state on one row.
+        if (!draw_replay_inputs(m, p)) {
+            const float btnh = px(32);
+            const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
+            if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
+                launcher_model_open_config(m, p);
+            ImGui::SameLine(0, wide ? px(16.0f) : gap);
+            const bool missing_pad = launcher_model_device_missing(m, p) != 0;
+            const bool on = gba ? device->ready : !missing_pad &&
+                (p==0 && host_input_available() ? host_selected_pad_live() : m->s.player_src[p] != 0);
+            const char* st = gba ? ui_text(on ? "Ready" : "Files needed")
+                : ui_text(on ? "connected" : missing_pad ? "disconnected" : "not assigned");
+            if (!wide) {
+                // center the dot+label within the right half
+                const float sw = px(10) + px(8) + ImGui::CalcTextSize(st).x;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (btnw - sw) * 0.5f);
+            }
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (btnh - ImGui::GetTextLineHeight()) * 0.5f);
+            draw_dot(on, th.good, th.text_muted);
+            ImGui::TextColored(on ? col(th.good) : col(th.text_muted), "%s", st);
+            if (launcher_model_dashboard_deadzone(m, p) && !host_input_available()) {
+                const char* label = ui_text("Deadzone");
+                const float label_w = ImGui::CalcTextSize(label).x;
+                const float offset = wide && type_w > label_w ? type_w : label_w;
+                const float x0 = ImGui::GetCursorPosX();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(col(th.text_muted), "%s", label);
+                float width = cw;
+                if (cw >= offset + gap + px(120.0f)) {
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(x0 + offset + gap);
+                    width = cw - offset - gap;
+                }
+                player_deadzone_slider(m, p, width < px(300.0f) ? width : px(300.0f));
+            }
+        }
     }
     // Controller pak, under Configure, for a console whose pads take one.
     if (p < launcher_model_pak_ports(m)) {
@@ -4605,31 +5905,102 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
 // click, by activate on the focused tab, or by L1 / R1. A tab carries the
 // card's own "connected" dot, so nobody has to open every tab to see who has a
 // device. Returns the physical port of the open controller card.
+static int controller_peripheral(const LauncherModel* m, int port) {
+    if (m->peripherals && m->peripheral_apply_cb)
+        for (int i=0;i<m->num_peripherals;++i)
+            if (m->peripherals[i].controller_port == port + 1) return i;
+    return -1;
+}
+
 static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
     const int n = launcher_model_player_tabs(m);
     if (!n) return launcher_model_controller_port(m, 0);
     bool assigned[LNG_MAX_PLAYERS];
     int ports[LNG_MAX_PLAYERS];
+    const unsigned connected = m->local_port_label ? launcher_model_connected_ports(m) : 0;
+    char text[LNG_MAX_PLAYERS][48]{};
+    const char* labels[LNG_MAX_PLAYERS]{};
     for (int t = 0; t < n; ++t) {
         const int port = launcher_model_controller_port(m, t);
         ports[t] = port;
-        assigned[t] = launcher_model_fixed_controller(m, port) || m->s.player_src[port] != 0;
+        if (m->local_port_label && !m->in_session) {
+            m->local_port_label(m->local_player_context, port, text[t], sizeof(text[t]));
+            if (*text[t]) {
+                labels[t] = text[t];
+                assigned[t] = (connected & (1u << port)) != 0;
+                continue;
+            }
+        }
+        const int slot = controller_peripheral(m, port);
+        if (slot >= 0 && (!m->peripherals[slot].gba_kind || m->peripherals[slot].off_when_zero || m->peripherals[slot].config.kind)) {
+            const auto& device = m->peripherals[slot];
+            assigned[t] = device.config.kind != 0 && device.ready;
+            continue;
+        }
+        assigned[t] = launcher_model_fixed_controller(m, port) || (m->s.player_src[port] != 0 &&
+            !launcher_model_device_missing(m, port));
     }
     const int was = launcher_model_player_tab(m);
-    const int open = rui_player_tabs(n, was, assigned, ImGui::GetContentRegionAvail().x,
+    const float width = ImGui::GetContentRegionAvail().x;
+    const int open = labels[0] && std::all_of(labels, labels+n, [](const char* s){return s != nullptr;})
+        ? rui_tab_rows("player_tabs", n, was, labels, assigned, width, dash_tabs_look(th),
+                       kRuiPlayerTabsRow, rui_player_tabs_shoulder_step())
+        : rui_player_tabs(n, was, assigned, width,
                                      dash_tabs_look(th), ui_text("Player"), ports);
     if (open != was) launcher_model_set_player_tab(m, open);
+    if (m->local_port_help && labels[0] && launcher_model_missing_controller(m)) {
+        char help[512]{};
+        m->local_port_help(m->local_player_context, connected, help, sizeof(help));
+        if (*help) ImGui::TextWrapped("%s", help);
+    }
     return ports[open];
 }
 
-static void draw_fixed_controller(const RecompLauncherCFixedController& device,
+static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int i);
+
+static void draw_fixed_controller(LauncherModel* m, const RecompLauncherCFixedController& device,
                                   const LauncherTheme& th, float width) {
     if (begin_panel("fixed_controller", width, false)) {
+        const int slot = controller_peripheral(m, device.port);
+        if (slot >= 0 && m->peripherals[slot].reader_kind) {
+            char heading[40];
+            std::snprintf(heading, sizeof(heading), "%s %d", ui_text("PLAYER"), device.port + 1);
+            eyebrow(heading);
+            const float inner = ImGui::GetContentRegionAvail().x;
+            if (g_fixed_controller.id && inner >= px(kDashWideCard)) {
+                image_fit_centered(g_fixed_controller, 132, 86, px(132));
+                ImGui::SameLine(0, px(18));
+            }
+            ImGui::BeginGroup();
+            draw_peripheral_slot(m, th, slot);
+            const auto& accessory = m->peripherals[slot];
+            if (device.binding_count > 0 && accessory.config.kind == accessory.reader_kind) {
+                const int p = device.port;
+                const float field = ImGui::GetCursorPosX() + px(54);
+                const float width = std::min(px(300), ImGui::GetContentRegionAvail().x - px(54));
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(col(th.text_muted), "%s", ui_text("Input"));
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(field);
+                ImGui::SetNextItemWidth(width);
+                if (ImGui::BeginCombo("##reader_input", ui_text(launcher_model_player_src_label(m, p)))) {
+                    draw_source_selectables(m, p);
+                    ImGui::EndCombo();
+                }
+                ImGui::SetCursorPosX(field);
+                if (ImGui::Button(ui_text("Configure"), ImVec2(std::min(width, px(150)), px(32))))
+                    launcher_model_open_config(m, p);
+            }
+            ImGui::EndGroup();
+            end_panel();
+            return;
+        }
         eyebrow(ui_text(device.name));
         if (g_fixed_controller.id) {
             image_fit_centered(g_fixed_controller, 120, 78, ImGui::GetContentRegionAvail().x);
             ImGui::Dummy(ImVec2(0, px(6)));
         }
+        if (slot >= 0) draw_peripheral_slot(m, th, slot);
         if (device.choices && device.choice_count > 0 && device.selected_choice) {
             if (device.choice_label && device.choice_label[0])
                 ImGui::TextColored(col(th.text_muted), "%s", ui_text(device.choice_label));
@@ -4688,12 +6059,12 @@ void draw_controllers_row(LauncherModel* m, const LauncherTheme& th) {
     if (m->lock_device) return;   // fixed pad: hide the player controller cards entirely
     const int p = draw_player_strip(m, th);
     if (const auto* device = launcher_model_fixed_controller(m, p)) {
-        ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
+        if (!launcher_model_dashboard_tabbed(m)) ImGui::Dummy(ImVec2(0, px(th.spacing_sm)));
         const float availw = ImGui::GetContentRegionAvail().x;
         const float gap = px(th.spacing_md);
         const bool half = !launcher_model_dashboard_tabbed(m) &&
             p < launcher_model_pak_ports(m) && availw >= px(300.0f) * 2.0f + gap;
-        draw_fixed_controller(*device, th, half ? (availw - gap) * 0.5f : availw);
+        draw_fixed_controller(m, *device, th, half ? (availw - gap) * 0.5f : availw);
         return;
     }
     if (launcher_model_dashboard_tabbed(m)) {
@@ -4725,8 +6096,184 @@ void draw_controllers_row(LauncherModel* m, const LauncherTheme& th) {
     }
 }
 
+static void request_peripheral_image(LauncherModel* m,int slot,
+                                     RecompLauncherCPeripheralConfig config) {
+    PickRequest req;
+    req.title="Mount storage image";
+    req.patterns={"*.img","*.raw","*.bin","*.sd"};
+    req.description="Raw storage image (.img, .raw, .bin, .sd)";
+    req.start_path=config.image_path;
+    req.on_pick=[m,slot,config](const char* path) mutable {
+        if(!path) return;
+        if(std::strlen(path)>=sizeof(config.image_path)) {
+            std::snprintf(m->peripherals[slot].error,sizeof(m->peripherals[slot].error),
+                          "The image path is too long.");
+            return;
+        }
+        std::snprintf(config.image_path,sizeof(config.image_path),"%s",path);
+        launcher_model_set_peripheral(m,slot,&config);
+    };
+    ui_pick(m,std::move(req));
+}
+
+// Use the selected file itself as the picker. Keep the original path for
+// validation and show it on hover even when the display name is shortened.
+static std::string reader_file_label(const char* path, float width, bool save) {
+    if (!*path) return save ? "Choose save" : "Choose ROM";
+    const auto stem = std::filesystem::u8path(path).stem().u8string();
+    std::string name(stem.begin(), stem.end());
+    const float available = width - 2 * ImGui::GetStyle().FramePadding.x;
+    if (!name.empty() && ImGui::CalcTextSize(name.c_str()).x > available) {
+        const float limit = available - ImGui::CalcTextSize("...").x;
+        do {
+            auto pos = name.size() - 1;
+            while (pos && (static_cast<unsigned char>(name[pos]) & 0xc0) == 0x80) --pos;
+            name.resize(pos);
+        } while (!name.empty() && ImGui::CalcTextSize(name.c_str()).x > limit);
+        name += "...";
+    }
+    return name;
+}
+
+static void reader_file(LauncherModel* m, int slot, const LauncherTheme& th,
+                        float width, bool save, float labeled_field_x) {
+    const auto& config=m->peripherals[slot].config;
+    const bool gba=m->peripherals[slot].gba_kind!=0;
+    const char* path=save ? config.save_path : config.image_path;
+    const char* title=save ? "Choose GBA save" : gba ? "Choose GBA ROM" : "Choose e-Reader ROM";
+    ImGui::PushID(save ? "save" : "rom");
+    const bool placeholder = labeled_field_x < 0 && !*path;
+    if (labeled_field_x >= 0) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(col(th.text_muted), "%s", save ? "Save" : "ROM");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(labeled_field_x);
+    }
+    const float clear_width = ImGui::GetFrameHeight();
+    const float picker_width = placeholder ? width :
+        std::max(px(60), width - clear_width - ImGui::GetStyle().ItemSpacing.x);
+    const auto& device = m->peripherals[slot];
+    const bool named = gba && !save && *path && device.ready && device.status[0];
+    const auto label = (named ? std::string(device.status) : reader_file_label(path, picker_width, save)) + "###choose";
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    if (placeholder) ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
+    const bool pick = ImGui::Button(label.c_str(), ImVec2(picker_width, 0));
+    if (placeholder) ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", *path ? path : title);
+    if (pick) {
+        PickRequest req;
+        req.title=title;
+        if (save) req.patterns={"*.sav","*.srm"};
+        else req.patterns={"*.gba","*.zip"};
+        req.description=save ? "GBA save (.sav or .srm)" : gba ? "GBA cartridge (.gba or .zip)" :
+            "U.S. e-Reader cartridge (.gba or .zip)";
+        req.start_path=path;
+        req.on_pick=[m,slot,save](const char* selected) {
+            if(!selected || !*selected) return;
+            auto& device=m->peripherals[slot];
+            auto next=device.config;
+            auto& field=save ? next.save_path : next.image_path;
+            if(std::strlen(selected)>=sizeof(field)) {
+                std::snprintf(device.error,sizeof(device.error),"The file path is too long.");
+                return;
+            }
+            // A different cartridge needs an explicit save choice, even for
+            // games that share a save format. The old backup stays on disk.
+            if (device.gba_kind && !save && *field && std::strcmp(field, selected))
+                next.save_path[0] = 0;
+            std::snprintf(field,sizeof(field),"%s",selected);
+            launcher_model_set_peripheral(m,slot,&next);
+        };
+        ui_pick(m,std::move(req));
+    }
+    if(*path) {
+        ImGui::SameLine();
+        if(ImGui::Button("\xc3\x97##clear", ImVec2(clear_width, 0))) {
+            auto next=config;
+            (save ? next.save_path : next.image_path)[0]=0;
+            launcher_model_set_peripheral(m,slot,&next);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", save ? "Remove save" : "Remove ROM");
+    }
+    ImGui::PopID();
+}
+
+static void draw_peripheral_slot(LauncherModel* m, const LauncherTheme& th, int i) {
+    auto& p=m->peripherals[i];
+    if (!p.kinds || p.num_kinds<=0) return;
+    ImGui::PushID(i);
+    if (!p.controller_port) ImGui::Separator();
+    const bool reader = p.reader_kind != 0 || p.gba_kind != 0;
+    const bool compact = reader || m->system_media_title != nullptr;
+    const float label_x = ImGui::GetCursorPosX();
+    const float field_x = label_x + px(reader ? 54 : 64);
+    const float field_width = std::min(px(300), ImGui::GetContentRegionAvail().x - px(54));
+    if (compact) ImGui::AlignTextToFramePadding();
+    if (reader) ImGui::TextColored(col(th.text_muted), "%s", p.label ? p.label : "Type");
+    else ImGui::TextUnformatted(p.label ? p.label : "Device");
+    if (compact) { ImGui::SameLine(); ImGui::SetCursorPosX(field_x); }
+    const int kind=p.config.kind>=0 && p.config.kind<p.num_kinds ? p.config.kind : 0;
+    ImGui::SetNextItemWidth(reader ? field_width : -1);
+    if(ImGui::BeginCombo("##kind",p.kinds[kind].label)) {
+        for(int k=0;k<p.num_kinds;++k) if(ImGui::Selectable(p.kinds[k].label,k==kind)) {
+            auto config=p.config;config.kind=k;
+            if(p.kinds[k].needs_image && !config.image_path[0]) {
+                config.read_only=1;
+                request_peripheral_image(m,i,config);
+            } else {
+                if(!reader && !p.kinds[k].needs_image) config.image_path[0]=0;
+                launcher_model_set_peripheral(m,i,&config);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if(p.gba_kind && kind==p.gba_kind) {
+        reader_file(m, i, th, field_width, false, field_x);
+        reader_file(m, i, th, field_width, true, field_x);
+    } else if(p.reader_kind && kind==p.reader_kind) {
+        reader_file(m, i, th, field_width, false, field_x);
+    } else if(p.kinds[kind].needs_image) {
+        const auto filename=std::filesystem::u8path(p.config.image_path).filename().u8string();
+        const std::string path(filename.begin(), filename.end());
+        ImGui::TextWrapped("%s",path.c_str());
+        bool ro=p.config.read_only!=0;
+        if(ImGui::Checkbox("Read only",&ro)) {
+            auto config=p.config;config.read_only=ro;
+            launcher_model_set_peripheral(m,i,&config);
+        }
+        if(ImGui::Button("Change image...")) request_peripheral_image(m,i,p.config);
+        ImGui::SameLine();
+        if(ImGui::Button("Eject")) {
+            auto config=p.config;config.kind=0;config.image_path[0]=0;
+            launcher_model_set_peripheral(m,i,&config);
+        }
+    }
+    ImGui::PushTextWrapPos();
+    if(p.status[0] && (!compact || (kind!=0 && !std::strstr(p.status,"connects at launch"))))
+        ImGui::TextColored(col(th.text_muted),"%s",p.status);
+    if(p.error[0]) ImGui::TextColored(col(th.warn),"%s",p.error);
+    ImGui::PopTextWrapPos();
+    ImGui::PopID();
+}
+
+static void draw_peripherals(LauncherModel* m,const LauncherTheme& th) {
+    if(!m->peripherals || !m->peripheral_apply_cb || m->num_peripherals<=0) return;
+    int first=0;
+    while(first<m->num_peripherals && m->peripherals[first].controller_port) ++first;
+    if(first==m->num_peripherals) return;
+    ImGui::Dummy(ImVec2(0,px(th.spacing_md)));
+    if(!begin_panel("peripherals",0,false)) { end_panel();return; }
+    ImGui::TextColored(col(th.accent),"%s",
+        m->peripherals_title ? m->peripherals_title : "Peripherals");
+    for(int i=first;i<m->num_peripherals;++i)
+        if(!m->peripherals[i].controller_port) draw_peripheral_slot(m,th,i);
+    end_panel();
+}
+
 void panel_controller_draw(LauncherModel* m, const LauncherTheme* th) {
     draw_controllers_row(m, *th);
+    draw_peripherals(m,*th);
 }
 
 // Width of the memory-card block of the dashboard: two 300-unit cards and
@@ -4923,7 +6470,52 @@ static bool has_display_aspect_row(const LauncherModel* m) {
                  m->aspect_mask != 0);
 }
 
+// Keep partial edits outside the settings returned to the host. A launcher
+// can save or start a game while the user is halfway through typing a ratio.
+static void draw_base_aspect(LauncherModel* m, const LauncherTheme& th) {
+    const char* const* presets = m->base_aspect_presets;
+    if (!presets || !*presets || !m->valid_base_aspect) return;
+    auto& saved = m->s.base_aspect;
+    if (!saved[0]) snprintf(saved, sizeof(saved), "%s", presets[0]);
+    bool custom = true;
+    for (int i = 0; presets[i]; ++i)
+        if (!strcmp(saved, presets[i])) custom = false;
+    custom |= m->editing_base_aspect;
+    const float width = px(150);
+    row_label_right("Base aspect ratio", th, width);
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo("##base_aspect", custom ? ui_text("Custom") : saved)) {
+        for (int i = 0; presets[i]; ++i) {
+            if (ImGui::Selectable(presets[i], !custom && !strcmp(saved, presets[i]))) {
+                snprintf(saved, sizeof(saved), "%s", presets[i]);
+                custom = m->editing_base_aspect = false;
+            }
+        }
+        if (ImGui::Selectable(ui_text("Custom"), custom))
+            custom = true;
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", ui_text("Sets the shape of the original picture. Widescreen in Mods reveals more at the sides."));
+    if (!custom) return;
+    auto& draft = m->aspect_draft;
+    if (!m->editing_base_aspect)
+        snprintf(draft, sizeof(draft), "%s", saved);
+    m->editing_base_aspect = true;
+    row_label_right("Custom ratio", th, width);
+    ImGui::SetNextItemWidth(width);
+    ImGui::InputTextWithHint("##base_ratio", "16:10", draft, sizeof(draft));
+    if (strlen(draft) < sizeof(saved) && m->valid_base_aspect(draft)) {
+        memcpy(saved, draft, strlen(draft) + 1);
+    } else {
+        ImGui::TextWrapped("%s", m->base_aspect_hint ? ui_text(m->base_aspect_hint)
+                                                      : ui_text("Enter a valid width and height."));
+        ImGui::TextDisabled("%s %s", ui_text("Keeping"), saved);
+    }
+}
+
 static void draw_aspect_row(LauncherModel* m, const LauncherTheme& th) {
+    draw_base_aspect(m, th);
     if (!has_display_aspect_row(m)) return;
     /* Both the label and the values come from the HOST, and a button does
      * not elide, so the button is as wide as the widest value it cycles
@@ -4984,12 +6576,12 @@ bool any_deep_display(const LauncherModel* m) {
 // the fixed height (byte-identical to before this console existed).
 bool video_card_grows(const LauncherModel* m) {
     if (any_deep_display(m)) return true;
-    if (has_display_aspect_row(m)) return true;
+    if (m->base_aspect_presets || has_display_aspect_row(m)) return true;
     if (m->has_shader) return true;
     if (m->has_sharp_filter || m->has_affine_filter) return true;
     if (m->has_frame_blend || m->has_vsync) return true;
     if (m->has_run_ahead) return true;
-    if (m->num_display_layouts > 0) return true;
+    if (m->num_display_layouts > 0 && !launcher_model_display_layout_in_band(m)) return true;
     // NES legacy-surface additions (Integer scaling row, HD texture pack block)
     // add extra rows the fixed no_scroll band wasn't sized for.
     if (m->has_integer_scale || m->hdpack_supported) return true;
@@ -5161,16 +6753,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         // the legacy launcher's vocabulary). Sits right under Window scale,
         // matching the old Display panel order.
         row_fullscreen(m, th);
-        if (m->num_display_layouts > 0) {
-            const float lw = settings_cycle_w(m, "Screen layout", th,
-                launcher_model_cycle_display_layout, launcher_model_display_layout_label);
-            row_label_right("Screen layout", th, lw);
-            ImGui::PushID("screen_layout");
-            if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                              ImVec2(lw, px(30))))
-                launcher_model_cycle_display_layout(m);
-            ImGui::PopID();
-        }
+        row_screen_layout(m, th);
         draw_aspect_row(m, th);
         if (m->has_integer_scale) {   // NES module: snap the image to integer multiples
             row_label_right("Integer scaling", th, cb);
@@ -5184,7 +6767,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             if (ImGui::Button(ui_text(launcher_model_scaling_filter_label(m)),
                               ImVec2(fw, px(30))))
                 launcher_model_cycle_scaling_filter(m);
-        } else if (!m->linear_filter_hidden) {
+        } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
             row_label_right("Linear filtering", th, cb);
             bool filter = m->s.linear_filter != 0;
             if (ImGui::Checkbox("##filter", &filter))
@@ -5384,19 +6967,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // vestigial has_fullscreen_toggle). A tri-state dropdown, so Exclusive is
     // both reachable and visible without pressing through the other two.
     row_fullscreen(m, th);
-    if (m->num_display_layouts > 0) {
-        /* These labels come from the HOST, and a button (unlike a combo) does
-         * not elide, so it is as wide as the widest layout name it cycles
-         * through. Right-anchored like every other row. */
-        const float lw = settings_cycle_w(m, "Screen layout", th,
-            launcher_model_cycle_display_layout, launcher_model_display_layout_label);
-        row_label_right("Screen layout", th, lw);
-        ImGui::PushID("screen_layout");
-        if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                          ImVec2(lw, px(30))))
-            launcher_model_cycle_display_layout(m);
-        ImGui::PopID();
-    }
+    row_screen_layout(m, th);
     draw_aspect_row(m, th);
 
     if (m->has_sharp_filter) {
@@ -5412,7 +6983,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         row_label_right("Texture filtering", th, tw);
         if (ImGui::Button(ui_text(launcher_model_texture_filter_label(m)), ImVec2(tw, px(30))))
             launcher_model_toggle_texture_filter(m);
-    } else if (!m->linear_filter_hidden) {
+    } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
         row_label_right("Linear filtering", th, cb);
         bool filter = m->s.linear_filter != 0;
         if (ImGui::Checkbox("##filter", &filter)) launcher_model_toggle_filter(m);
@@ -5546,8 +7117,8 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 "VRR: software-paced presentation for variable-refresh displays.\n"
                 "On: the swap waits for the panel — no tearing.\n"
                 "Off: swap immediately — lowest display latency, may tear.\n"
-                "Adaptive: vsync while the game keeps up, immediate when it "
-                "drops below the refresh rate.\n\n"
+                "Adaptive: vsync while the game keeps up; a late frame is "
+                "shown at once and may tear.\n\n"
                 "The runtime still paces frames to the console's own rate "
                 "either way, so Off does not run the game fast.");
         }
@@ -5681,6 +7252,16 @@ static bool draw_audio_buffer_slider(const char *id, int *target) {
 }
 static void draw_audio_buffer_setting(LauncherModel*, const LauncherTheme&);
 
+static void content_pick(LauncherModel* m, const RecompLauncherCCustomContentType& type);
+static bool has_remote_audio(const LauncherModel* m) {
+    return m->platform && strcmp(m->platform, "NINTENDO WII") == 0;
+}
+
+static bool audio_card_grows(const LauncherModel* m) {
+    return has_remote_audio(m) || m->managed_music || m->num_msu1_packs > 0 ||
+           m->has_spu_hq || m->num_languages > 0 || m->num_audio_devices > 0;
+}
+
 void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     eyebrow("AUDIO");
     // Labels at the card's left edge, controls at its right (row_label_right),
@@ -5711,10 +7292,15 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     if (dv) launcher_model_volume_delta(m, dv);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adjust the game's output volume.");
 
-    // Output-device pick (host-enumerated names; N64/RT64 hosts) — "(system
-    // default)" first, committing "" so an unplugged device degrades sanely.
-    // A device name is far longer than a setting value, so this row keeps the
-    // full-width combo on its own rather than squeezing into the column.
+    if (has_remote_audio(m)) {
+        bool fallback = m->s.wii_remote_audio_fallback != 0;
+        row_label_right("Wii Remote sounds on PC", th, cb);
+        if (ImGui::Checkbox("##wii_remote_audio_fallback", &fallback))
+            m->s.wii_remote_audio_fallback = fallback ? 1 : 0;
+        ImGui::TextWrapped("If the controller speaker is unavailable, play Wii Remote sounds through the game's audio output.");
+    }
+    // A device name is far longer than a setting value, so keep the
+    // full-width combo on its own line. The empty name follows system audio.
     if (m->num_audio_devices > 0 && m->audio_device_labels) {
         row_label("Output device", th);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
@@ -5749,30 +7335,103 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
         bool on = m->s.msu1_enabled != 0;
         if (ImGui::Checkbox(ui_text("Enable MSU-1 music"), &on))
             launcher_model_toggle_msu1(m);
-        if (m->msu1_note && m->msu1_note[0]) {
+        const auto* music = m->managed_music;
+        if (music && music->choice_count && music->choice_get && music->selected && music->select) {
+            const char* selected_ptr = music->selected(music->ctx);
+            const std::string selected_value = selected_ptr ? selected_ptr : "";
+            const char* selected = selected_value.c_str();
+            char preview[128];
+            std::snprintf(preview, sizeof(preview), "%s", selected && *selected
+                ? "Previously selected soundtrack (not installed)" : "Installed pack music");
+            const int count = music->choice_count(music->ctx);
+            for (int i = 0; i < count; ++i) {
+                RecompLauncherCMusicChoice choice{};
+                if (launcher_model_music_choice_get(m, i, &choice) && selected && !std::strcmp(choice.id, selected))
+                    std::snprintf(preview, sizeof(preview), "%s", choice.name);
+            }
+            ImGui::TextUnformatted(ui_text("Soundtrack"));
+            ImGui::SetNextItemWidth(-1);
+            ImGui::BeginDisabled(launcher_model_custom_content_busy(m));
+            if (ImGui::BeginCombo("##managed_soundtrack", preview)) {
+                if (ImGui::Selectable(ui_text("Installed pack music"), !selected || !*selected))
+                    music->select(music->ctx, "");
+                for (int i = 0; i < count; ++i) {
+                    RecompLauncherCMusicChoice choice{};
+                    if (launcher_model_music_choice_get(m, i, &choice) &&
+                        ImGui::Selectable(choice.name, selected && !std::strcmp(choice.id, selected)))
+                        music->select(music->ctx, choice.id);
+                }
+                ImGui::EndCombo();
+            }
+            if (music->description) ImGui::TextWrapped("%s", music->description);
+            if (m->custom_content && m->custom_content->type_count && m->custom_content->type_get) {
+                for (int i = 0; i < m->custom_content->type_count(m->custom_content->ctx); ++i) {
+                    RecompLauncherCCustomContentType type{};
+                    if (!launcher_model_custom_content_type_get(m, i, &type)) continue;
+                    const char* wanted = type.directory ? music->folder_type_id : music->import_type_id;
+                    if (!wanted || std::strcmp(type.id, wanted)) continue;
+                    ImGui::BeginDisabled(g_picker.active || m->content_import_open);
+                    if (ImGui::Button(type.directory ? "Import music folder..." : "Import music pack..."))
+                        content_pick(m, type);
+                    ImGui::EndDisabled();
+                }
+            }
+            ImGui::EndDisabled();
+        }
+        if (!music && m->msu1_note && m->msu1_note[0]) {
             ImGui::SameLine(0, px(6));
-            ImGui::TextColored(col(th.accent), "(?)");
-            if (ImGui::IsItemHovered()) {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(px(360));
-                ImGui::TextUnformatted(m->msu1_note);
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
+            if (help_text("msu1_note", kHelpMark, col(th.accent))) help_tooltip(m->msu1_note, px(360));
+        }
+        if (!m->msu1_managed && m->num_msu1_packs > 0) {
+            /* A NULL id or name reads as empty. An empty id can never be the
+             * selection (launcher_model_set_msu1_pack refuses it), so its row
+             * is shown disabled. */
+            const char* selected = "Custom...";
+            for (int i = 0; i < m->num_msu1_packs; ++i) {
+                const char* id = m->msu1_packs[i].id ? m->msu1_packs[i].id : "";
+                if (id[0] && !std::strcmp(m->s.msu1_pack, id))
+                    selected = m->msu1_packs[i].name ? m->msu1_packs[i].name : "";
+            }
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (ImGui::BeginCombo("##msu_soundtrack", selected)) {
+                for (int i = 0; i < m->num_msu1_packs; ++i) {
+                    const auto& pack = m->msu1_packs[i];
+                    const char* id = pack.id ? pack.id : "";
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(pack.name ? pack.name : "",
+                                          id[0] && !std::strcmp(m->s.msu1_pack, id),
+                                          id[0] ? 0 : ImGuiSelectableFlags_Disabled))
+                        launcher_model_set_msu1_pack(m, id);
+                    ImGui::PopID();
+                }
+                if (ImGui::Selectable("Custom...", !m->s.msu1_pack[0])) {
+                    launcher_model_set_msu1_pack(m, "");
+                    ui_pick_file(m, "Select MSU-1 music file", {"*.msu"}, "MSU-1 music", [m](const char* path) {
+                        if (path) launcher_model_set_msu1_dir(m, path);
+                    });
+                }
+                ImGui::EndCombo();
             }
         }
-        const float bw = px(78);
-        ImGui::SameLine(0, px(14));
-        float avail = ImGui::GetContentRegionAvail().x - bw - px(th.spacing_sm);
-        if (avail < px(50)) avail = px(50);
-        const char* dir = m->s.msu1_dir[0] ? m->s.msu1_dir : "(not set)";
-        char elided[192]; elide_left(dir, avail, elided, sizeof(elided));
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(col(th.text_muted), "%s", elided);
-        ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw);
-        if (ImGui::Button(ui_text("Browse"), ImVec2(bw, px(30)))) {  // px(30) matches the other settings buttons + the row's frame height (px(28) sat the label high)
-            ui_pick_folder(m, "Select MSU-1 music folder", [m](const char* path) {
-                if (path) launcher_model_set_msu1_dir(m, path);
-            });
+        if (!m->msu1_managed && (!m->num_msu1_packs || !m->s.msu1_pack[0])) {
+            const float bw = px(78);
+            if (!m->num_msu1_packs) ImGui::SameLine(0, px(14));
+            float avail = ImGui::GetContentRegionAvail().x - bw - px(th.spacing_sm);
+            if (avail < px(50)) avail = px(50);
+            const char* dir = m->s.msu1_dir[0] ? m->s.msu1_dir : "(not set)";
+            char elided[192]; elide_left(dir, avail, elided, sizeof(elided));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(col(th.text_muted), "%s", elided);
+            ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw);
+            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, px(30)))) {  // px(30) matches the other settings buttons + the row's frame height (px(28) sat the label high)
+                auto selected_path = [m](const char* path) {
+                    if (path) launcher_model_set_msu1_dir(m, path);
+                };
+                if (m->num_msu1_packs > 0)
+                    ui_pick_file(m, "Select MSU-1 music file", {"*.msu"}, "MSU-1 music", selected_path);
+                else
+                    ui_pick_folder(m, "Select MSU-1 music folder", selected_path);
+            }
         }
     }
 
@@ -5795,7 +7454,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
 // panel_video_draw, decided from the same "deep" predicate draw_settings used
 // to compute inline.
 void panel_audio_draw(LauncherModel* m, const LauncherTheme* th) {
-    const bool deep_audio = m->has_spu_hq || m->num_languages > 0 || m->num_audio_devices > 0;   /* deadzone moved to controller card */
+    const bool deep_audio = audio_card_grows(m);
     if (deep_audio || !g_settings_two_col) {
         if (begin_panel("audio", 0, false)) draw_audio_controls(m, *th);
         end_panel();
@@ -5871,7 +7530,9 @@ void panel_input_draw(LauncherModel* m, const LauncherTheme* th) {
 // profile lists "system" (PSX, GBA) AND only shown for a game instance that
 // needs one (has_bios) — composition + availability, both layers, matching
 // the architecture.
-int avail_system(const LauncherModel* m) { return (s_host_controls && s_host_controls->field_count>0) || launcher_model_bios_applies(m); }
+int avail_system(const LauncherModel* m) {
+    return launcher_model_system_page_offered(m, s_host_controls ? s_host_controls->field_count : 0);
+}
 
 // SYSTEM card for a host-named required system file (GameInfo.bios_name, e.g.
 // the Famicom Disk System BIOS): the file in use (the player's pick, or what
@@ -5914,10 +7575,76 @@ static void draw_named_system_file(LauncherModel* m, const LauncherTheme& th) {
     }
 }
 
+static void draw_additional_system_files(LauncherModel* m, const LauncherTheme& th) {
+    const int count = launcher_model_system_file_count(m);
+    if (count < 0) {
+        ImGui::TextColored(col(th.warn), "%s", ui_text("System file information is unavailable."));
+        return;
+    }
+    ImGui::BeginDisabled(launcher_model_system_files_locked(m));
+    for (int i = 0; i < count; ++i) {
+        LngFileRow row;
+        if (!launcher_model_system_file_row(m, i, &row)) {
+            ImGui::TextColored(col(th.warn), "%s", ui_text("System file information is unavailable."));
+            continue;
+        }
+        ImGui::PushID(i);
+        ImGui::TextWrapped("%s", row.label);
+        const float button_width = px(104);
+        const float path_width = std::max(px(50), ImGui::GetContentRegionAvail().x - button_width - px(th.spacing_sm));
+        char path[256];
+        elide_left(row.path[0] ? row.path : ui_text("Not selected"), path_width, path, sizeof(path));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(col(row.path[0] ? th.text : th.text_muted), "%s", path);
+        if (row.path[0] && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", row.path);
+        ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - button_width);
+        if (ImGui::Button(ui_text("Select..."), ImVec2(button_width, px(34))))
+            request_system_file_picker(m, row, /*home=*/false, /*builtin=*/false);
+        const bool ready = row.state == LNG_FILE_READY;
+        const bool bad = !ready && (row.required || row.path[0]);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+        ImGui::TextColored(col(bad ? th.warn : ready ? th.good : th.text_muted), "%s", ui_text(row.status));
+        ImGui::PopTextWrapPos();
+        if (row.path[0] && ImGui::SmallButton(ui_text("Clear")))
+            launcher_model_set_system_file(m, row.id, "");
+        ImGui::Dummy(ImVec2(0, px(8)));
+        ImGui::PopID();
+    }
+    if (m->system_file_error[0]) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+        ImGui::TextColored(col(th.warn), "%s", m->system_file_error);
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::EndDisabled();
+}
+
 #include "launcher_host_system.inc"
 void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
+    if (m->system_files) {
+        eyebrow("SYSTEM");   /* what "Settings > System" refers to */
+        draw_additional_system_files(m, th);
+        if (!m->system_media_keys_required && !(s_host_controls && s_host_controls->field_count>0) &&
+            !launcher_model_bios_applies(m)) return;
+        ImGui::Separator();
+    }
+    if(m->system_media_keys_required) {
+        ImGui::BeginDisabled(m->setup_preparing || m->in_session);
+        draw_system_media_keys(m,th);
+        if(m->system_media_advanced) {
+            ImGui::Dummy(ImVec2(0,px(12)));
+            bool enabled=*m->system_media_advanced!=0;
+            if(ImGui::Checkbox("Show original system options",&enabled)) {
+                if(m->system_media_advanced_set)m->system_media_advanced_error=!m->system_media_advanced_set(enabled);
+                else *m->system_media_advanced=enabled;
+            }
+            media_help("Show the original system-data import controls and file details. This is optional; a standalone game needs only its WAD and common key.");
+            if(m->system_media_advanced_error)ImGui::TextColored(col(th.warn),"This setting could not be saved.");
+        }
+        ImGui::EndDisabled();return;
+    }
+
     if (s_host_controls && s_host_controls->field_count>0) { draw_host_system(m); return; }
-    eyebrow("SYSTEM");
+    if (!m->system_files) eyebrow("SYSTEM");
 
     if (m->bios_name) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(14), px(8)));
@@ -6169,9 +7896,80 @@ void panel_solar_draw(LauncherModel* m, const LauncherTheme* th) {
     end_panel();
 }
 
+static const char* settings_pad_button_label(int code);
+static void assist_pad_label(const LauncherModel* m, int binding, char* out, size_t capacity);
+static bool assist_pad_column_available(const LauncherModel* m);
+static void draw_assist_pad_unavailable_hint(const LauncherModel* m, const LauncherTheme& th);
+
+static bool hotkey_takes_pad(const LauncherModel* m, int h) {
+    return (m->hotkey_pad_mask & (1u << h)) ||
+           launcher_binds_hotkey_assist_index(m, (LngHotkey)h) >= 0;
+}
+/* What a hotkey's controller shortcut holds, in RECOMP_PAD_HOTKEY bits, from
+ * whichever store owns it. Used to compare two rows. */
+static uint32_t hotkey_pad_buttons(const LauncherModel* m, int h) {
+    const int assist = launcher_binds_hotkey_assist_index(m, (LngHotkey)h);
+    if (assist < 0) return m->hotkey_pad[h];
+    const int binding = m->s.assist_pad_bind[assist];
+    const uint32_t select = 1u << 4;
+    if (RECOMP_LAUNCHER_PAD_IS_BUTTON(binding))
+        return select | 1u << RECOMP_LAUNCHER_PAD_BUTTON_CODE(binding);
+    if (RECOMP_LAUNCHER_PAD_IS_BUTTON_COMBO(binding))
+        return (uint32_t)RECOMP_LAUNCHER_PAD_BUTTON_COMBO_MASK(binding);
+    if (RECOMP_LAUNCHER_PAD_IS_AXIS(binding) && RECOMP_LAUNCHER_PAD_AXIS_POSITIVE(binding)) {
+        const int axis = RECOMP_LAUNCHER_PAD_AXIS_CODE(binding);
+        if (axis == 4) return select | RECOMP_PAD_HOTKEY_LEFT_TRIGGER;
+        if (axis == 5) return select | RECOMP_PAD_HOTKEY_RIGHT_TRIGGER;
+    }
+    return 0;
+}
+static void hotkey_pad_label(const LauncherModel* m, int h, char* out, size_t capacity) {
+    const int assist = launcher_binds_hotkey_assist_index(m, (LngHotkey)h);
+    if (assist >= 0) { assist_pad_label(m, m->s.assist_pad_bind[assist], out, capacity); return; }
+    const uint32_t mask = m->hotkey_pad[h];
+    std::string text;
+    auto add = [&](const char* name) { if (!text.empty()) text += " + "; text += name; };
+    if (mask & (1u << 4)) add(settings_pad_button_label(4));
+    for (int bit = 0; bit < 30; ++bit)
+        if (bit != 4 && (mask & (1u << bit))) add(settings_pad_button_label(bit));
+    if (mask & RECOMP_PAD_HOTKEY_LEFT_TRIGGER) add("l2");
+    if (mask & RECOMP_PAD_HOTKEY_RIGHT_TRIGGER) add("r2");
+    snprintf(out, capacity, "%s", text.empty() ? ui_text("(unbound)") : text.c_str());
+}
+/* The Controller button of one Hotkeys row. */
+static void draw_hotkey_pad_button(LauncherModel* m, const LauncherTheme& th,
+                                   uint32_t shown, int h, float width) {
+    const int assist = launcher_binds_hotkey_assist_index(m, (LngHotkey)h);
+    const bool cap = assist >= 0
+        ? m->capturing && m->capture_assist && m->capture_pad && m->capture_btn == assist
+        : m->hk_capturing && m->hk_capture_pad && m->capture_hk == (LngHotkey)h;
+    char label[160];
+    hotkey_pad_label(m, h, label, sizeof label);
+    int duplicate = -1;
+    const uint32_t buttons = hotkey_pad_buttons(m, h);
+    for (int other = 0; buttons && !cap && other < LNG_HK_COUNT && duplicate < 0; ++other)
+        if (other != h && (shown & (1u << other)) && hotkey_takes_pad(m, other) &&
+            hotkey_pad_buttons(m, other) == buttons) duplicate = other;
+    ImGui::PushID("pad");
+    if (duplicate >= 0) ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+    if (cap) ImGui::PushStyleColor(ImGuiCol_Button, col(th.accent));
+    if (ImGui::Button(cap ? ui_text("[ press... ]") : label, ImVec2(width, 0))) {
+        if (assist >= 0) launcher_model_begin_assist_capture(m, assist, true);
+        else             launcher_model_begin_hk_pad_capture(m, (LngHotkey)h);
+    }
+    if (cap) ImGui::PopStyleColor();
+    if (duplicate >= 0) {
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Also assigned to %s", ui_text(launcher_hotkey_name((LngHotkey)duplicate)));
+    }
+    ImGui::PopID();
+}
+
 // Hotkeys module: the universal emulator-hotkeys catalog, opt-in per system
-// via SystemProfile.hotkeys_mask. SNES opts into LNG_HOTKEYS_ALL — the full
-// catalog, grid byte-identical to the original hardcoded panel. PSX opts into
+// via SystemProfile.hotkeys_mask. LNG_HOTKEYS_ALL is the full catalog of the
+// original hardcoded panel; SNES has all of it but the retired renderer
+// toggle, plus the save-state and rewind keys. PSX opts into
 // a narrower everyday-transport subset (launcher_system.h), so its grid packs
 // only the set bits — no holes, columns re-wrap around the smaller count.
 void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
@@ -6186,10 +7984,17 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
     // mid-game has anything to bind.
     if (m->has_open_launcher_hotkey) mask |= 1u << LNG_HK_OPEN_LAUNCHER;
     if (m->has_screenshot_hotkey) mask |= 1u << LNG_HK_SCREENSHOT;
+    // A host that also runs these from a controller gets a second button per
+    // row, under column headings.
+    bool pad_rows = false;
+    for (int h = 0; h < LNG_HK_COUNT; ++h)
+        pad_rows |= (mask & (1u << h)) && hotkey_takes_pad(m, h);
+    const bool pad_col = pad_rows && assist_pad_column_available(m);
     // Same responsive grid treatment as the bindings list.
     const float cell_w = px(280.0f);
     int cols = (int)(ImGui::GetContentRegionAvail().x / cell_w);
     cols = cols < 1 ? 1 : (cols > 3 ? 3 : cols);
+    if (pad_col) cols = 1;
     // Uniform label column: measure the widest bound hotkey name up front so
     // every bind button in the grid starts at the same x within its cell —
     // aligned left edges (and, since the buttons are fixed-width, aligned right
@@ -6201,6 +8006,19 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
         if (w > label_w) label_w = w;
     }
     label_w += px(16.0f);   // gap between label and its bind button
+    if (pad_col) {
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text(
+            "Choose Controller, then press a button or hold several together. "
+            "One game button on its own is used together with Select."));
+        ImGui::Dummy(ImVec2(label_w, 0));
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Keyboard"));
+        ImGui::SameLine(0.0f, px(130) + ImGui::GetStyle().ItemSpacing.x -
+                              ImGui::CalcTextSize(ui_text("Keyboard")).x);
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Controller"));
+    } else if (pad_rows) {
+        draw_assist_pad_unavailable_hint(m, th);
+    }
     if (ImGui::BeginTable("hk", cols)) {
         for (int h = 0; h < LNG_HK_COUNT; ++h) {
             if (!(mask & (1u << h))) continue;
@@ -6214,7 +8032,7 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
             // SameLine() fights ImGui's per-cell cursor tracking and spills
             // buttons into the wrong column.
             ImGui::SameLine(0.0f, label_w - ImGui::CalcTextSize(hkname).x);
-            const bool cap = m->hk_capturing && m->capture_hk == (LngHotkey)h;
+            const bool cap = m->hk_capturing && !m->hk_capture_pad && m->capture_hk == (LngHotkey)h;
             const char* lbl = cap ? ui_text("[ press... ]")
                             : m->hotkeys[h][0] ? m->hotkeys[h] : ui_text("(unbound)");
             int duplicate = -1;
@@ -6237,10 +8055,16 @@ void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Also assigned to %s", ui_text(launcher_hotkey_name((LngHotkey)duplicate)));
             }
+            if (pad_col && hotkey_takes_pad(m, h)) {
+                ImGui::SameLine();
+                draw_hotkey_pad_button(m, th, mask, h, px(220));
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
+    if (m->hk_capturing || (m->capturing && m->capture_assist))
+        ImGui::TextColored(col(th.warn), "%s", ui_text("Listening... (Esc cancels, Backspace unbinds)"));
 }
 void panel_hotkeys_draw(LauncherModel* m, const LauncherTheme* th) {
     if (begin_panel("hotkeys", 0)) draw_hotkeys_controls(m, *th);
@@ -6322,7 +8146,7 @@ void draw_settings(LauncherModel* m, const LauncherTheme& th) {
     g_settings_two_col = two_col;   // read by panel_video_draw/panel_audio_draw
 
     const bool deep_display = video_card_grows(m);   // superset of any_deep_display: folds in NES + widescreen (N64 covered too)
-    const bool deep_audio   = m->has_spu_hq || m->num_languages > 0 || m->num_audio_devices > 0;   /* deadzone moved to controller card */
+    const bool deep_audio   = audio_card_grows(m);
 
     const LauncherPanel* video_p   = find_composed(prof->panels_settings, "video", m);
     const LauncherPanel* audio_p   = find_composed(prof->panels_settings, "audio", m);
@@ -6911,6 +8735,9 @@ static void kb_profile_note(int result, const char* done, const char* name) {
         std::snprintf(row.note, sizeof(row.note), "A profile of that name exists."); break;
     case RUI_KBP_NOT_FOUND:
         std::snprintf(row.note, sizeof(row.note), "That profile is no longer in the folder."); break;
+    case RUI_KBP_SHARED:
+        std::snprintf(row.note, sizeof(row.note),
+                      "Shared with your other games. It is not changed from here."); break;
     case RUI_KBP_NOT_A_PROFILE:
         std::snprintf(row.note, sizeof(row.note), "That file holds no keys; keys unchanged."); break;
     default:
@@ -7139,6 +8966,52 @@ static void draw_kb_profile_notes(const LauncherTheme& th) {
 // ControllerSpec.buttons[]/button_count (launcher_system.h) so each system
 // renders its own real vocabulary (SNES: A/B/X/Y/L/R/...; PSX: Triangle/
 // Circle/Cross/Square/L1/L2/R1/R2/L3/R3/...) instead of a hardcoded SNES set.
+static void draw_mod_feature_option(LauncherModel* m,
+                                    const RecompLauncherCModFeature& feature,
+                                    const RecompLauncherCModOption& option);
+
+/* The seat's device configuration: every controller-device option
+ * (RecompLauncherCModOption.device_option) of an enabled feature whose Type
+ * is the seat's current Type, one card per option group, in the order the
+ * host lists them. Nothing at all for a pad seat of a host without such
+ * options, so every existing Configure page is unchanged. */
+static void draw_controller_device_options(LauncherModel* m, int p) {
+    const auto* mods = m->mods;
+    if (!mods || !mods->feature_count || !mods->feature_get ||
+        !mods->feature_option_get || !mods->feature_set_option) return;
+    struct Entry { RecompLauncherCModFeature feature; RecompLauncherCModOption option; };
+    std::vector<Entry> shown;
+    std::vector<std::string> groups;
+    for (int i = 0, n = mods->feature_count(mods->ctx); i < n; ++i) {
+        Entry e{};
+        if (!mods->feature_get(mods->ctx, i, &e.feature) || !e.feature.enabled) continue;
+        for (int j = 0; j < e.feature.option_count; ++j) {
+            if (!mods->feature_option_get(mods->ctx, e.feature.package_id, e.feature.id, j, &e.option) ||
+                !launcher_model_device_option_shown(m, p, &e.option)) continue;
+            if (std::find(groups.begin(), groups.end(), e.option.group) == groups.end())
+                groups.push_back(e.option.group);
+            shown.push_back(e);
+        }
+    }
+    for (const auto& group : groups) {
+        ImGui::PushID(group.c_str());
+        if (begin_panel("cfg_device", 0)) {
+            std::string upper = ui_text(group.empty() ? "Device" : group.c_str());
+            for (char& c : upper) c = (char)std::toupper((unsigned char)c);
+            eyebrow(upper.c_str());
+            ImGui::BeginDisabled(!launcher_model_can_open_mods(m));
+            for (const auto& e : shown) {
+                if (group != e.option.group) continue;
+                ImGui::PushID(e.feature.package_id); ImGui::PushID(e.feature.id);
+                draw_mod_feature_option(m, e.feature, e.option);
+                ImGui::PopID(); ImGui::PopID();
+            }
+            ImGui::EndDisabled();
+        } end_panel();
+        ImGui::PopID();
+    }
+}
+
 void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     if (host_input_available()) { draw_host_controller(m, th); return; }
     const int p = m->cfg_player;
@@ -7153,12 +9026,24 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     if (begin_panel("cfg_src", 0)) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(th.accent2));
         ImGui::Text("%s %d", ui_text("CONTROLLER - PLAYER"), p + 1); ImGui::PopStyleColor(); ImGui::Spacing();
-        row_label("Input source", th);
+        // The emulated device first, then the physical one, as on the card.
+        // Only a console with pointer devices gets the extra row here; the
+        // others keep the page exactly as it was.
+        const bool cfg_type = launcher_model_mouse_source_available(m) ||
+                              launcher_model_guncon_source_available(m);
+        const float cfg_col = cfg_type
+            ? ImGui::CalcTextSize(ui_text("Input source")).x + px(th.spacing_md) : 0.0f;
+        if (cfg_type) {
+            row_label("Type", th, cfg_col);
+            pad_mode_combo(m, p, px(200));
+        }
+        row_label("Input source", th, cfg_col);
         ImGui::SetNextItemWidth(px(200));
-        if (ImGui::BeginCombo("##csrc", (p==0 && host_input_available() ? host_source_label() : ui_text(launcher_model_player_src_label(m, p))))) {
+        if (ImGui::BeginCombo("##csrc", player_source_label(m, p))) {
             draw_source_selectables(m, p);
             ImGui::EndCombo();
         }
+        draw_replay_inputs(m, p);
         /* SNES: Save / Rename / Delete for the selected controller.
          *
          * Same three actions PSX offers, writing into this console's own
@@ -7357,25 +9242,11 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                 ImGui::EndPopup();
             }
         }
-        // Deadzone: a drag slider, not a stepper. The stepper moves in 5%
-        // steps, which is the wrong granularity for a stick whose resting
-        // noise a player is trying to just clear -- 8% and 12% are different
-        // controllers. Whole percent, because the runner consumes a raw stick
-        // radius derived from this and a fraction would not survive the trip.
         row_label("Deadzone", th);
-        {
-            int dz = m->s.deadzone[p];
-            // 0-50% is the whole useful range -- half a stick's travel is
-            // already absurd -- but a settings file carrying more than that
-            // gets the full scale rather than a handle pinned at the end
-            // showing a number the slider would silently rewrite.
-            const int hi = dz > 50 ? 100 : 50;
-            ImGui::SetNextItemWidth(px(240));
-            if (ImGui::SliderInt("##dz", &dz, 0, hi, "%d%%",
-                                 ImGuiSliderFlags_AlwaysClamp))
-                launcher_model_set_deadzone(m, p, dz);
-        }
+        player_deadzone_slider(m, p, px(240));
     } end_panel();
+
+    draw_controller_device_options(m, p);
 
     // Pak for THIS controller port, so it's reachable from the Controller page
     // without going back to the dashboard. Literally the same picker and the
@@ -7961,7 +9832,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
         // vocab overlaps the bind-chip button next to it.
         float label_col_w = px(70.0f);
         for (int b = 0; b < nbtn; ++b) {
-            float w = ImGui::CalcTextSize(spec.buttons[b].label).x + px(20.0f);
+            float w = ImGui::CalcTextSize(launcher_model_button_label(m, b)).x + px(20.0f);
             if (w > label_col_w) label_col_w = w;
         }
         // Two chips per row when either the N64 keeps two binds per input
@@ -8027,7 +9898,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                     : cell;
                 ImGui::TableNextColumn();
                 ImGui::PushID(b);
-                bind_row_label(spec.buttons[b].label, col(th.text_muted),
+                bind_row_label(launcher_model_button_label(m, b), col(th.text_muted),
                                label_col_w, chip_gap);
                 if (bpi >= 2) {
                     // Two chips per input: slot 0 primary, slot 1 alternate,
@@ -8193,7 +10064,7 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
             } else {
                 ImGui::TextColored(col(th.accent), "Auto Map %d/%d - press %s%s",
                                    cell + 1, automap_total,
-                                   spec.buttons[b].label,
+                                   launcher_model_button_label(m, b),
                                    pad_src ? " on the controller" : "");
             }
         } else if (m->capturing) {
@@ -8346,18 +10217,7 @@ static void pick_mod_feature_resource(
     const bool import_resource = resource.import_on_select &&
                                  mods->feature_resource_import;
     if (!import_resource && !mods->feature_resource_set_path) return;
-    std::vector<std::string> patterns;
-    const std::string remaining = resource.file_patterns;
-    size_t start = 0;
-    while (start <= remaining.size()) {
-        const size_t comma = remaining.find(',', start);
-        std::string pattern = remaining.substr(
-            start, comma == std::string::npos ? std::string::npos
-                                              : comma - start);
-        if (!pattern.empty()) patterns.push_back(pattern);
-        if (comma == std::string::npos) break;
-        start = comma + 1;
-    }
+    std::vector<std::string> patterns = split_file_patterns(resource.file_patterns);
     /* The ids and label are copied into the closure: on the built-in-browser
      * path this runs many frames later, when the caller's RecompLauncherCMod*
      * structs are long gone. */
@@ -10782,7 +12642,7 @@ static void draw_lobby_room_panel(LauncherModel* m, const LauncherTheme& th,
             if (ImGui::Button("?", ImVec2(help_sz, help_sz))) {
                 /* tooltip on hover only */
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            if (help_wanted(ImGuiHoveredFlags_DelayNormal)) {
                 ImGui::BeginTooltip();
                 ImGui::PushTextWrapPos(px(360));
                 ImGui::TextUnformatted(
@@ -12321,6 +14181,7 @@ static void draw_lobby_footer(LauncherModel* m, const LauncherTheme& th,
 
 /* Semantic commands for the existing native launcher test script. The room,
  * RTT samples and Play action are production callbacks, never replayed seats. */
+static void np_enter_netplay(LauncherModel* m, int mode);
 static int np_debug_lan_command(LauncherModel* m, const char* command) {
     const auto* np = np_cb(m);
     if (!np || !command) return -1;
@@ -12360,6 +14221,7 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
             (void)np->input_delay_set(np->ctx, m->netplay_lobby_input_delay);
         const int max_slots = np_clamp_host_max_players(m);
         if (np->create(np->ctx, "Native LAN check", endpoint, "", &m->s, 1, max_slots)) return -1;
+        np_enter_netplay(m, 1);
         m->netplay_lan_only = m->netplay_local_room = true;
         m->netplay_lobby_max_slots = max_slots;
         std::snprintf(m->netplay_host_endpoint, sizeof(m->netplay_host_endpoint), "%s", endpoint);
@@ -12376,7 +14238,8 @@ static int np_debug_lan_command(LauncherModel* m, const char* command) {
         std::snprintf(room, sizeof(room), "lan:%.*s", (int)(split - (command + 5)), command + 5);
         std::snprintf(bind, sizeof(bind), "%s", split + 1);
         if (np->join(np->ctx, room, "", bind)) return -1;
-        m->netplay_local_room = true;
+        np_enter_netplay(m, 1);
+        m->netplay_lan_only = m->netplay_local_room = true;
         m->netplay_lobby_max_slots = np_game_max_players(m, true);
         std::snprintf(m->netplay_host_endpoint, sizeof(m->netplay_host_endpoint), "%s", room + 4);
         return 1;
@@ -12866,7 +14729,7 @@ void draw_netplay_signin_page(LauncherModel* m, const LauncherTheme& th) {
 void draw_netplay(LauncherModel* m, const LauncherTheme& th) {
     const auto* np = np_cb(m);
     if (!np) return;
-    if (m->netplay_mode == 2 && !np_account_signed_in(m)) {
+    if (launcher_model_netplay_needs_signin(m)) {
         launcher_model_set_view(m, LNG_VIEW_NETPLAY_SIGNIN);
         return;
     }
@@ -13212,8 +15075,11 @@ static void request_mod_commit_launch(LauncherModel* m) {
  * mod plan, ask the host to launch. It blocks until done; the mod commit of a
  * host can read a whole disc image. Returns true when the launch was asked. */
 static bool launch_play_now(LauncherModel* m) {
+    if (launcher_model_missing_controller(m)) return false;
     launcher_model_refresh_tpak_files(m);
     if (launcher_model_tpak_blocking_port(m) >= 0) return false;
+    launcher_model_refresh_host_cards(m);
+    if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
     if (!launcher_model_prepare_rom_patch(m)) {
         /* The effective image could not be prepared. Send the user to
          * the page that owns the patch selection instead of launching
@@ -13234,6 +15100,30 @@ static bool launch_play_now(LauncherModel* m) {
 static void launch_play_if_due(LauncherModel* m) {
     if (!launcher_model_launch_due(m)) return;
     launcher_model_launch_finish(m, launch_play_now(m));
+}
+
+/* Both the visible button and LNG_SCRIPT use this action. Preparation and
+ * provider commit remain in the normal deferred launch path. */
+static int press_play(LauncherModel* m) {
+    if (launcher_model_missing_controller(m)) return 0;
+    if (!m || launcher_model_launch_announced(m) || provider_job_pending() ||
+        m->save_import_request || m->save_import_confirm_open) return 0;
+    if (!launcher_model_rom_sources_ready(m) || !launcher_model_system_files_ready(m)) return 0;
+    if (launcher_model_bios_blocks_play(m)) {
+        launcher_model_bios_play_prompt(m);
+        return 0;
+    }
+    if (!launcher_model_can_launch(m)) return 0;
+    if (m->in_session) return launch_play_now(m);
+    if (m->native_save_warning) {
+        const char* warning = m->native_save_warning(launcher_model_native_save_path(m), 0);
+        if (warning && *warning) {
+            std::snprintf(m->pending_save_warning, sizeof(m->pending_save_warning), "%s", warning);
+            return 0;
+        }
+    }
+    launcher_model_launch_request(m);
+    return 1;
 }
 
 struct ModIntegerEditState {
@@ -13341,7 +15231,7 @@ static void mod_option_tooltip(const RecompLauncherCModOption& option) {
 struct ModBindingCapture {
     ImGuiID owner = 0;
     int slot = 0, last_frame = 0;
-    bool wheel = false;
+    bool wheel = false, gamepad = false;
     std::string pending;
 };
 static ModBindingCapture s_mod_binding_capture;
@@ -13349,6 +15239,18 @@ static ModBindingCapture s_mod_binding_capture;
 static bool capture_mod_binding(const SDL_Event& event) {
     auto& capture = s_mod_binding_capture;
     if (!capture.owner) return false;
+    if (capture.gamepad) {
+        if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            capture.pending = "pad:" + std::to_string(1 + LNG_EVGBTN(event));
+            return true;
+        }
+        if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            if (std::abs(int(LNG_EVGAXISVAL(event))) > 20000)
+                capture.pending = "pad:" + std::to_string(RECOMP_LAUNCHER_PAD_AXIS(
+                    LNG_EVGAXIS(event), LNG_EVGAXISVAL(event) > 0));
+            return true;
+        }
+    }
     if (event.type == SDL_EVENT_KEY_DOWN && !LNG_EVKEYREPEAT(event)) {
         if (LNG_EVKEY(event) == SDLK_ESCAPE) { capture = {}; return true; }
 #if defined(LNG_SDL3)
@@ -13377,6 +15279,19 @@ static bool capture_mod_binding(const SDL_Event& event) {
 
 static std::string mod_binding_label(const std::string& token) {
     if (token == "none" || token.empty()) return "Add...";
+    if (token.compare(0, 4, "pad:") == 0) {
+        int value = std::atoi(token.c_str()+4);
+        if (value >= 100 && value < 112) {
+            const char* axis[]{"Left stick left","Left stick right","Left stick up","Left stick down",
+                               "Right stick left","Right stick right","Right stick up","Right stick down",
+                               "LT -","LT","RT -","RT"};
+            return axis[value-100];
+        }
+        if (value > 0 && value <= 32) {
+            auto name = SDL_GetGamepadStringForButton((LNG_GamepadButton)(value-1));
+            if (name) return name;
+        }
+    }
     if (token == "wheel:up") return "Wheel up";
     if (token == "wheel:down") return "Wheel down";
     if (token.compare(0, 6, "mouse:") == 0) {
@@ -13392,7 +15307,7 @@ static std::string mod_binding_label(const std::string& token) {
 }
 
 static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
-                                    char* next, size_t next_size) {
+                                    char* next, size_t next_size, bool gamepad=false) {
     auto& capture = s_mod_binding_capture;
     const int frame = ImGui::GetFrameCount();
     if (capture.owner && (frame - capture.last_frame > 1 || !SDL_GetKeyboardFocus())) capture = {};
@@ -13416,15 +15331,17 @@ static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
         }
     }
     ImGui::TextUnformatted(option.label);
-    ImGui::SameLine(px(260));
+    if (!gamepad) ImGui::SameLine(px(260));
+    const float cell=gamepad ? std::max(px(65),std::min(px(155),
+        (ImGui::GetContentRegionAvail().x-px(80))/3)) : px(120);
     for (int i = 0; i < 3; ++i) {
         ImGui::PushID(i);
         if (i) ImGui::SameLine();
         const bool waiting = capture.owner == id && capture.slot == i;
         const std::string label = waiting ? "Press..." : mod_binding_label(tokens[i]);
-        if (ImGui::Button(label.c_str(), ImVec2(px(120), 0))) {
+        if (ImGui::Button(label.c_str(), ImVec2(cell, 0))) {
             capture = {}; capture.owner = id; capture.slot = i;
-            capture.wheel = option.allow_wheel != 0; capture.last_frame = frame;
+            capture.gamepad = gamepad; capture.wheel = option.allow_wheel != 0; capture.last_frame = frame;
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s\nClick to rebind; right-click to clear. Escape cancels.%s",
@@ -13449,6 +15366,48 @@ static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
         std::snprintf(next, next_size, "%s", saved.c_str());
     }
     return changed;
+}
+
+static void draw_camera_zoom(LauncherModel* m, bool enabled) {
+    using namespace camera_zoom;
+    ImGui::PushID("camera-zoom");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Camera");
+    ImGui::BeginDisabled(!enabled);
+    ImGui::TextUnformatted("Zoom level");
+    ImGui::SameLine(px(150));
+    if (ImGui::Button("-##zoom")) change(-1, false);
+    ImGui::SameLine(); ImGui::Text("%d%%", percent()); ImGui::SameLine();
+    if (ImGui::Button("+##zoom")) change(1, false);
+    ImGui::SameLine();
+    if (ImGui::Button("Reset zoom")) change(0, false);
+    bool edited = ImGui::Checkbox("Remember zoom", &cam.remember);
+    edited |= ImGui::Checkbox("Invert zoom controls", &cam.invert);
+    edited |= ImGui::Checkbox("Show zoom indicator", &cam.indicator);
+    ImGui::TextWrapped("Scroll up to zoom in. Invert to use scroll up for a wider view.");
+    if (ImGui::CollapsingHeader("Edit bindings")) {
+        const char* labels[] = {"Zoom in", "Zoom out", "Reset zoom"};
+        for (int i=0;i<3;++i) {
+            ImGui::PushID(i);
+            RecompLauncherCModOption o{};
+            std::snprintf(o.label,sizeof o.label,"%s",labels[i]);
+            std::snprintf(o.value,sizeof o.value,"%s",cam.bind[i].c_str());
+            std::snprintf(o.default_value,sizeof o.default_value,"%s",defaults[i]);
+            o.allow_wheel=1;
+            char value[160]{};
+            if (draw_mod_binding_option(o,value,sizeof value,true)) {
+                cam.bind[i]=value;
+                edited=true;
+            }
+            ImGui::PopID();
+        }
+    }
+    resolve(m->s);
+    if (cam.conflict) ImGui::TextWrapped("A binding is already in use. It is inactive here until reassigned.");
+    if (edited) save();
+    if (cam.failed) ImGui::TextWrapped("Camera settings could not be saved.");
+    ImGui::EndDisabled();
+    ImGui::PopID();
 }
 
 static bool draw_mod_integer_option(const RecompLauncherCModOption& option,
@@ -13506,9 +15465,7 @@ static void draw_mod_packages(LauncherModel* m, const LauncherTheme& th) {
     const auto* mods = m ? m->mods : nullptr;
     if (!mods || !mods->package_count || !mods->package_get) return;
     const bool feature_provider =
-        mods->feature_count && mods->feature_get &&
-        mods->feature_option_get && mods->feature_enable &&
-        mods->feature_set_option;
+        mods->feature_count && mods->feature_get && mods->feature_enable;
 
     const char* archive_extension =
         mods->archive_extension && mods->archive_extension[0]
@@ -13531,8 +15488,8 @@ static void draw_mod_packages(LauncherModel* m, const LauncherTheme& th) {
             if (!mods->install_archive || !mods->install_archive(mods->ctx, path))
                 mod_note_error(m);
             else
-                std::snprintf(m->mod_status, sizeof(m->mod_status),
-                              "Package installed. Changes apply when you press PLAY.");
+                launcher_model_note_mod_installed(
+                    m, ui_text("Package installed. Changes apply when you press PLAY."));
         });
     }
     if (can_install) ImGui::SameLine();
@@ -13757,14 +15714,70 @@ struct ModFeatureListItem {
 };
 
 // One feature switch for the Mods page and the dashboard's Quick Mods card.
-static void change_mod_feature(LauncherModel* m, const RecompLauncherCModFeature& feature,
-                               bool enabled) {
+static void apply_mod_feature(LauncherModel* m, const RecompLauncherCModFeature& feature,
+                              bool enabled) {
     if (!launcher_mod_enable_feature(m, &feature, enabled ? 1 : 0))
         mod_note_error(m);
     else if (enabled)
         prompt_missing_mod_resources(m, feature.package_id, feature.id);
     if (m->has_bios && m->bios_verify_for_rom_cb)
         launcher_model_refresh_bios_status(m);
+}
+
+static void change_mod_feature(LauncherModel* m, const RecompLauncherCModFeature& feature,
+                               bool enabled) {
+    if (feature.toggle_warning[0] && enabled != (feature.enabled != 0)) {
+        m->pending_mod_toggle = feature;
+        m->pending_mod_enable = enabled;
+        m->mod_toggle_confirm_open = true;
+        return;
+    }
+    apply_mod_feature(m, feature, enabled);
+}
+
+static void draw_mod_toggle_confirm(LauncherModel* m, const LauncherTheme& th) {
+    const bool save = m->pending_save_warning[0] != 0;
+    if (!save && !m->mod_toggle_confirm_open) return;
+    const auto& feature = m->pending_mod_toggle;
+    const char* title = save ? "Confirm save change" : "Confirm mod change";
+    ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(460));
+    ImGui::TextColored(col(th.warn), "%s", save ? "Your save may change permanently" : feature.name);
+    ImGui::Spacing();
+    ImGui::TextUnformatted(save ? m->pending_save_warning : feature.toggle_warning);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, px(12)));
+    const bool cancel = ImGui::Button(ui_text("Cancel"), ImVec2(px(120), px(32))) ||
+                        ImGui::IsKeyPressed(ImGuiKey_Escape);
+    ImGui::SetItemDefaultFocus();
+    ImGui::SameLine();
+    const char* action = save ? ui_text("Continue") :
+                         (m->pending_mod_enable ? ui_text("Enable") : ui_text("Disable"));
+    if (save) {
+        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(255, 204, 52, 255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(255, 224, 104, 255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(229, 170, 24, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(34, 27, 11, 255));
+    }
+    const bool accept = ImGui::Button(action, ImVec2(px(180), px(32)));
+    if (save) ImGui::PopStyleColor(4);
+    if (cancel || accept) {
+        m->pending_save_warning[0] = 0;
+        m->mod_toggle_confirm_open = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    if (accept && !cancel) {
+        if (save) {
+            m->native_save_warning(launcher_model_native_save_path(m), 1);
+            launcher_model_launch_request(m);
+        } else {
+            apply_mod_feature(m, feature, m->pending_mod_enable);
+        }
+    }
 }
 
 // Related diagnostic controls stay together without coupling their saved choices.
@@ -13894,13 +15907,19 @@ static void draw_mod_feature_option(LauncherModel* m,
             launcher_audio_buffer_option(feature.package_id, feature.id, option.id));
     }
 
-    const bool hovered = ImGui::IsItemHovered();
+    // A fixed setting can still explain how to use its current value.
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     if (inert) ImGui::EndDisabled();
 
+    if (option.type == RECOMP_MOD_OPTION_BOOLEAN && option.description[0] &&
+        !g_psx_compact_settings) {
+        ImGui::SameLine();
+        if (help_text(option.description, kHelpMark, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled))) mod_option_tooltip(option);
+    }
     if (hovered) mod_option_tooltip(option);
     /* A disabled control cannot report a change, but guard anyway so a future
      * widget that stays interactive can never write through an inert option. */
-    if (changed && !inert &&
+    if (changed && !inert && mods->feature_set_option &&
         !mods->feature_set_option(mods->ctx, feature.package_id, feature.id,
                                   option.id, next)) {
         mod_note_error(m);
@@ -13954,7 +15973,10 @@ static void draw_mod_feature_diagnostics(
     LauncherModel* m, const LauncherTheme& th,
     const RecompLauncherCModFeature& feature) {
     const auto* mods = m->mods;
-    if (feature.status[0]) {
+    // The feature checkbox already shows the on/off state. Keep errors,
+    // requirements and any other status supplied by the game.
+    if (feature.status[0] && (feature.has_error ||
+        std::strcmp(feature.status, feature.enabled ? "Enabled" : "Disabled") != 0)) {
         ImGui::Spacing();
         ImGui::TextColored(feature.has_error ? col(th.warn) : col(th.text_muted),
                            "%s", feature.status);
@@ -14097,12 +16119,11 @@ static void draw_mod_catalog_diagnostics(LauncherModel* m,
 
 static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
     if (!m || m->setup_preparing) return;
-    const auto* mods = m ? m->mods : nullptr;
-    if (!mods || !mods->feature_count || !mods->feature_get ||
-        !mods->feature_option_get || !mods->feature_enable ||
-        !mods->feature_set_option) {
+    const auto* mods = m->mods;
+    // Option callbacks are optional: a provider without them still lists,
+    // enables and disables its features.
+    if (!mods || !mods->feature_count || !mods->feature_get || !mods->feature_enable)
         return;
-    }
 
     const int feature_count = mods->feature_count(mods->ctx);
     const char* archive_extension =
@@ -14127,8 +16148,8 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                 !mods->install_archive(mods->ctx, path)) {
                 mod_note_error(m);
             } else {
-                std::snprintf(m->mod_status, sizeof(m->mod_status),
-                              "%s", ui_text("Package installed. Changes apply when you press PLAY."));
+                launcher_model_note_mod_installed(
+                    m, ui_text("Package installed. Changes apply when you press PLAY."));
             }
         });
     }
@@ -14337,20 +16358,26 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
             }
 
             draw_input_display(m,feature);
+            if (camera_zoom::matches(feature.id)) {
+                camera_pixel_scale(mods);
+                draw_camera_zoom(m, feature.enabled);
+            }
 
             // The list-row checkbox is the single enable/disable control.
             // The detail pane owns configuration values only.
-            if (feature.option_count > 0) {
+            const int option_count = mods->feature_option_get && mods->feature_set_option
+                ? feature.option_count : 0;
+            if (option_count > 0) {
                 ImGui::Spacing();
                 ImGui::Separator();
             }
             std::string last_group;
-            for (int index = 0; index < feature.option_count; ++index) {
+            for (int index = 0; index < option_count; ++index) {
                 RecompLauncherCModOption option{};
                 if (!mods->feature_option_get(
                         mods->ctx, feature.package_id, feature.id,
-                        index, &option)) {
-                    continue;
+                        index, &option) || option.device_option) {
+                    continue;   /* device options live on the Controller page */
                 }
                 if (last_group != option.group) {
                     last_group = option.group;
@@ -14394,16 +16421,8 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                         if (resource.description[0])
                             ImGui::TextWrapped("%s", resource.description);
                         if (!mod_resource_is_directory(resource)) {
-                            std::vector<std::string> patterns;
+                            const std::vector<std::string> patterns = split_file_patterns(resource.file_patterns);
                             std::vector<const char*> filter_patterns;
-                            const std::string list = resource.file_patterns;
-                            size_t start = 0;
-                            while (start < list.size()) {
-                                const size_t end = list.find(',', start);
-                                patterns.push_back(list.substr(start, end == std::string::npos ? end : end - start));
-                                if (end == std::string::npos) break;
-                                start = end + 1;
-                            }
                             for (const auto& pattern : patterns) filter_patterns.push_back(pattern.c_str());
                             char types[512];
                             launcher_file_types_text(filter_patterns.data(), (int)filter_patterns.size(), types, sizeof(types));
@@ -14466,11 +16485,7 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                             if (ImGui::Button(ui_text("Open folder"))) {
                                 std::string url, error;
                                 if (launcher_directory_url(resource.path, url, error)) {
-#if defined(LNG_SDL3)
-                                    const bool opened = SDL_OpenURL(url.c_str());
-#else
-                                    const bool opened = SDL_OpenURL(url.c_str()) == 0;
-#endif
+                                    const bool opened = open_url(url.c_str());
                                     if (!opened) {
                                         error = SDL_GetError();
                                         if (error.empty()) error = "The system folder opener failed.";
@@ -14573,6 +16588,101 @@ static void draw_quick_mods(LauncherModel* m,const LauncherTheme& th) {
     (void)th;
 }
 
+static void draw_mod_presets(LauncherModel* m, const LauncherTheme& th) {
+    const int count = launcher_model_preset_count(m);
+    if (!count) return;
+    const char* current = m->mods->preset_current(m->mods->ctx, &m->s);
+    RecompLauncherCModPreset selected{};
+    bool has_saved = false;
+    std::snprintf(selected.name, sizeof(selected.name), "%s", "Custom");
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCModPreset item{};
+        if (!launcher_model_preset_get(m, i, &item)) continue;
+        has_saved = has_saved || item.editable;
+        if (current && !std::strcmp(current, item.id)) selected = item;
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Preset");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(px(280));
+    if (ImGui::BeginCombo("##mod_preset", selected.name)) {
+        for (int i = 0; i < count; ++i) {
+            RecompLauncherCModPreset item{};
+            if (!launcher_model_preset_get(m, i, &item)) continue;
+            ImGui::PushID(item.id);
+            if (ImGui::Selectable(item.name, !std::strcmp(selected.id, item.id)))
+                launcher_model_apply_preset(m, item.id);
+            if (ImGui::IsItemHovered() && item.description[0]) ImGui::SetTooltip("%s", item.description);
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    if (m->mods->preset_store && m->mods->preset_delete) {
+        static char name[sizeof(selected.name)]{};
+        static char editing_id[sizeof(selected.id)]{};
+        static bool confirm_delete;
+        if (ImGui::Button(ui_text("Save current mods"))) {
+            name[0] = m->mod_status[0] = 0;
+            ImGui::OpenPopup("Save mod preset");
+        }
+        if (has_saved) {
+            ImGui::SameLine();
+            if (ImGui::Button(ui_text("Manage presets"))) {
+                editing_id[0] = name[0] = m->mod_status[0] = 0;
+                confirm_delete = false;
+                ImGui::OpenPopup("Manage mod presets");
+            }
+        }
+        if (ImGui::BeginPopupModal("Save mod preset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::SetNextItemWidth(px(280));
+            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            bool submit = ImGui::InputText(ui_text("Name"), name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+            if ((ImGui::Button(ui_text("Save")) || submit) && launcher_model_store_preset(m, nullptr, name, 1))
+                ImGui::CloseCurrentPopup();
+            ImGui::SameLine();
+            if (ImGui::Button(ui_text("Cancel"))) ImGui::CloseCurrentPopup();
+            if (m->mod_status[0]) ImGui::TextColored(col(th.warn), "%s", m->mod_status);
+            ImGui::EndPopup();
+        }
+        if (ImGui::BeginPopupModal("Manage mod presets", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (ImGui::BeginListBox("##saved_mod_presets", ImVec2(px(330), px(120)))) {
+                for (int i = 0; i < count; ++i) {
+                    RecompLauncherCModPreset item{};
+                    if (!m->mods->preset_get(m->mods->ctx, i, &item) || !item.editable) continue;
+                    ImGui::PushID(item.id);
+                    if (ImGui::Selectable(item.name, !std::strcmp(editing_id, item.id))) {
+                        std::snprintf(editing_id, sizeof(editing_id), "%s", item.id);
+                        std::snprintf(name, sizeof(name), "%s", item.name);
+                        m->mod_status[0] = 0;
+                        confirm_delete = false;
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndListBox();
+            }
+            if (editing_id[0]) {
+                ImGui::SetNextItemWidth(px(280));
+                ImGui::InputText(ui_text("Name"), name, sizeof(name));
+                if (ImGui::Button(ui_text("Rename"))) launcher_model_store_preset(m, editing_id, name, 0);
+                ImGui::SameLine();
+                if (ImGui::Button(ui_text("Update from current mods"))) launcher_model_store_preset(m, editing_id, nullptr, 1);
+                if (confirm_delete) {
+                    if (ImGui::Button(ui_text("Confirm delete")) && launcher_model_delete_preset(m, editing_id)) {
+                        editing_id[0] = name[0] = 0;
+                        confirm_delete = false;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(ui_text("Keep preset"))) confirm_delete = false;
+                } else if (ImGui::Button(ui_text("Delete preset"))) confirm_delete = true;
+            }
+            if (m->mod_status[0]) ImGui::TextColored(col(th.warn), "%s", m->mod_status);
+            if (ImGui::Button(ui_text("Done"))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::Spacing();
+}
+
 void draw_mods(LauncherModel* m, const LauncherTheme& th) {
     const auto* mods = m ? m->mods : nullptr;
     if (!m || (!mods && !m->rom_patch_supported)) return;
@@ -14584,12 +16694,11 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
     /* Above the Features/Packages switch: a package that failed to parse is
      * missing from BOTH views, so reporting it inside either one would leave
      * the other silent. */
+    draw_mod_presets(m, th);
     draw_mod_catalog_diagnostics(m, th);
 
     const bool feature_provider =
-        mods->feature_count && mods->feature_get &&
-        mods->feature_option_get && mods->feature_enable &&
-        mods->feature_set_option;
+        mods->feature_count && mods->feature_get && mods->feature_enable;
     if (!feature_provider) m->mod_show_packages = true;
 
     if (feature_provider && is_ps2_host(m)) m->mod_show_packages=false;
@@ -14606,6 +16715,345 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
         draw_mod_packages(m, th);
     else
         draw_mod_features(m, th);
+}
+
+/* Formats and installed data belong to the game. The picker only selects a
+ * source; the host's asynchronous importer validates it and reports whether
+ * conversion is possible. The title is collected before any files are written. */
+static void content_pick(LauncherModel* m,
+                         const RecompLauncherCCustomContentType& type) {
+    if (type.review_only) {
+        launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
+        launcher_model_custom_content_import(m, type.id, "", "");
+        return;
+    }
+    PickRequest request;
+    request.mode = type.directory ? PickMode::Folder : PickMode::OpenFile;
+    request.title = type.directory ? "Import custom content folder"
+                                   : "Import custom content";
+    request.description = type.file_description;
+    request.patterns = split_file_patterns(type.file_patterns);
+    const std::string type_id = type.id;
+    const bool directory = type.directory != 0;
+    const auto* music = m->managed_music;
+    const bool music_import = music &&
+        ((music->import_type_id && type_id == music->import_type_id) ||
+         (music->folder_type_id && type_id == music->folder_type_id));
+    if (music_import) request.title = directory ? "Import music folder" : "Import music pack";
+    request.on_pick = [m, type_id, directory, music_import](const char* source) {
+        if (!source || !source[0]) return;
+        if (std::strlen(source) >= sizeof(m->content_pending_source)) {
+            std::snprintf(m->content_error, sizeof(m->content_error), "%s",
+                          "The selected path is too long to import.");
+            return;
+        }
+        std::snprintf(m->content_pending_type, sizeof(m->content_pending_type),
+                      "%s", type_id.c_str());
+        std::snprintf(m->content_pending_source, sizeof(m->content_pending_source),
+                      "%s", source);
+        std::filesystem::path path(source);
+        if (path.filename().empty()) path = path.parent_path();
+        std::string name = (directory ? path.filename() : path.stem()).string();
+        if (name.empty()) name = "Custom content";
+        std::snprintf(m->content_pending_name, sizeof(m->content_pending_name),
+                      "%s", name.c_str());
+        m->content_error[0] = '\0';
+        if (music_import) {
+            launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
+            launcher_model_custom_content_import(m, type_id.c_str(), source, name.c_str());
+            return;
+        }
+        m->content_import_open = true;
+    };
+    ui_pick(m, std::move(request));
+}
+
+static void draw_content_import_modal(LauncherModel* m, const LauncherTheme& th) {
+    if (!launcher_model_custom_content_available(m)) return;
+    if (m->content_import_open) ImGui::OpenPopup("Import custom content");
+    ImGui::SetNextWindowSize(ImVec2(px(520), 0), ImGuiCond_Always);
+    if (!ImGui::BeginPopupModal("Import custom content", &m->content_import_open,
+                                ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted(ui_text("Content name"));
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::InputText("##content_name", m->content_pending_name,
+                      sizeof(m->content_pending_name));
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
+    ImGui::TextWrapped("%s", m->content_pending_source);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", ui_text("This content will be checked before anything is installed."));
+    ImGui::Spacing();
+    ImGui::BeginDisabled(launcher_model_custom_content_busy(m) ||
+                          !m->content_pending_name[0]);
+    if (ImGui::Button(ui_text("Import"), ImVec2(px(120), px(34)))) {
+        if (launcher_model_custom_content_import(
+                m, m->content_pending_type, m->content_pending_source,
+                m->content_pending_name)) {
+            m->content_import_open = false;
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(ui_text("Cancel"), ImVec2(px(120), px(34)))) {
+        m->content_import_open = false;
+        ImGui::CloseCurrentPopup();
+    }
+    if (m->content_error[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->content_error);
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndPopup();
+}
+
+static void draw_content_review(LauncherModel* m, const LauncherTheme& th) {
+    if (m->content_status.state != RECOMP_CONTENT_NEEDS_INPUT ||
+        !launcher_model_custom_content_review_available(m)) return;
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextColored(col(th.accent2), "%s", m->content_status.message[0] ? m->content_status.message : ui_text("Review your content"));
+    ImGui::TextWrapped("%s", m->content_status.detail[0] ? m->content_status.detail : ui_text("Check the details below, then choose Import."));
+    ImGui::Spacing();
+    for (int i = 0; i < m->content_review_count; ++i) {
+        const auto& field = m->content_review_fields[i];
+        auto& edit = m->content_review_values[i];
+        ImGui::PushID(field.id);
+        if (field.type == RECOMP_CONTENT_FIELD_CHOICE) {
+            const float width = std::min(ImGui::GetContentRegionAvail().x, px(620));
+            ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(0, px(2)));
+            const bool row = ImGui::BeginTable("##review_choice_row", 2,
+                ImGuiTableFlags_NoSavedSettings, ImVec2(width, 0));
+            if (!row) {
+                ImGui::PopStyleVar();
+                ImGui::PopID();
+                continue;
+            }
+            if (row) {
+                ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed,
+                                        std::min(px(240), width * 0.45f));
+                ImGui::TableSetupColumn("##choice", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextWrapped("%s", field.label[0] ? field.label : field.id);
+                ImGui::TableSetColumnIndex(1);
+                ImGui::SetNextItemWidth(-1);
+            }
+            char preview[256];
+            std::snprintf(preview, sizeof(preview), "%s", edit.value);
+            for (int n = 0; n < field.option_count; ++n) {
+                RecompLauncherCCustomContentOption option{};
+                if (launcher_model_custom_content_option_get(m, field.id, n, &option) &&
+                    !std::strcmp(option.value, edit.value)) {
+                    std::snprintf(preview, sizeof(preview), "%s",
+                                  option.label[0] ? option.label : option.value);
+                    break;
+                }
+            }
+            if (ImGui::BeginCombo("##review_choice", preview)) {
+                for (int n = 0; n < field.option_count; ++n) {
+                    RecompLauncherCCustomContentOption option{};
+                    if (!launcher_model_custom_content_option_get(m, field.id, n, &option)) continue;
+                    const bool selected = !std::strcmp(option.value, edit.value);
+                    if (ImGui::Selectable(option.label[0] ? option.label : option.value, selected))
+                        std::snprintf(edit.value, sizeof(edit.value), "%s", option.value);
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            if (row) ImGui::EndTable();
+            ImGui::PopStyleVar();
+        } else if (field.type == RECOMP_CONTENT_FIELD_FILE) {
+            ImGui::TextWrapped("%s", field.label[0] ? field.label : field.id);
+            ImGui::SetNextItemWidth(std::max(px(100), std::min(ImGui::GetContentRegionAvail().x-px(100),px(520))));
+            ImGui::InputText("##review_path", edit.path, sizeof(edit.path));
+            ImGui::SameLine();
+            if (ImGui::Button(ui_text("Browse..."))) {
+                PickRequest pick; pick.mode=PickMode::OpenFile; pick.title=field.label;
+                pick.description=field.file_description;
+                pick.patterns = split_file_patterns(field.file_patterns);
+                const std::string id=field.id;
+                pick.on_pick=[m,id](const char* path) {
+                    if (!path) return;
+                    for (int n=0;n<m->content_review_count;++n) {
+                        auto& value=m->content_review_values[n];
+                        if (id!=value.id) continue;
+                        if (std::strlen(path)>=sizeof(value.path)) {
+                            std::snprintf(m->content_error,sizeof(m->content_error),"%s","The selected path is too long.");
+                            return;
+                        }
+                        std::snprintf(value.path,sizeof(value.path),"%s",path); return;
+                    }
+                }; ui_pick(m,std::move(pick));
+            }
+        } else {
+            ImGui::TextWrapped("%s", field.label[0] ? field.label : field.id);
+            ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, px(620)));
+            ImGui::InputText("##review_text", edit.value, sizeof(edit.value));
+        }
+        if (field.description[0]) {
+            ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
+            ImGui::TextWrapped("%s", field.description);
+            ImGui::PopStyleColor();
+        }
+        if (field.type != RECOMP_CONTENT_FIELD_CHOICE || field.description[0])
+            ImGui::Spacing();
+        ImGui::PopID();
+    }
+    if (m->content_error[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->content_error);
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+    }
+    if (neon_cta("##review_import", ui_text("Import"),
+                  ImVec2(px(180), px(36)), m->content_review_initialized))
+        launcher_model_custom_content_review_submit(m);
+    ImGui::SameLine();
+    if (ImGui::Button(ui_text("Cancel"), ImVec2(px(120), px(36))))
+        launcher_model_custom_content_review_cancel(m);
+}
+
+void draw_custom_content(LauncherModel* m, const LauncherTheme& th) {
+    if (!launcher_model_custom_content_available(m)) return;
+    const auto* content = m->custom_content;
+    ImGui::TextColored(col(th.accent2), "%s", ui_text("Custom Content"));
+    if (content->description && content->description[0])
+        ImGui::TextWrapped("%s", content->description);
+    ImGui::Spacing();
+
+    RecompLauncherCCustomContentType file_type{}, folder_type{};
+    bool have_file = false, have_folder = false;
+    const bool can_import = content->import_start && content->import_status &&
+                             content->type_count && content->type_get;
+    const int type_count = can_import ? content->type_count(content->ctx) : 0;
+    for (int i = 0; i < type_count; ++i) {
+        RecompLauncherCCustomContentType type{};
+        if (!launcher_model_custom_content_type_get(m, i, &type) || !type.id[0]) continue;
+        if (type.directory && !have_folder) { folder_type = type; have_folder = true; }
+        if (!type.directory && !have_file) { file_type = type; have_file = true; }
+    }
+    const bool busy = launcher_model_custom_content_busy(m);
+    ImGui::BeginDisabled(busy || m->content_import_open || g_picker.active);
+    if (have_file) {
+        if (ImGui::Button(ui_text("Import..."), ImVec2(px(140), px(34))))
+            content_pick(m, file_type);
+        if (ImGui::IsItemHovered() && file_type.description[0])
+            ImGui::SetTooltip("%s", file_type.description);
+    }
+    if (have_folder) {
+        if (have_file) ImGui::SameLine();
+        if (ImGui::Button(ui_text("Import folder..."), ImVec2(px(160), px(34))))
+            content_pick(m, folder_type);
+        if (ImGui::IsItemHovered() && folder_type.description[0])
+            ImGui::SetTooltip("%s", folder_type.description);
+    }
+    ImGui::EndDisabled();
+    if (content->open_folder) {
+        if (have_file || have_folder) ImGui::SameLine();
+        if (ImGui::Button(ui_text("Open folder"), ImVec2(px(140), px(34))))
+            launcher_model_custom_content_open_folder(m, "");
+    }
+    const auto& status = m->content_status;
+    if (status.state != RECOMP_CONTENT_IDLE && status.state != RECOMP_CONTENT_NEEDS_INPUT) {
+        ImGui::Spacing();
+        const LngColor& tone = status.state == RECOMP_CONTENT_FAILED ? th.warn
+                             : status.state == RECOMP_CONTENT_SUCCEEDED ? th.good
+                                                                       : th.accent;
+        ImGui::PushStyleColor(ImGuiCol_Text, col(tone));
+        ImGui::TextWrapped("%s", status.message[0] ? status.message
+            : status.state == RECOMP_CONTENT_NEEDS_INPUT ? ui_text("A few details need your review.")
+            : busy ? ui_text("Importing custom content...")
+            : status.state == RECOMP_CONTENT_SUCCEEDED ? ui_text("Import complete.")
+                                                       : ui_text("Import failed."));
+        ImGui::PopStyleColor();
+        if (status.state == RECOMP_CONTENT_BUSY) {
+            char progress[32];
+            std::snprintf(progress, sizeof(progress), "%d%%", status.progress);
+            /* An unknown estimate is shown as working, never as 100%. */
+            if (status.progress < 0)
+                ImGui::ProgressBar(0, ImVec2(-1, px(22)), ui_text("Working..."));
+            else
+                ImGui::ProgressBar(status.progress / 100.0f, ImVec2(-1, px(22)), progress);
+        }
+        if (status.detail[0]) ImGui::TextWrapped("%s", status.detail);
+    }
+    draw_content_review(m, th);
+    if (m->content_error[0] &&
+        (status.state != RECOMP_CONTENT_NEEDS_INPUT ||
+         !launcher_model_custom_content_review_available(m))) {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+        ImGui::TextWrapped("%s", m->content_error);
+        ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(0, px(12)));
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextColored(col(th.accent2), "%s", ui_text("Installed content"));
+    ImGui::Spacing();
+    const int count = content->entry_count(content->ctx);
+    if (count <= 0) {
+        ImGui::TextColored(col(th.text_muted), "%s",
+                           ui_text("No custom content installed yet."));
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCCustomContentEntry entry{};
+        if (!launcher_model_custom_content_entry_get(m, i, &entry)) continue;
+        ImGui::PushID(entry.id);
+        ImGui::PushID(i);
+        ImGui::TextUnformatted(entry.name[0] ? entry.name : entry.id);
+        if (entry.kind[0]) {
+            ImGui::SameLine();
+            ImGui::TextColored(col(th.text_muted), "(%s)", entry.kind);
+        }
+        if (entry.description[0]) ImGui::TextWrapped("%s", entry.description);
+        if (entry.status[0]) {
+            ImGui::PushStyleColor(ImGuiCol_Text, col(entry.has_error ? th.warn : th.text_muted));
+            ImGui::TextWrapped("%s", entry.status);
+            ImGui::PopStyleColor();
+        }
+        if (content->open_folder && entry.id[0] &&
+            ImGui::SmallButton(ui_text("Open folder")))
+            launcher_model_custom_content_open_folder(m, entry.id);
+        if (entry.path[0] && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", entry.path);
+        if (entry.notice[0]) {
+            if (!entry.notice_tooltip[0]) ImGui::TextColored(col(th.warn), "%s", entry.notice);
+            else if (help_text("notice", (std::string(entry.notice) + " " + kHelpMark).c_str(), col(th.warn)))
+                help_tooltip(entry.notice_tooltip, ImGui::GetFontSize() * 32.0f);
+        }
+        if (entry.removable && content->remove_entry) {
+            ImGui::BeginDisabled(busy);
+            if (ImGui::SmallButton(ui_text("Remove..."))) ImGui::OpenPopup("Remove content");
+            ImGui::EndDisabled();
+            if (ImGui::BeginPopupModal("Remove content", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::Text("Remove %s?", entry.name);
+                ImGui::TextUnformatted("The installed copy will be deleted.");
+                if (ImGui::Button("Remove")) {
+                    if (!content->remove_entry(content->ctx, entry.id)) {
+                        const char* error = content->last_error ? content->last_error(content->ctx) : nullptr;
+                        std::snprintf(m->content_error, sizeof(m->content_error), "%s", error ? error : "Could not remove this pack.");
+                    }
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        ImGui::PopID();
+        ImGui::PopID();
+    }
 }
 
 // ---- panel registry: id -> {view, slot, available, draw} --------------------
@@ -14961,32 +17409,54 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
 
     ImGui::SetCursorScreenPos(ImVec2(play_x, cta_y));
     const bool can_play = launcher_model_can_launch(m);
+    const int missing_player = launcher_model_missing_controller(m);
     const int blocked_tpak = launcher_model_tpak_blocking_port(m);
+    const int blocked_card = launcher_model_host_card_blocking_slot(m);
     const bool bios_block = launcher_model_bios_blocks_play(m);
     /* From the click until the window closes the button is greyed and reads
      * "Launching...": the launch work runs two frames later, in the frame
      * loop (launch_play_if_due), and can take seconds. A greyed button takes
      * no second click. */
     const bool launching = launcher_model_launch_announced(m);
-    const bool play_enabled = (can_play || bios_block) && !launching;
+    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) && launcher_model_system_files_ready(m) &&
+        !launching && !missing_player && !launcher_model_custom_content_busy(m);
     const char* play_label = launching ? "Launching..."
-                           : m->in_session ? "RESUME" : "PLAY";
+                           : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
     if (neon_cta("##play", ui_text(play_label),
                  ImVec2(play_w, play_h), play_enabled)) {
-        /* Prefer mismatch prompt over launch even if can_play races true. */
-        if (bios_block)
-            launcher_model_bios_play_prompt(m);
-        else if (m->in_session)
-            /* RESUME returns to a game that is already running: nothing is
-             * prepared that could take long, so it stays in this frame. */
-            launch_play_now(m);
-        else
-            launcher_model_launch_request(m);
+        press_play(m);
     } else if (launching) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if (m->bios_name && launcher_model_bios_missing(m)) {
+        if (missing_player) {
+            char help[512]{};
+            if (m->local_port_help)
+                m->local_port_help(m->local_player_context, launcher_model_connected_ports(m), help, sizeof(help));
+            if (*help) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(px(420));
+                ImGui::TextUnformatted(help);
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            } else ImGui::SetTooltip("Player %d requires a controller.", missing_player);
+        } else if(m->system_media_keys_required && !m->system_media_keys_ready) {
+            ImGui::SetTooltip("Select the common key in Settings first.");
+        } else if (!launcher_model_rom_sources_ready(m)) {
+            ImGui::SetTooltip("Select and verify every required game image on Home first.");
+        } else if (char files[2048]; launcher_model_home_files_blocker(m, files, sizeof(files))) {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+            ImGui::TextUnformatted(files);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        } else if (!launcher_model_system_files_ready(m)) {
+            ImGui::SetTooltip("Select and verify the required system files in Settings first.");
+        } else if (launcher_model_custom_content_busy(m)) {
+            ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
+                ? ui_text("Complete or cancel the content review first.")
+                : ui_text("Wait for the current import to finish."));
+        } else if (m->bios_name && launcher_model_bios_missing(m)) {
             ImGui::SetTooltip("Select the %s first", m->bios_name);
         } else if (m->has_bios && !m->setup_bios_ok &&
                    launcher_model_bundled_bios_offered(m)) {
@@ -15003,6 +17473,14 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         } else if (blocked_tpak >= 0) {
             ImGui::SetTooltip("Select a cartridge and battery save for Player %d's Transfer Pak",
                               blocked_tpak + 1);
+        } else if (blocked_card >= 0) {
+            const RecompLauncherCCardPathSlot& spec = m->card_paths->slots[blocked_card];
+            const RecompLauncherCCardInfo& info = m->host_card_info[blocked_card];
+            char fallback[32];
+            snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), blocked_card + 1);
+            ImGui::SetTooltip("%s: %s", spec.label ? spec.label : fallback,
+                              info.status[0] ? info.status
+                                             : ui_text("This memory card cannot be used."));
         } else if (m->setup_preparing) {
             ImGui::SetTooltip("Wait for the current setup job to finish");
         } else if (m->rom_detail[0]) {
@@ -15018,10 +17496,11 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
             ImGui::SetTooltip("Select a valid %s first", noun);
         }
     }
-    if (!play_enabled && !launching && ImGui::IsItemClicked() &&
+    if (!play_enabled && !launching && !missing_player && ImGui::IsItemClicked() &&
         m->setup_wizard_supported)
         m->setup_wizard_open = true;
-    ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
+    if (m->view != LNG_VIEW_DASHBOARD || home_start_row(m) < 0)
+        ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
     (void)win;
 }
 
@@ -15066,20 +17545,13 @@ static SetupPlatKind setup_platform_kind(const char* platform) {
     return SETUP_PLAT_GENERIC;
 }
 
-#if defined(_WIN32)
-static const char* kRetcommToolchainsUrl =
-    "https://github.com/TechnicallyComputers/retcomm-toolchains";
-static const char* kRetcommToolchainsReleasesUrl =
-    "https://github.com/TechnicallyComputers/retcomm-toolchains/releases";
-#endif
-
 /* TextLinkOpenURL is 1.91+; HOST_IMGUI may be older — fall back to a button. */
 static void setup_url_link(const char* label, const char* url) {
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19100
     ImGui::TextLinkOpenURL(label, url);
 #else
     if (ImGui::SmallButton(label))
-        SDL_OpenURL(url);
+        open_url(url);
 #endif
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", url);
@@ -15088,7 +17560,8 @@ static void setup_url_link(const char* label, const char* url) {
 /* Compact progress-only modal while a setup job runs — closes the full
  * first-run form so nothing else is interactive. */
 static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th) {
-    static const char* kProgPopup = "Setup progress";
+    const char* kProgPopup = m->prepare_on_select
+        ? "Preparing game image###Setup progress" : "Setup progress";
     ImGui::OpenPopup(kProgPopup);
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -15110,9 +17583,11 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
                    : "Setup");
     ImGui::TextColored(col(th.accent), "%s", job);
     ImGui::PushTextWrapPos(wrap_x);
-    ImGui::TextColored(col(th.text_muted),
-                       "Please wait — %s is working. Do not close this window.",
-                       game);
+    if (launcher_model_prepare_can_cancel(m))
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Preparing your original game image."));
+    else
+        ImGui::TextColored(col(th.text_muted),
+                           "Please wait — %s is working. Do not close this window.", game);
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, px(14)));
 
@@ -15165,6 +17640,13 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
                           : m->setup_prepare_pulse;
     ImGui::ProgressBar(bar, ImVec2(-1.0f, px(14)), "");
 
+    if (launcher_model_prepare_can_cancel(m)) {
+        if (launcher_model_prepare_cancel_requested(m))
+            ImGui::TextUnformatted(ui_text("Canceling preparation..."));
+        else if (ImGui::Button(ui_text("Cancel")))
+            launcher_model_cancel_prepare(m);
+    }
+
     if (m->setup_error[0]) {
         ImGui::Dummy(ImVec2(0, px(8)));
         ImGui::PushTextWrapPos(wrap_x);
@@ -15182,14 +17664,7 @@ static void draw_setup_progress_modal(LauncherModel* m, const LauncherTheme& th)
  * The wizard's disc note is the tallest block on the page and is read once,
  * on a first run; the disc rows underneath it are read every time. */
 static void setup_help_marker(const LauncherTheme& th, const char* text) {
-    ImGui::TextColored(col(th.text_muted), "(?)");
-    if (ImGui::IsItemHovered()) {
-        ImGui::BeginTooltip();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-        ImGui::TextUnformatted(text);
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
+    if (help_text(text, kHelpMark, col(th.text_muted))) help_tooltip(text, ImGui::GetFontSize() * 32.0f);
 }
 
 /* Multi-disc media section: one row per disc of the set, inside a single
@@ -15356,192 +17831,6 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
     const char* game = (m->game_name && m->game_name[0]) ? m->game_name : "this game";
     if (g_picker.active && g_picker.from_setup) {
         draw_builtin_rom_picker_contents(m, th, false);
-        ImGui::EndPopup();
-        return;
-    }
-
-    /* ---- Page 0: build tools ------------------------------------------- */
-    if (m->setup_needs_toolchain && m->setup_page == 0) {
-#if defined(_WIN32)
-        const bool want_update =
-            m->setup_tc_ready && m->setup_tc_update_available &&
-            !m->setup_tc_update_skipped;
-#else
-        const bool want_update = false;
-#endif
-        ImGui::TextColored(col(th.accent),
-                           want_update ? "Toolchain update" : "Build tools");
-        ImGui::PushTextWrapPos(wrap_x);
-#if defined(_WIN32)
-        /* SETUP_TOOLCHAIN_WINDOWS_BEGIN */
-        if (want_update) {
-            ImGui::TextColored(col(th.text_muted),
-                "%s found a newer portable cmake/clang pack. Update now "
-                "(recommended), keep your current install for this session, "
-                "or install from an offline zip.",
-                game);
-        } else {
-            ImGui::TextColored(col(th.text_muted),
-                "%s builds game sources on your machine. Install the portable "
-                "cmake/clang pack (cmake-clang-v1), or provide a matching zip "
-                "for offline setup.",
-                game);
-        }
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0, px(12)));
-
-        ImGui::TextUnformatted("1. Portable toolchain");
-        ImGui::PushTextWrapPos(wrap_x);
-        ImGui::TextColored(col(th.text_muted),
-            "Automatic download pulls the latest cmake-clang-v1 release and "
-            "caches it for reuse across titles (no per-game version pin). "
-            "Uncheck to browse a local zip instead "
-            "(for offline machines, grab a release asset from the repo below).");
-        ImGui::PopTextWrapPos();
-        if (want_update || m->setup_tc_local_ver[0] ||
-            m->setup_tc_remote_ver[0]) {
-            ImGui::Dummy(ImVec2(0, px(4)));
-            char ver_line[160];
-            std::snprintf(
-                ver_line, sizeof(ver_line), "Installed: %s   Latest: %s",
-                m->setup_tc_local_ver[0] ? m->setup_tc_local_ver : "—",
-                m->setup_tc_remote_ver[0] ? m->setup_tc_remote_ver : "—");
-            ImGui::TextColored(col(want_update ? th.warn : th.good), "%s",
-                               ver_line);
-        }
-        ImGui::Dummy(ImVec2(0, px(4)));
-        ImGui::TextColored(col(th.text_muted), "Source / manual download:");
-        ImGui::SameLine();
-        setup_url_link("TechnicallyComputers/retcomm-toolchains",
-                       kRetcommToolchainsUrl);
-        ImGui::Dummy(ImVec2(0, px(6)));
-
-        if (ImGui::Checkbox(want_update
-                                ? "Download toolchain update##tc"
-                                : "Download latest portable toolchain##tc",
-                            &m->setup_tc_auto)) {
-            if (m->setup_tc_auto)
-                m->setup_error[0] = '\0';
-        }
-
-        if (!m->setup_tc_auto) {
-            ImGui::Dummy(ImVec2(0, px(8)));
-            ImGui::TextUnformatted("Toolchain zip");
-            ImGui::PushTextWrapPos(wrap_x);
-            ImGui::TextColored(col(th.text_muted),
-                "Select a cmake-clang-v1-*.zip from "
-                "TechnicallyComputers/retcomm-toolchains releases.");
-            ImGui::PopTextWrapPos();
-            setup_url_link("Open retcomm-toolchains releases",
-                           kRetcommToolchainsReleasesUrl);
-            ImGui::Dummy(ImVec2(0, px(4)));
-            const char* zp = m->setup_tc_zip[0] ? m->setup_tc_zip
-                                                : "(none selected)";
-            char zelided[220];
-            elide_left(zp, px(320), zelided, sizeof(zelided));
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(col(m->setup_tc_zip[0] ? th.good : th.warn), "%s",
-                               m->setup_tc_zip[0] ? "OK" : "Needed");
-            ImGui::SameLine();
-            ImGui::TextColored(
-                col(m->setup_tc_zip[0] ? th.text : th.text_muted), "%s",
-                zelided);
-            ImGui::SameLine();
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(6)));
-            if (ImGui::Button("Browse zip…##tc", ImVec2(px(128), px(32)))) {
-                PickRequest req;
-                req.title = "Select cmake-clang-v1 toolchain zip";
-                req.patterns = {"*.zip"};
-                req.description = "Toolchain zip archives";
-                if (m->setup_tc_zip[0]) req.start_path = m->setup_tc_zip;
-                req.from_setup = true;
-                req.on_pick = [m](const char* path) {
-                    if (!path) return;
-                    std::snprintf(m->setup_tc_zip, sizeof(m->setup_tc_zip),
-                                  "%s", path);
-                    m->setup_error[0] = 0;
-                };
-                ui_pick(m, std::move(req));
-            }
-            ImGui::PopStyleVar();
-        }
-        /* SETUP_TOOLCHAIN_WINDOWS_END */
-#else
-        /* SETUP_TOOLCHAIN_POSIX_BEGIN */
-        ImGui::TextColored(col(th.text_muted),
-            "%s builds game sources on your machine. Linux and macOS use "
-            "build tools installed on your system.",
-            game);
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0, px(12)));
-
-        ImGui::TextUnformatted("1. Native build tools");
-        ImGui::PushTextWrapPos(wrap_x);
-        ImGui::TextColored(col(th.text_muted),
-            "Install CMake, Ninja, Python 3, and either Clang or GCC with "
-            "your package manager. Make sure they are on PATH, then select "
-            "Check tools.");
-        ImGui::PopTextWrapPos();
-        /* SETUP_TOOLCHAIN_POSIX_END */
-#endif
-
-        if (m->setup_status[0]) {
-            ImGui::Dummy(ImVec2(0, px(8)));
-            ImGui::PushTextWrapPos(wrap_x);
-            ImGui::TextColored(col(th.good), "%s", m->setup_status);
-            ImGui::PopTextWrapPos();
-        }
-        if (m->setup_error[0]) {
-            ImGui::Dummy(ImVec2(0, px(6)));
-            ImGui::PushTextWrapPos(wrap_x);
-            ImGui::TextColored(col(th.warn), "%s", m->setup_error);
-            ImGui::PopTextWrapPos();
-        }
-
-        ImGui::Dummy(ImVec2(0, px(14)));
-#if defined(_WIN32)
-        const bool can_next = launcher_model_can_advance_toolchain(m);
-#else
-        const bool can_next = true;
-#endif
-        if (!can_next) ImGui::BeginDisabled();
-        if (ImGui::Button(
-#if defined(_WIN32)
-                          want_update ? "Update##tc_next" : "Next##tc_next",
-#else
-                          "Check tools##tc_next",
-#endif
-                          ImVec2(px(140), px(34)))) {
-            launcher_model_start_ensure_toolchain(m);
-            if (m->setup_preparing) {
-                ImGui::CloseCurrentPopup();
-                ImGui::EndPopup();
-                draw_setup_progress_modal(m, th);
-                return;
-            }
-        }
-        if (!can_next) {
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip(
-                    "Enable automatic download or select a toolchain zip");
-        }
-#if defined(_WIN32)
-        if (want_update) {
-            ImGui::SameLine();
-            if (ImGui::Button("Skip for now##tc_skip", ImVec2(px(140), px(34))))
-                launcher_model_skip_toolchain_update(m);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(
-                    "Keep the installed toolchain for this session.");
-        }
-#endif
-        ImGui::SameLine();
-        if (ImGui::Button("Quit", ImVec2(px(100), px(34))))
-            m->action = LNG_ACTION_QUIT;
-
-        if (m->setup_wizard_open && !ImGui::IsPopupOpen("First-run setup"))
-            ImGui::OpenPopup("First-run setup");
         ImGui::EndPopup();
         return;
     }
@@ -15941,16 +18230,6 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
     }
 
     ImGui::Dummy(ImVec2(0, px(14)));
-    if (m->setup_needs_toolchain) {
-        if (ImGui::Button("Back", ImVec2(px(100), px(34)))) {
-            m->setup_page = 0;
-            /* Re-offer the update UI if a newer pack is still available. */
-            m->setup_tc_update_skipped = false;
-            m->setup_error[0] = '\0';
-            m->setup_status[0] = '\0';
-        }
-        ImGui::SameLine();
-    }
     if (bios_regen && !prep_section_shown) {
         /* The staged BIOS has no linked backend, so Confirm/Continue could
          * never succeed. Same button, same place — it just does the thing the
@@ -15974,7 +18253,10 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                 ImGui::SetTooltip("Play now with the bundled OpenBIOS (no rebuild).");
             ImGui::SameLine();
         }
-    } else if (!m->prepare_required_before_continue) {
+    } else if (!m->prepare_required_before_continue ||
+               (m->setup_prepare_satisfied && m->profile &&
+                (launcher_console_is_gamecube(m->profile->id) ||
+                 launcher_console_is_wii(m->profile->id)))) {
         const bool ready = launcher_model_can_finish_setup(m);
         char confirm_lbl[64];
         {
@@ -16285,31 +18567,35 @@ void draw_restore_defaults_modal(LauncherModel* m) {
     }
 }
 
-static void draw_launch_commit_progress(const LauncherTheme& th) {
+static void draw_provider_job_progress(const LauncherTheme& th, const char* title,
+                                      const char* message, LauncherModCommitJob& job,
+                                      bool closing) {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     draw_crt_background(vp->Pos, vp->Size);
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(px(420.0f), 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, col(th.background));
-    ImGui::Begin("Preparing game##launch_commit", nullptr,
+    ImGui::Begin(title, nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::TextUnformatted(ui_text("Preparing your game..."));
-    const auto progress=s_launch_commit->job.status();
+    ImGui::TextUnformatted(ui_text(message));
+    const auto progress=job.status();
     ImGui::ProgressBar(progress.fraction>=0 ? progress.fraction : -float(ImGui::GetTime()),
                        ImVec2(-1.0f, px(12.0f)), "");
     if(progress.text[0])ImGui::TextWrapped("%s",progress.text.data());
-    ImGui::TextWrapped("%s", ui_text(s_launch_commit->close_requested
+    ImGui::TextWrapped("%s", ui_text(closing
         ? "Closing when preparation finishes."
-        : "Checking and preparing your selected content. Please wait."));
-    if(s_launch_commit->job.can_cancel() && !s_launch_commit->job.cancelled() &&
-       ImGui::Button(ui_text("Cancel")))s_launch_commit->job.request_cancel();
-    if(s_launch_commit->job.cancelled())ImGui::TextUnformatted(ui_text("Canceling preparation..."));
+        : "Please wait for this operation to finish."));
+    if(job.can_cancel() && !job.cancelled() &&
+       ImGui::Button(ui_text("Cancel")))job.request_cancel();
+    if(job.cancelled())ImGui::TextUnformatted(ui_text("Canceling preparation..."));
     ImGui::End();
     ImGui::PopStyleColor();
 }
 
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
+    launcher_model_custom_content_poll(m);
+    g_help_in_nav = m->profile && ((const SystemProfile*)m->profile)->help_marks_in_nav;
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
@@ -16428,10 +18714,13 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         const float y = hdr_top + px(6.0f);
         if (m->view == LNG_VIEW_DASHBOARD) {
             const int count = 1 + (m->mods ? 1 : 0) +
+                              (launcher_model_custom_content_available(m) ? 1 : 0) +
                               (m->has_assist_tools ? 1 : 0) +
                               ((m->credits_text && m->credits_text[0]) ? 1 : 0);
             const float w = px(110.0f);
-            const float total = w * count + gap * (count - 1);
+            const float content_w = px(155.0f);
+            const float total = w * count + gap * (count - 1) +
+                (launcher_model_custom_content_available(m) ? content_w - w : 0);
             ImGui::SetCursorPos(ImVec2(right - total, y));
             if (ImGui::Button(ui_text("Settings"), ImVec2(w, px(34))))
                 launcher_model_set_view(m, LNG_VIEW_SETTINGS);
@@ -16440,6 +18729,11 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
                 if (rui_mods_button(launcher_model_can_open_mods(m),
                                     ui_text("Mods"), ImVec2(w, px(34))))
                     launcher_model_set_view(m, LNG_VIEW_MODS);
+            }
+            if (launcher_model_custom_content_available(m)) {
+                ImGui::SameLine(0, gap);
+                if (ImGui::Button(ui_text("Custom Content"), ImVec2(content_w, px(34))))
+                    launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
             }
             if (m->has_assist_tools) {
                 ImGui::SameLine(0, gap);
@@ -16516,6 +18810,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     const float footer_h = px(92.0f);   // divider + clearance + CTA + its glow
     float body_h = ImGui::GetContentRegionAvail().y - footer_h;
     if (body_h < px(80.0f)) body_h = px(80.0f);
+    g_nav_through_cards = m->view == LNG_VIEW_DASHBOARD && launcher_model_home_file_count(m) > 1;
     begin_container("body", ImVec2(0, body_h));
     switch (m->view) {
         case LNG_VIEW_DASHBOARD:  draw_dashboard(m, th, logical_w); break;
@@ -16525,6 +18820,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         case LNG_VIEW_NETPLAY_MODE:   draw_netplay_mode_page(m, th);   break;
         case LNG_VIEW_NETPLAY_SIGNIN: draw_netplay_signin_page(m, th); break;
         case LNG_VIEW_MODS:       draw_mods(m, th);                 break;
+        case LNG_VIEW_CUSTOM_CONTENT: draw_custom_content(m, th);   break;
         case LNG_VIEW_ASSIST_TOOLS: draw_assist_tools(m, th);        break;
         case LNG_VIEW_CREDITS:      draw_credits(m, th);             break;
         case LNG_VIEW_LOBBY:        draw_lobby(m, th);               break;
@@ -16532,18 +18828,38 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     reveal_disc_note_in_body();
     end_container();
 
-    draw_footer(m, th, footer_h);
+    if (g_nav_through_cards) {
+        /* The footer in a container of its own, the full width of the window
+         * so that PLAY's glow is not cut: from an item of the window itself
+         * ImGui would prefer the window's other items (the header's) to the
+         * cards in between. */
+        const ImVec2 pad(ImGui::GetStyle().WindowPadding.x, 0.0f);
+        ImGui::SetCursorPosX(0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+        /* Not taller than what is left, or the page itself would scroll. */
+        const float room = std::min(footer_h, ImGui::GetContentRegionAvail().y);
+        begin_container("footer", ImVec2(ImGui::GetWindowWidth(), room), ImGuiChildFlags_AlwaysUseWindowPadding,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PopStyleVar();
+        g_nav_through_cards = false;
+        draw_footer(m, th, footer_h);
+        end_container();
+    } else {
+        draw_footer(m, th, footer_h);
+    }
     if (launch_commit_pending()) {
         /* PLAY queued a job in the footer. Finish this drawing stack without
          * any later modal/provider/model callbacks; start only after return. */
         ImGui::End();
         return;
     }
+    draw_content_import_modal(m, th);
     draw_setup_wizard_modal(m, th);
     draw_bios_confirm_modal(m, th);
     draw_bios_play_modal(m, th);
     draw_pgo_confirm_modal(m, th);
     draw_fmv_timing_confirm_modal(m, th);
+    draw_mod_toggle_confirm(m, th);
     draw_standalone_builtin_rom_picker(m, th);
     draw_skip_modal(m);
     draw_netplay_player_modal(m, th);
@@ -16555,6 +18871,8 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     draw_netplay_moderation_modal(m, th);
     draw_netplay_report_modal(m, th);
     draw_restore_defaults_modal(m);
+    draw_save_import_confirm(m);
+    draw_companion_prompt(m, th);
     ImGui::End();
     (void)logical_h;
 }
@@ -16628,7 +18946,8 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
             return true;
         }
         if (m->hk_capturing) {
-            launcher_binds_set_hotkey(m, m->capture_hk, 0, 0);
+            if (m->hk_capture_pad) launcher_binds_set_hotkey_pad(m, m->capture_hk, 0);
+            else launcher_binds_set_hotkey(m, m->capture_hk, 0, 0);
             launcher_model_cancel_hk_capture(m);
             return true;
         }
@@ -16665,6 +18984,32 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
         launcher_binds_set_camera(
             m, m->capture_camera, (int)LNG_EVSCAN(ev));
         launcher_model_cancel_camera_capture(m);
+        return true;
+    }
+
+    // ---- A hotkey's controller shortcut: every button pressed until the first
+    // release. Sticks are left out, a trigger counts once pulled halfway.
+    if (m->hk_capturing && m->hk_capture_pad) {
+        uint32_t bit = 0, which = 0;
+        bool down = false;
+        if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+            const int button = (int)LNG_EVGBTN(ev);
+            if (button >= 0 && button < 30) bit = 1u << button;
+            down = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            which = (uint32_t)LNG_EVGBTNWHICH(ev);
+        } else if (ev.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            const int axis = (int)LNG_EVGAXIS(ev), value = (int)LNG_EVGAXISVAL(ev);
+            which = (uint32_t)LNG_EVGAXISWHICH(ev);
+            down = value >= 16000;
+            if (down || value < 8000)
+                bit = axis == 4 ? RECOMP_PAD_HOTKEY_LEFT_TRIGGER
+                    : axis == 5 ? RECOMP_PAD_HOTKEY_RIGHT_TRIGGER : 0;
+        }
+        uint32_t finished = 0;
+        if (launcher_model_hk_pad_button(m, which, bit, down, &finished)) {
+            launcher_binds_set_hotkey_pad(m, m->capture_hk, finished);
+            launcher_model_cancel_hk_capture(m);
+        }
         return true;
     }
 
@@ -16710,10 +19055,11 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
         }
         const SystemProfile* cap_prof = (const SystemProfile*)m->profile;
         const bool psx_cap = cap_prof && cap_prof->id && !strcmp(cap_prof->id, "psx");
+        const bool physical_cap = cap_prof && cap_prof->id && launcher_console_selects_devices(cap_prof->id);
         /* Consoles whose gamepad binds are stored per GUID. They must refuse a
          * bind whose selected device has not resolved to a live pad, or the
          * mapping lands in some other controller's profile. */
-        const bool guid_store = psx_cap ||
+        const bool guid_store = physical_cap || psx_cap ||
             (cap_prof && cap_prof->id && (!strcmp(cap_prof->id, "n64") || !strcmp(cap_prof->id,"gba")));
         const uint32_t selected_instance = selected_capture_pad_instance(m);
         auto from_selected = [&](uint32_t which) -> bool {
@@ -16992,6 +19338,7 @@ extern "C" int recomp_launcher_run_loading(const char* window_title,
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     LNG_ImplSDL_InitForOpenGL(platform.window, platform.gl);
+    ImGui::GetPlatformIO().Platform_OpenInShellFn = open_in_shell;
 #ifdef LNG_GLES2
     ImGui_ImplOpenGL3_Init("#version 100");
 #else
@@ -17070,14 +19417,19 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                                           LauncherModel* m,
                                           const LauncherTheme* th) {
     LaunchCommitState launch_commit;
+    SaveImportState save_import;
     struct CommitBinding {
-        explicit CommitBinding(LaunchCommitState& state) { s_launch_commit = &state; }
-        ~CommitBinding() { s_launch_commit = nullptr; }
-    } commit_binding(launch_commit);
+        CommitBinding(LaunchCommitState& state, SaveImportState& saves) {
+            s_launch_commit = &state;
+            s_save_import = &saves;
+        }
+        ~CommitBinding() { s_launch_commit = nullptr; s_save_import = nullptr; }
+    } commit_binding(launch_commit, save_import);
     launcher_boot_timing_mark("rui:backend_run:begin");
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     s_mod_binding_capture = {};
+    camera_zoom::resolve(m->s);
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     /* Gamepad nav is enabled only once a real pad event has arrived -- see the
@@ -17111,6 +19463,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 #endif
     g_th = th;
     LNG_ImplSDL_InitForOpenGL(p->window, p->gl);
+    ImGui::GetPlatformIO().Platform_OpenInShellFn = open_in_shell;
 #ifdef LNG_GLES2
     ImGui_ImplOpenGL3_Init("#version 100");   // GLES 2 GLSL (host ANGLE backend)
 #else
@@ -17123,8 +19476,19 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     g_boxart = launcher_texture_load(
         asset(m->boxart_path && m->boxart_path[0] ? m->boxart_path
                                                   : "assets/img/boxart.tga").c_str());
+    g_source_boxart_path.clear();
+    for (int i = 0; i < m->num_peripherals; ++i) {
+        if (m->peripherals[i].gba_kind) {
+            g_handheld = load_controller_thumbnail(asset("assets/img/pad_gba.tga").c_str());
+            break;
+        }
+    }
     if (m->fixed_controller && m->fixed_controller->image_path && m->fixed_controller->image_path[0])
         g_fixed_controller = launcher_texture_load(asset(m->fixed_controller->image_path).c_str());
+    for (int i = 0; i < m->controller_type_count; ++i) {
+        const char* image = m->controller_types[i].image_path;
+        if (image && *image) g_type_art[i] = launcher_texture_load(asset(image).c_str());
+    }
     // A cover the player fetched (the cover button) goes in front of it.
     if (cover_applies(m)) cover_show(m);
     // Controller art comes from the active SystemProfile's ControllerSpec —
@@ -17150,7 +19514,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             fclose(f);
         }
-        g_pad = (bpp == 32)
+        g_pad = !pad_img[0] ? LauncherTexture{} : (bpp == 32)
             ? launcher_texture_load(pad_path.c_str())
             : launcher_texture_load_colorkey(pad_path.c_str(), 24);
         if (prof && prof->controller.image_analog)
@@ -17223,6 +19587,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     float applied_scale = 0.0f;
     launcher_debug_init();
     launcher_debug_set_netplay_handler(np_debug_lan_command);
+    launcher_debug_set_play_handler(press_play);
     /* The ignore/block list, from beside the executable. Loaded once here
      * rather than lazily on the netplay page: the file is the authority for
      * whether a chat line is drawn, and a page that renders before the first
@@ -17240,9 +19605,26 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     bool first_present_marked = false;
 
     while ((m->action == LNG_ACTION_NONE && !p->should_quit) ||
-           launch_commit.job.pending() || m->setup_preparing) {
+           provider_job_pending() || m->setup_preparing) {
+        if (!p->should_quit && !provider_job_pending())
+            launcher_model_start_pending_prepare(m);
         /* finish() joins before model/provider access, returning the borrowed
          * ctx to the UI. A queued close wins even when commit succeeded. */
+        if (save_import.job.finish()) {
+            launcher_model_save_import_finished(m, save_import.source, save_import.job.result() != 0);
+            std::snprintf(m->save_import_error, sizeof(m->save_import_error), "%s",
+                          save_import.job.result() ? "" : save_import.job.error());
+            if (launcher_debug_active())
+                std::fprintf(stderr, "[dbg] Save %s %s%s%s\n",
+                    save_import.importing ? "import" : "preview",
+                    save_import.job.result() ? "completed" : "failed",
+                    save_import.job.result() ? "" : ": ",
+                    save_import.job.result() ? "" : save_import.job.error());
+            if (save_import.close_requested || p->should_quit) {
+                p->should_quit = true;
+                break;
+            }
+        }
         const auto completion = launch_commit.finish(launch_commit.close_requested || p->should_quit);
         if (completion != LauncherModPreparation::Completion::None) {
             if (completion == LauncherModPreparation::Completion::Closed) {
@@ -17255,7 +19637,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                 std::snprintf(m->mod_status, sizeof m->mod_status, "%s",
                               launch_commit.error());
                 launcher_model_launch_finish(m, false);
-                launcher_model_set_view(m, LNG_VIEW_MODS);
+                if (launch_commit.job.cancelled() && m->mods && m->mods->cancel_keeps_view) m->mod_status[0] = '\0';
+                else launcher_model_set_view(m, LNG_VIEW_MODS);
             }
             if (p->should_quit || m->action != LNG_ACTION_NONE) break;
         }
@@ -17263,6 +19646,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
          * RESUME in session -- the same as a player's close box. */
         if (smoke_frames > 0 && ++frame > smoke_frames) {
             if (launch_commit.job.pending()) launch_commit.close_requested = true;
+            else if (save_import.job.pending()) save_import.close_requested = true;
             else if (m->setup_preparing) p->should_quit = true;
             else { p->should_quit = true; break; }
         }
@@ -17281,9 +19665,10 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (launch_commit.job.pending()) launch_commit.close_requested = true;
+                else if (save_import.job.pending()) save_import.close_requested = true;
                 else p->should_quit = true;
             }
-            if (launch_commit.job.pending()) {
+            if (provider_job_pending()) {
                 LNG_ImplSDL_ProcessEvent(&ev);
                 continue;
             }
@@ -17332,7 +19717,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             }
             LNG_ImplSDL_ProcessEvent(&ev);
         } while (SDL_PollEvent(&ev));
-        if (!launch_commit.job.pending() && p->should_quit && card_manager_ui::has_dirty()) {
+        if (p->should_quit) launcher_model_cancel_prepare(m);
+        if (!provider_job_pending() && !m->setup_preparing && p->should_quit && card_manager_ui::has_dirty()) {
             p->should_quit = false;
             card_manager_ui::request_close(true);
         }
@@ -17351,9 +19737,18 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 
         // Re-poll connected gamepads every frame so hot-plugged pads (e.g. a
         // DualSense powered on after launch) appear without a relaunch.
-        if (!launch_commit.job.pending()) {
+        if (!provider_job_pending()) {
             g_pad_count = launcher_input_poll(
                 g_pads, LNG_MAX_PADS, m->has_gyro_controls ? 1 : 0);
+            // A wheel seen for the first time changes which defaults apply.
+            bool new_wheel = false;
+            for (int i = 0; i < g_pad_count; ++i)
+                if (g_pads[i].is_wheel && rui_pad_binds_note_wheel(g_pads[i].guid))
+                    new_wheel = true;
+            if (new_wheel) launcher_binds_refresh(m);
+            const SystemProfile* physical_profile=(const SystemProfile*)m->profile;
+            if(physical_profile && physical_profile->id && launcher_console_selects_devices(physical_profile->id))
+                launcher_model_sync_physical_sources(m,g_pads,g_pad_count);
 
             // PSX: keep Input source labels on concrete pad names (live SDL name
             // or saved [gamepads] registry), never the generic "Gamepad" placeholder.
@@ -17362,6 +19757,22 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             // SNES: same purpose, from this console's own profile store. Run every
             // frame so a pad plugged in after start-up picks up its label too.
             launcher_binds_hydrate_snes_pad_names(m, g_pads, g_pad_count);
+            launcher_binds_hydrate_gba_pad_name(m, g_pads, g_pad_count);
+
+            if (m->profile && launcher_console_is_saturn(m->profile->id)) {
+                for (int seat = 0; seat < m->player_count; ++seat) {
+                    if (m->s.player_src[seat] != 2) continue;
+                    const uint32_t instance = m->s.player_gamepad_instance[seat];
+                    const LauncherPad* begin = g_pads;
+                    const LauncherPad* end = begin + g_pad_count;
+                    const LauncherPad* pad = std::find_if(begin, end, [instance](const LauncherPad& device) {
+                        return device.id + 1 == instance;
+                    });
+                    m->player_pad_id[seat] = pad == end ? 0 : pad->id;
+                    std::snprintf(m->player_pad_name[seat], sizeof(m->player_pad_name[seat]),
+                                  "%s", pad == end ? ui_text("Gamepad disconnected") : pad->name);
+                }
+            }
 
             // Pad capture release-gate: clear once the selected pad is fully at
             // rest (covers the case where SDL stops sending AXIS_MOTION at rest).
@@ -17415,7 +19826,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
 
         // A host may service model actions only while no preparation worker
         // owns the provider. Deferred actions stay queued for a later frame.
-        if (s_host_frame && !launch_commit.job.pending() && !m->setup_preparing)
+        if (s_host_frame && !provider_job_pending() && !m->setup_preparing)
             s_host_frame(s_host_frame_context,m,p,0);
         ImGui_ImplOpenGL3_NewFrame();
         /* Suspend ImGui's GAMEPAD navigation while a bind capture is open.
@@ -17429,17 +19840,17 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
          * and Enter still work while listening. */
         {
             ImGuiIO& nav_io = ImGui::GetIO();
-            if (launch_commit.job.pending() || m->capturing || m->hk_capturing || m->camera_capturing ||
+            if (provider_job_pending() || m->capturing || m->hk_capturing || m->camera_capturing ||
                 automap_in_progress() || !s_pad_nav_armed)
                 nav_io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
             else
                 nav_io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         }
-        launch_play_if_due(m);
+        if (!save_import.job.pending()) launch_play_if_due(m);
         LNG_ImplSDL_NewFrame();
         apply_logical_display(p);   // logical DisplaySize + pixel-density frame
         ImGui::NewFrame();
-        if (m->fixed_controller && m->fixed_controller->test_input &&
+        if (!provider_job_pending() && m->fixed_controller && m->fixed_controller->test_input &&
             (m->view != LNG_VIEW_DASHBOARD ||
              launcher_model_controller_port(m, launcher_model_player_tab(m)) != m->fixed_controller->port)) {
             RecompLauncherCDeviceTest ignored{};
@@ -17448,10 +19859,16 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         }
         if (launch_commit.job.pending() && (launch_commit.close_requested || p->should_quit))
             launch_commit.job.request_cancel();
-        if (launch_commit.job.pending()) draw_launch_commit_progress(*th);
+        if (save_import.job.pending())
+            draw_provider_job_progress(*th, "Native save##save_import",
+                save_import.importing ? "Importing your save..." : "Checking your save...",
+                save_import.job, save_import.close_requested || p->should_quit);
+        else if (launch_commit.job.pending())
+            draw_provider_job_progress(*th, "Preparing game##launch_commit", "Preparing your game...",
+                launch_commit.job, launch_commit.close_requested || p->should_quit);
         else if (m->setup_preparing) draw_setup_wizard_modal(m, *th);
         else draw_ui(m, *th, p->logical_w, p->logical_h);
-        if (!launch_commit.job.pending()) card_manager_ui::draw(m);
+        if (!provider_job_pending()) card_manager_ui::draw(m);
         ImGui::Render();
 
         /* Disc pickers, source/option edits and setup outputs have completed
@@ -17459,12 +19876,12 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
          * and provider revision here, never an unselected roster slot. A
          * prepared warm plan does not queue a job or flash a progress view.
          * Defer while an edit/popup/setup operation still owns the model. */
-        if (!launch_commit.job.pending() && m->action == LNG_ACTION_NONE &&
+        if (!provider_job_pending() && !m->save_import_request && m->action == LNG_ACTION_NONE &&
             !p->should_quit && m->rom_present && !m->setup_preparing &&
             m->view != LNG_VIEW_NETPLAY && m->view != LNG_VIEW_NETPLAY_MODE &&
             m->view != LNG_VIEW_NETPLAY_SIGNIN && m->view != LNG_VIEW_LOBBY &&
             !ImGui::IsAnyItemActive() &&
-            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            !ImGui::IsPopupOpen((const char*)nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
             const auto request = launch_commit.prepare_if_changed(
                 m->mods, m->in_session, launcher_model_effective_rom_path(m));
             if (request == LauncherModPreparation::Request::Failed) {
@@ -17487,8 +19904,10 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         glClearColor(bg.r, bg.g, bg.b, bg.a);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        if(s_host_frame) s_host_frame(s_host_frame_context,m,p,1);
-        if (launch_commit.job.pending()) {
+        if(s_host_frame && !save_import.job.pending()) s_host_frame(s_host_frame_context,m,p,1);
+        if (save_import.job.pending() || m->save_import_request) {
+            if (launcher_debug_step_pending(p)) save_import.close_requested = true;
+        } else if (launch_commit.job.pending()) {
             if (launcher_debug_step_pending(p)) launch_commit.close_requested = true;
         } else if (m->setup_preparing) {
             if (launcher_debug_step_pending(p)) p->should_quit = true;
@@ -17497,9 +19916,14 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         }
         // Native pickers can return during draw_ui; start only after its
         // remaining reads and debug commands have released the provider.
-        launcher_model_start_pending_mod_import(m);
+        if (m->save_import_request && !provider_job_pending() && !m->setup_preparing) {
+            save_import.queue(m);
+            if (p->should_quit || m->action == LNG_ACTION_QUIT) save_import.close_requested = true;
+            save_import.job.start();
+        }
+        if (!provider_job_pending()) launcher_model_start_pending_mod_import(m);
         launcher_platform_present(p);
-        if (!launch_commit.job.pending()) card_manager_ui::process_picker();
+        if (!provider_job_pending()) card_manager_ui::process_picker();
         if (card_manager_ui::exit_ready) p->should_quit = true;
         if (!first_present_marked) {
             launcher_boot_timing_mark("rui:first_swap");
@@ -17513,6 +19937,12 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_boot_timing_mark("rui:input_closed");
     g_artwork.clear();
     launcher_texture_free(&g_boxart);
+    launcher_texture_free(&g_source_boxart);
+    g_source_boxart_path.clear();
+    launcher_texture_free(&g_handheld);
+    for (auto& tex : g_cartridge_front) launcher_texture_free(&tex);
+    for (auto& path : g_cartridge_path) path.clear();
+    for (auto& tex : g_type_art) launcher_texture_free(&tex);
     launcher_texture_free(&g_fixed_controller);
     launcher_texture_free(&g_pad);
     launcher_texture_free(&g_pad_analog);
@@ -17547,6 +19977,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     // Persist selected gamepads (defaults if never remapped) so PLAY remembers
     // the pad in input.ini / settings even without an explicit Save click.
     if (m->setup_preparing) m->action = LNG_ACTION_NONE;
+    if (m->action == LNG_ACTION_LAUNCH) launcher_debug_note_launch();
     if (m->action == LNG_ACTION_LAUNCH || m->action == LNG_ACTION_RELAUNCH)
         launcher_binds_prepare_psx_launch(m, g_pads, g_pad_count);
     return m->action;

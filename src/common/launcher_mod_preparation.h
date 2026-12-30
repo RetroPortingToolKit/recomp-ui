@@ -15,7 +15,8 @@ public:
     LauncherModCommitJob job;
 
     static bool supports(const RecompLauncherCModProvider* provider, bool in_session) {
-        return !in_session && provider && provider->commit_worker_safe &&
+        return !in_session && provider &&
+               (provider->prepare_with_progress || provider->commit_worker_safe) &&
                provider->commit && provider->try_commit && provider->preparation_revision;
     }
 
@@ -43,6 +44,20 @@ public:
         error_[0] = '\0';
         callback_failed_ = false; // Explicit PLAY may retry a failed callback.
         if (!provider || !provider->commit) return Request::Ready;
+        /* Preparation-only providers keep settings and other UI-owned commit
+         * side effects on this thread, even if legacy worker opt-in is set.
+         * PLAY can use the cheap ticket without a warm revision callback. */
+        if (!in_session && provider->prepare_with_progress) {
+            if (provider->try_commit) {
+                if (provider->preparation_revision) {
+                    unsigned long long revision = 0;
+                    if (!read_revision(provider, revision)) return Request::Failed;
+                    if (!observe(provider, image ? image : "", revision)) return Request::Failed;
+                }
+                return request(provider, image ? image : "", true);
+            }
+            return queue(provider, image, true);
+        }
         if (supports(provider, in_session)) {
             unsigned long long revision = 0;
             if (!read_revision(provider, revision)) return Request::Failed;
@@ -67,6 +82,16 @@ public:
             return Completion::Failed;
         }
         if (!job.result()) return Completion::Failed;
+        /* finish() has joined the worker. Recheck the captured media ticket
+         * before touching settings: a source may have changed during handoff.
+         * UI/controller persistence cannot overlap the subsequent commit. */
+        if (launch_ && preparation_only_) {
+            if (final_try_commit_ &&
+                !media_ready_on_ui(final_try_commit_, final_error_, final_ctx_, final_image_.c_str()))
+                return Completion::Failed;
+            if (!commit_on_ui(final_commit_, final_error_, final_ctx_, final_image_.c_str()))
+                return Completion::Failed;
+        }
         return launch_ ? Completion::Launch : Completion::Prepared;
     }
     const char* error() const { return error_[0] ? error_.data() : job.error(); }
@@ -97,7 +122,13 @@ private:
         error_[0] = '\0';
         try {
             const int ready = provider->try_commit(provider->ctx, image);
-            if (ready == 1) return Request::Ready;
+            if (ready == 1) {
+                if (launch && provider->prepare_with_progress)
+                    return commit_on_ui(provider->commit, provider->last_error,
+                                        provider->ctx, image)
+                        ? Request::Ready : Request::Failed;
+                return Request::Ready;
+            }
             if (ready != 0) {
                 copy_error(provider->last_error ? provider->last_error(provider->ctx) : nullptr);
                 return Request::Failed;
@@ -113,10 +144,45 @@ private:
     }
     Request queue(const RecompLauncherCModProvider* provider, const char* image,
                   bool launch) {
+        preparation_only_ = provider->prepare_with_progress != nullptr;
+        if (preparation_only_) {
+            try { final_image_ = image ? image : ""; }
+            catch (const std::exception& e) {
+                copy_error(e.what()); return Request::Failed;
+            }
+            final_commit_ = provider->commit;
+            final_try_commit_ = provider->try_commit;
+            final_error_ = provider->last_error;
+            final_ctx_ = provider->ctx;
+        }
         launch_ = launch;
         return job.queue(provider->commit, provider->last_error, provider->ctx, image,
-                         provider->commit_with_progress)
+                         preparation_only_ ? provider->prepare_with_progress
+                                           : provider->commit_with_progress)
             ? Request::Queued : Request::Failed;
+    }
+    bool commit_on_ui(LauncherModCommitJob::Commit commit,
+                      LauncherModCommitJob::LastError last_error,
+                      void* ctx, const char* image) {
+        try {
+            if (commit(ctx, image ? image : "")) return true;
+            copy_error(last_error ? last_error(ctx) : nullptr);
+        } catch (const std::exception& e) { copy_error(e.what()); }
+          catch (...) { copy_error("The mod commit callback raised an exception."); }
+        return false;
+    }
+    bool media_ready_on_ui(int (*try_commit)(void*, const char*),
+                           LauncherModCommitJob::LastError last_error,
+                           void* ctx, const char* image) {
+        try {
+            const int ready = try_commit(ctx, image);
+            if (ready == 1) return true;
+            if (ready == 0)
+                copy_error("Selected media changed. Choose Play to prepare it again.");
+            else copy_error(last_error ? last_error(ctx) : nullptr);
+        } catch (const std::exception& e) { copy_error(e.what()); }
+          catch (...) { copy_error("The mod preparation callback raised an exception."); }
+        return false;
     }
     void copy_error(const char* text) {
         std::snprintf(error_.data(), error_.size(), "%s",
@@ -126,6 +192,12 @@ private:
     std::string image_;
     unsigned long long revision_ = 0;
     bool observed_ = false, launch_ = false, callback_failed_ = false;
+    bool preparation_only_ = false;
+    LauncherModCommitJob::Commit final_commit_ = nullptr;
+    int (*final_try_commit_)(void*, const char*) = nullptr;
+    LauncherModCommitJob::LastError final_error_ = nullptr;
+    void* final_ctx_ = nullptr;
+    std::string final_image_;
     std::array<char, 1024> error_{};
 };
 

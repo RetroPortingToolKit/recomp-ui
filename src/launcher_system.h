@@ -30,6 +30,7 @@
 #include "consoles/snes/snes_profile.h"
 #include "consoles/psx/psx_profile.h"
 #include "consoles/ps2/ps2_profile.h"
+#include "consoles/ps3/ps3_profile.h"
 #include "consoles/psp/psp_profile.h"
 #include "consoles/psvita/psvita_profile.h"
 #include "consoles/gba/gba_profile.h"
@@ -38,10 +39,19 @@
 #include "consoles/genesis/genesis_profile.h"
 #include "consoles/gb/gb_profile.h"
 #include "consoles/nds/nds_profile.h"
+#include "consoles/gamecube/gamecube_profile.h"
+#include "consoles/wii/wii_profile.h"
+#include "consoles/wiiu/wiiu_profile.h"
+#include "consoles/switch/switch_profile.h"
 #include "consoles/3ds/3ds_profile.h"
+#include "consoles/dreamcast/dreamcast_profile.h"
+#include "consoles/xbox/xbox_profile.h"
+#include "consoles/xbox360/xbox360_profile.h"
 #include "consoles/vb/vb_profile.h"
 #include "consoles/cdi/cdi_profile.h"
 #include "consoles/3do/3do_profile.h"
+#include "consoles/smsgg/smsgg_profile.h"
+#include "consoles/saturn/saturn_profile.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,9 +74,34 @@ extern "C" {
         kPanelsDashboardCommon, kPanelsSettingsStub, kPanelsControllerCommon,      \
     }
 
-LNG_STUB_PROFILE(smsgg,  "MASTER SYSTEM",      "ROM");
 
 #undef LNG_STUB_PROFILE
+
+// Sega CD keeps the Genesis theme, input bridge, saves and video controls.
+// Only its image verification differs. Model/profile selection runs on the
+// window's UI thread; each translation unit retains its initialized view.
+static inline const SystemProfile* launcher_system_segacd_profile(void) {
+    static SystemProfile profile;
+    static const char* const settings[] = { "system", "video", "audio", NULL };
+    if (!profile.id) {
+        profile = kSystemProfileGenesis;
+        profile.platform = "SEGA CD";
+        profile.rom_noun = "Disc";
+        profile.verify.mode = 1;
+        profile.verify.image_hash_only = 1;
+        // The named BIOS picker lives in Settings > System. The card's
+        // availability hides it for the BIOS-only title, which needs no donor.
+        profile.panels_settings = settings;
+    }
+    return &profile;
+}
+
+// Consoles whose Input list names each connected controller as a device of its
+// own, by its physical identity, and whose hosts keep the bindings.
+static inline int launcher_console_selects_devices(const char* id) {
+    return launcher_console_is_wii(id) || launcher_console_is_gamecube(id) || launcher_console_is_wiiu(id) ||
+           launcher_console_is_switch(id);
+}
 
 // Resolve a SystemProfile by its short id ("psx", "snes", ...) — same names
 // launcher_profile_apply() accepts. Returns NULL if unknown.
@@ -74,7 +109,10 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (!name || !name[0]) return NULL;
     if (launcher_console_is_psvita(name)) return &kSystemProfileVita;
     if (launcher_console_is_psp(name)) return &kSystemProfilePsp;
+    if (launcher_console_is_saturn(name)) return &kSystemProfileSaturn;
     if (launcher_console_is_ps2(name)) return &kSystemProfilePs2;
+    if (launcher_console_is_ps3(name)) return &kSystemProfilePs3;
+    if (lps_streq_ci(name, "dreamcast-bios")) return &kSystemProfileDreamcastBios;
     if (launcher_console_is_psx(name))  return &kSystemProfilePsx;
     if (launcher_console_is_snes(name)) return &kSystemProfileSnes;
     if (launcher_console_is_gba(name))  return &kSystemProfileGba;
@@ -84,9 +122,16 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
     if (launcher_console_is_gbc(name))  return &kSystemProfileGbc;
     if (launcher_console_is_gb(name))   return &kSystemProfileGb;
     if (launcher_console_is_nds(name))  return &kSystemProfileNds;
+    if (launcher_console_is_gamecube(name)) return &kSystemProfileGameCube;
+    if (launcher_console_is_wii(name)) return &kSystemProfileWii;
+    if (launcher_console_is_wiiu(name)) return &kSystemProfileWiiU;
+    if (launcher_console_is_switch(name)) return &kSystemProfileSwitch;
     if (launcher_console_is_3ds(name))  return &kSystemProfile3ds;
     if (launcher_console_is_cdi(name))  return &kSystemProfileCdi;
     if (launcher_console_is_3do(name))  return &kSystemProfile3do;
+    if (launcher_console_is_dreamcast(name)) return &kSystemProfileDreamcast;
+    if (launcher_console_is_xbox(name)) return &kSystemProfileXbox;
+    if (launcher_console_is_xbox360(name)) return &kSystemProfileXbox360;
     if (lps_streq_ci(name, "smsgg") || lps_streq_ci(name, "sms") || lps_streq_ci(name, "gg"))
         return &kSystemProfile_smsgg;
     if (lps_streq_ci(name, "vb") || lps_streq_ci(name, "virtualboy")) return &kSystemProfile_vb;
@@ -102,10 +147,13 @@ static inline const SystemProfile* launcher_system_by_id(const char* name) {
 // or the legacy/SNES-shaped minimal surface).
 static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGameInfo* gi) {
     if (gi && gi->platform && gi->platform[0]) {
+        if (launcher_console_is_saturn(gi->platform)) return &kSystemProfileSaturn;
         if (lps_streq_ci(gi->platform, "PHILIPS CD-I")) return &kSystemProfileCdi;
         if (lps_streq_ci(gi->platform, "PLAYSTATION VITA")) return &kSystemProfileVita;
         if (lps_streq_ci(gi->platform, "PSP")) return &kSystemProfilePsp;
         if (lps_streq_ci(gi->platform, "PLAYSTATION 2")) return &kSystemProfilePs2;
+        if (launcher_console_is_ps3(gi->platform)) return &kSystemProfilePs3;
+        if (lps_streq_ci(gi->platform, "DREAMCAST BIOS")) return &kSystemProfileDreamcastBios;
         if (lps_streq_ci(gi->platform, "PLAYSTATION"))       return &kSystemProfilePsx;
         if (lps_streq_ci(gi->platform, "SUPER NINTENDO"))    return &kSystemProfileSnes;
         if (lps_streq_ci(gi->platform, "NINTENDO 64"))       return &kSystemProfileN64;
@@ -115,6 +163,7 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform, "GENESIS"))           return &kSystemProfileGenesis;
         // A 32X cartridge uses the same Genesis controllers and SRAM.
         if (lps_streq_ci(gi->platform, "SEGA 32X"))          return &kSystemProfileGenesis;
+        if (lps_streq_ci(gi->platform, "SEGA CD"))           return launcher_system_segacd_profile();
         if (lps_streq_ci(gi->platform, "GAME BOY ADVANCE"))  return &kSystemProfileGba;
         // Both the built-out label and the old stub's "NINTENDO" resolve to
         // the NES row, so hosts built against the stub-era string keep working.
@@ -128,9 +177,17 @@ static inline const SystemProfile* launcher_system_infer(const RecompLauncherCGa
         if (lps_streq_ci(gi->platform, "GAME BOY COLOR"))    return &kSystemProfileGbc;
         if (lps_streq_ci(gi->platform, "GAME BOY"))          return &kSystemProfileGb;
         if (lps_streq_ci(gi->platform, "NINTENDO DS"))       return &kSystemProfileNds;
+        if (lps_streq_ci(gi->platform,"NINTENDO GAMECUBE")) return &kSystemProfileGameCube;
+        if (lps_streq_ci(gi->platform,"NINTENDO WII")) return &kSystemProfileWii;
+        if (lps_streq_ci(gi->platform,"NINTENDO WII U")) return &kSystemProfileWiiU;
+        if (lps_streq_ci(gi->platform, "NINTENDO SWITCH"))   return &kSystemProfileSwitch;
         if (lps_streq_ci(gi->platform, "NINTENDO 3DS"))      return &kSystemProfile3ds;
         if (lps_streq_ci(gi->platform, "3DO"))               return &kSystemProfile3do;
-        if (lps_streq_ci(gi->platform, "MASTER SYSTEM"))     return &kSystemProfile_smsgg;
+        if (lps_streq_ci(gi->platform, "MASTER SYSTEM") ||
+            lps_streq_ci(gi->platform, "GAME GEAR"))         return &kSystemProfile_smsgg;
+        if (lps_streq_ci(gi->platform, "SEGA DREAMCAST"))    return &kSystemProfileDreamcast;
+        if (launcher_console_is_xbox(gi->platform)) return &kSystemProfileXbox;
+        if (launcher_console_is_xbox360(gi->platform)) return &kSystemProfileXbox360;
         if (lps_streq_ci(gi->platform, "VIRTUAL BOY"))       return &kSystemProfile_vb;
     }
     if (gi && (gi->pad_mode_supported || gi->has_window_size || gi->has_renderer ||

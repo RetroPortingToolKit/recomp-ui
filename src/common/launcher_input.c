@@ -2,9 +2,39 @@
 
 #include "launcher_input.h"
 #include "launcher_platform.h"   // pulls the right SDL header for this build
+#include "sha256.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+
+/* Racing wheels are raw joysticks to SDL until something maps them. The host's
+ * recomp-input-core owns that policy; hosts without it (or with an older pin)
+ * keep listing standard gamepads only. */
+#if defined(RUI_HAVE_INPUT_CORE) && defined(__has_include)
+#if __has_include("recomp_input_sdl_wheel.h")
+#include "recomp_input_sdl_wheel.h"
+#define RUI_WHEELS 1
+#endif
+#endif
+
+void launcher_input_identity(char out[65],const char* guid,const char* path,const char* serial) {
+    out[0]=0;
+    /* SDL can expose a transient slot (e.g. XInput#0 or event13) as a path.
+     * Persist only a physical OS path, otherwise require a device serial. */
+    const int physical=path && (!strncmp(path,"\\\\?\\",4) ||
+        !strncmp(path,"\\\\.\\",4) || !strncmp(path,"/dev/input/by-id/",17) ||
+        !strncmp(path,"/sys/devices/",13));
+    const char* value=physical?path:serial;
+    if(!value || !*value || !guid)return;
+    const size_t g=strlen(guid),n=strlen(value);
+    if(g>40 || n>32768)return;
+    unsigned char* text=malloc(g+n+2);if(!text)return;
+    memcpy(text,guid,g);text[g]=0;text[g+1]=physical?'p':'s';memcpy(text+g+2,value,n);
+    unsigned char hash[32];recompui_sha256_compute(text,g+n+2,hash);free(text);
+    static const char hex[]="0123456789abcdef";
+    for(int i=0;i<32;++i){out[2*i]=hex[hash[i]>>4];out[2*i+1]=hex[hash[i]&15];}out[64]=0;
+}
 
 typedef struct {
     uint32_t id;
@@ -14,6 +44,11 @@ typedef struct {
     SDL_GameController* handle;
 #endif
     int has_gyro;
+    char identity[65];
+    int is_wheel;
+#if defined(RUI_WHEELS)
+    ri_pedal_gate gate;
+#endif
 } OpenPad;
 
 static OpenPad s_open[LNG_MAX_PADS];
@@ -22,6 +57,34 @@ static OpenPad* find_open(uint32_t id) {
     for (int i = 0; i < LNG_MAX_PADS; ++i)
         if (s_open[i].handle && s_open[i].id == id) return &s_open[i];
     return NULL;
+}
+
+const char* launcher_input_wheel_advice(void) {
+#if defined(RUI_WHEELS)
+    return ri_sdl_wheel_advice();
+#else
+    return NULL;
+#endif
+}
+
+static void detect_wheel(OpenPad* pad) {
+#if defined(RUI_WHEELS)
+    pad->is_wheel = ri_sdl_controller_is_wheel(pad->handle);
+#else
+    pad->is_wheel = 0;
+#endif
+}
+
+/* An untouched wheel pedal reads as half pressed; see ri_pedal_value(). */
+static int pad_axis(OpenPad* pad, int axis) {
+#if defined(RUI_WHEELS)
+    return ri_sdl_controller_axis(pad->handle, axis,
+                                  pad->is_wheel ? &pad->gate : NULL);
+#elif defined(LNG_SDL3)
+    return SDL_GetGamepadAxis(pad->handle, (SDL_GamepadAxis)axis);
+#else
+    return SDL_GameControllerGetAxis(pad->handle, (SDL_GameControllerAxis)axis);
+#endif
 }
 
 static OpenPad* free_open_slot(void) {
@@ -69,6 +132,41 @@ static void close_open(OpenPad* pad) {
     memset(pad, 0, sizeof(*pad));
 }
 
+int launcher_input_unmapped(LauncherPad* out, int max) {
+    int n = 0;
+    if (!out || max <= 0) return 0;
+#if defined(RUI_WHEELS)
+    /* A wheel has its own advice. */
+    if (ri_sdl_wheel_advice()) return 0;
+#endif
+#if defined(LNG_SDL3)
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+    for (int i = 0; ids && i < count && n < max; ++i) {
+        if (SDL_IsGamepad(ids[i])) continue;
+        const char* name = SDL_GetJoystickNameForID(ids[i]);
+        memset(&out[n], 0, sizeof out[n]);
+        out[n].id = (uint32_t)ids[i];
+        SDL_GUIDToString(SDL_GetJoystickGUIDForID(ids[i]), out[n].guid, (int)sizeof out[n].guid);
+        snprintf(out[n].name, sizeof out[n].name, "%s", name && *name ? name : "Unknown controller");
+        ++n;
+    }
+    SDL_free(ids);
+#else
+    const int count = SDL_NumJoysticks();
+    for (int i = 0; i < count && n < max; ++i) {
+        if (SDL_IsGameController(i)) continue;
+        const char* name = SDL_JoystickNameForIndex(i);
+        memset(&out[n], 0, sizeof out[n]);
+        out[n].id = (uint32_t)SDL_JoystickGetDeviceInstanceID(i);
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), out[n].guid, (int)sizeof out[n].guid);
+        snprintf(out[n].name, sizeof out[n].name, "%s", name && *name ? name : "Unknown controller");
+        ++n;
+    }
+#endif
+    return n;
+}
+
 void launcher_input_shutdown(void) {
     for (int i = 0; i < LNG_MAX_PADS; ++i) close_open(&s_open[i]);
 }
@@ -84,7 +182,7 @@ int launcher_input_gamepad_at_rest(uint32_t id) {
             return 0;
     }
     for (int a = 0; a < (int)SDL_GAMEPAD_AXIS_COUNT; ++a) {
-        const int v = (int)SDL_GetGamepadAxis(pad->handle, (SDL_GamepadAxis)a);
+        const int v = pad_axis(pad, a);
         if (v <= -kRest || v >= kRest) return 0;
     }
 #else
@@ -94,8 +192,7 @@ int launcher_input_gamepad_at_rest(uint32_t id) {
             return 0;
     }
     for (int a = 0; a < (int)SDL_CONTROLLER_AXIS_MAX; ++a) {
-        const int v = (int)SDL_GameControllerGetAxis(
-            pad->handle, (SDL_GameControllerAxis)a);
+        const int v = pad_axis(pad, a);
         if (v <= -kRest || v >= kRest) return 0;
     }
 #endif
@@ -128,6 +225,9 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
     if (!out || max <= 0) return 0;
     if (max > LNG_MAX_PADS) max = LNG_MAX_PADS;
     memset(out, 0, (size_t)max * sizeof(*out));
+#if defined(RUI_WHEELS)
+    (void)ri_sdl_map_wheels();
+#endif
 
 #if defined(LNG_SDL3)
     int count = 0;
@@ -148,6 +248,9 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
                 if (opened) {
                     opened->handle = SDL_OpenGamepad(ids[i]);
                     opened->id = out[n].id;
+                    if(opened->handle)launcher_input_identity(opened->identity,out[n].guid,
+                        SDL_GetGamepadPath(opened->handle),SDL_GetGamepadSerial(opened->handle));
+                    detect_wheel(opened);
                     log_opened_pad(&out[n], opened);
                     if (enable_gyro && opened->handle &&
                         SDL_GamepadHasSensor(opened->handle, SDL_SENSOR_GYRO) &&
@@ -177,6 +280,7 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
                     out[n].gyro_z = rate[2];
                 }
             }
+            if(opened){snprintf(out[n].identity,sizeof out[n].identity,"%s",opened->identity);out[n].is_wheel=opened->is_wheel;}
             ++n;
         }
         SDL_free(ids);
@@ -207,6 +311,17 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
             if (opened) {
                 opened->handle = SDL_GameControllerOpen(i);
                 opened->id = out[n].id;
+                if(opened->handle) {
+                    const char* path=NULL;const char* serial=NULL;
+#if SDL_VERSION_ATLEAST(2,24,0)
+                    path=SDL_GameControllerPath(opened->handle);
+#endif
+#if SDL_VERSION_ATLEAST(2,0,14)
+                    serial=SDL_GameControllerGetSerial(opened->handle);
+#endif
+                    launcher_input_identity(opened->identity,out[n].guid,path,serial);
+                }
+                detect_wheel(opened);
                 log_opened_pad(&out[n], opened);
 #if SDL_VERSION_ATLEAST(2, 0, 14)
                 if (enable_gyro && opened->handle &&
@@ -241,6 +356,7 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
             }
         }
 #endif
+        if(opened){snprintf(out[n].identity,sizeof out[n].identity,"%s",opened->identity);out[n].is_wheel=opened->is_wheel;}
         ++n;
     }
 #endif
