@@ -4537,14 +4537,19 @@ bool launcher_model_can_finish_setup(const LauncherModel* m) {
     return true;
 }
 
+bool launcher_model_disc_checked_on_play(const LauncherModel* m) {
+    return m && m->rom_identify_cb && m->rom_detail[0] && m->verify.verdict == 2;
+}
+
 bool launcher_model_can_open_mods(const LauncherModel* m) {
     if (!m || m->profile_handoff || m->setup_preparing) return false;
     if (m->profile && m->profile->verify.mode == 1)
-        /* A right disc whose .sbi file is missing is a warning, not a refusal:
-         * PLAY is open, so its mods are too. */
+        /* A right disc whose .sbi file is missing, or that the host checks on
+         * Play, is a warning, not a refusal: PLAY is open, so its mods are too. */
         return m->rom_present && m->rom_full[0] &&
                (m->verify.verdict == 1 ||
-                (m->verify.verdict == 2 && m->verify.sbi_status == RECOMP_SBI_MISSING));
+                (m->verify.verdict == 2 && m->verify.sbi_status == RECOMP_SBI_MISSING) ||
+                launcher_model_disc_checked_on_play(m));
     return true; /* Preserve non-disc hosts. */
 }
 

@@ -1792,6 +1792,8 @@ void launcher_model_refresh_tpak_files(LauncherModel* m);
 bool launcher_model_tpak_file_readable(const char* path);
 // Dashboard Mods entry requires a fully verified disc and no regional handoff.
 bool launcher_model_can_open_mods(const LauncherModel* m);
+// A file that the host accepts (rom_identify gave a reason, disc_verify verdict 2) but checks in full only on Play.
+bool launcher_model_disc_checked_on_play(const LauncherModel* m);
 
 // The PLAY press, in three frames. The launch work blocks the frame it runs
 // in: the window does not repaint until it returns. Run in the frame of the

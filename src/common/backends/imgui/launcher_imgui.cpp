@@ -2724,8 +2724,9 @@ void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
         if (m->profile && m->profile->verify.image_hash_only) {
             kv_row("Region", pending ? dash : (v.region[0] ? v.region : dash),
                    th, !pending, v.region[0] != '\0');
-            kv_row("Disc image", pending ? dash : (v.iso_ok ? "Matches" : "Mismatch"),
-                   th, !pending, v.iso_ok);
+            const bool later = !pending && launcher_model_disc_checked_on_play(m);
+            kv_row("Disc image", pending ? dash : later ? "Checked on Play" : (v.iso_ok ? "Matches" : "Mismatch"),
+                   th, !pending && !later, v.iso_ok);
         } else {
         // A tick only for a serial the build lists: a disc of another release
         // has a serial too, and a tick beside it told the player it was right.

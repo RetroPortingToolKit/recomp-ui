@@ -120,11 +120,13 @@ int main(void) {
 
     /* A host that identifies the file itself gives the reason, and says whether it stops the player. */
     m->rom_identify_cb = host_identify;
+    safe_copy(m->rom_full, sizeof(m->rom_full), "game.cso");
     safe_copy(m->rom_detail, sizeof(m->rom_detail), "Play uncompresses it once.");
     answer("", 0, "", 2, 0, "");
     run_verify(m);
     note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
     expect(!strcmp(note, "Play uncompresses it once.") && !wrong, "the host's word on an accepted file is no refusal");
+    expect(launcher_model_disc_checked_on_play(m) && launcher_model_can_open_mods(m), "a file that Play checks opens the mods");
     answer("", 0, "", 0, 0, "");
     run_verify(m);
     note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
