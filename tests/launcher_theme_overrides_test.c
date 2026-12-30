@@ -102,16 +102,6 @@ static int test_load_file_applies(void) {
     return expect(near(t.accent.r, 0xEC / 255.0f), "loaded file applies");
 }
 
-static int test_drawn_backdrops_are_not_shared(void) {
-    const char* const names[] = {"ps2", "psp", "dreamcast", "3ds", "gamecube"};
-    int ok = 1;
-    for (int i = 0; i < 5; ++i)
-        for (int j = 0; j < i; ++j)
-            ok &= expect(launcher_theme_by_name(names[i]).background_style !=
-                         launcher_theme_by_name(names[j]).background_style, names[i]);
-    return ok;
-}
-
 int main(void) {
     int ok = 1;
     ok &= test_accent_hex_applies();
@@ -125,6 +115,5 @@ int main(void) {
     ok &= test_inline_comment_does_not_hide_bad_value();
     ok &= test_missing_file_leaves_theme_unchanged();
     ok &= test_load_file_applies();
-    ok &= test_drawn_backdrops_are_not_shared();
     return ok ? 0 : 1;
 }

@@ -20,6 +20,6 @@ static inline LauncherTheme launcher_theme_3ds(void) {
     t.scanlines = 0;
     t.radius_sm = 6;
     t.radius_lg = 13;
-    t.background_style = 4;
+    t.background_style = LNG_BACKDROP_3DS_TILES;
     return t;
 }

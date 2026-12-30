@@ -17,6 +17,17 @@ extern "C" {
 
 typedef struct { float r, g, b, a; } LngColor;
 
+// What is drawn behind the launcher. One name for each: a theme takes one of
+// these, never a number.
+typedef enum {
+    LNG_BACKDROP_PLAIN = 0,
+    LNG_BACKDROP_PS2_TOWERS,
+    LNG_BACKDROP_PSP_WAVES,
+    LNG_BACKDROP_DREAMCAST_SPIRAL,
+    LNG_BACKDROP_3DS_TILES,
+    LNG_BACKDROP_GAMECUBE_GLASS
+} LauncherBackdrop;
+
 typedef struct {
     LngColor background;      // ink — the CRT ground
     LngColor background2;     // slightly lifted ground for the vignette center
@@ -45,7 +56,7 @@ typedef struct {
     float row_height;
     float font_body, font_title, font_small;
     float focus_ring_width;
-    int   background_style; // 0=plain,1=original procedural PS2 towers,2=PSP waves,3=Dreamcast spiral,4=3DS tiles,5=GameCube glass
+    int   background_style; // LauncherBackdrop
     int   scanlines;      // 1 = draw the CRT scanline overlay, 0 = flat (e.g. PSX)
 } LauncherTheme;
 
@@ -84,7 +95,7 @@ static inline LauncherTheme launcher_theme_default(void) {
     t.row_height = 44.0f;                      // large rows: Steam Deck friendly
     t.font_body  = 18.0f; t.font_title = 34.0f; t.font_small = 13.0f;
     t.focus_ring_width = 2.5f;
-    t.background_style=0;
+    t.background_style=LNG_BACKDROP_PLAIN;
     t.scanlines  = 1;                          // CRT look: scanlines ON
     return t;
 }
@@ -314,7 +325,7 @@ static inline LauncherTheme launcher_theme_ps2(void) {
  t.control=lng_rgba(.055f,.105f,.19f,1);t.control_hovered=lng_rgba(.08f,.16f,.29f,1);
  t.text=lng_rgba(.94f,.96f,1,1);t.text_muted=lng_rgba(.66f,.76f,.9f,1);
  t.accent=lng_rgba(.26f,.58f,1,1);t.accent_dim=lng_rgba(.12f,.32f,.7f,1);
- t.border=lng_rgba(.16f,.3f,.49f,.72f);t.scanlines=0;t.background_style=1;return t;
+ t.border=lng_rgba(.16f,.3f,.49f,.72f);t.scanlines=0;t.background_style=LNG_BACKDROP_PS2_TOWERS;return t;
 }
 
 // SPDX-License-Identifier: MIT
@@ -325,7 +336,7 @@ static inline LauncherTheme launcher_theme_psp(void){
     t.control=lng_rgba(.20f,.28f,.36f,.82f);t.control_hovered=lng_rgba(.27f,.37f,.46f,.95f);
     t.accent=lng_rgba(.72f,.90f,1,1);t.accent_dim=lng_rgba(.32f,.60f,.77f,1);
     t.accent_text=lng_rgba(.035f,.08f,.12f,1);t.accent2=t.accent;t.focus_ring=lng_rgba(.65f,.92f,1,1);
-    t.border=lng_rgba(.65f,.82f,.95f,.28f);t.scanlines=0;t.radius_lg=16;t.background_style=2;return t;
+    t.border=lng_rgba(.65f,.82f,.95f,.28f);t.scanlines=0;t.radius_lg=16;t.background_style=LNG_BACKDROP_PSP_WAVES;return t;
 }
 
 // Virtual Boy: red LED light on black, neutral controller-shell chrome.
@@ -388,7 +399,7 @@ static inline LauncherTheme launcher_theme_dreamcast(void) {
     t.text_muted      = lng_rgba(.680f, .720f, .785f, 1);
     t.focus_ring      = lng_rgba(.500f, .800f, 1.0f, 1);
     t.scanlines = 0;
-    t.background_style = 3;   // quiet animated spiral behind the cards
+    t.background_style = LNG_BACKDROP_DREAMCAST_SPIRAL;   // quiet animated spiral behind the cards
     t.radius_lg = 16;
     return t;
 }
