@@ -36,6 +36,9 @@ assert_console_asset_names(
     ps2
     "pad_ps2.png")
 assert_console_asset_names(
+    psp
+    "PSP-PAD-NOTICE.txt;pad_psp.png")
+assert_console_asset_names(
     n64
     "brand_n64.tga;cart_blue.tga;cart_empty.tga;cart_green.tga;cart_green.LICENSE.txt;cart_red.tga;cart_yellow.tga;pad_n64.tga")
 assert_console_asset_names(
