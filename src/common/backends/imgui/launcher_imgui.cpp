@@ -1829,7 +1829,7 @@ void draw_crt_background(ImVec2 origin, ImVec2 size) {
         handheld3ds::background(bg,origin,size,ImGui::GetTime(),imcol(th.background),imcol(th.background2));
         return;
     }
-    if (th.background_style == 2) {
+    if (th.background_style == 5) {
         draw_gamecube_background(bg,origin,size,ImGui::GetTime());
         return;
     }

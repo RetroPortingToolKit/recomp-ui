@@ -45,7 +45,7 @@ typedef struct {
     float row_height;
     float font_body, font_title, font_small;
     float focus_ring_width;
-    int   background_style; // 0=plain,1=original procedural PS2 towers,2=PSP waves,3=Dreamcast spiral,4=3DS tiles
+    int   background_style; // 0=plain,1=original procedural PS2 towers,2=PSP waves,3=Dreamcast spiral,4=3DS tiles,5=GameCube glass
     int   scanlines;      // 1 = draw the CRT scanline overlay, 0 = flat (e.g. PSX)
 } LauncherTheme;
 

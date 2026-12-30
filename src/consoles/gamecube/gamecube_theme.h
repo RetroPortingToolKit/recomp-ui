@@ -17,6 +17,6 @@ static inline LauncherTheme launcher_theme_gamecube(void) {
     t.focus_ring = t.accent;
     t.border = lng_rgba(.56f, .46f, .78f, .31f);
     t.scanlines = 0;
-    t.background_style = 2;
+    t.background_style = 5;
     return t;
 }
