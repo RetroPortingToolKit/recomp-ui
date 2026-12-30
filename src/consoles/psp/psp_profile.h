@@ -12,7 +12,7 @@ static const char* const kPspDashboard[]={"game","controller",NULL};
 static const char* const kPspSettings[]={"system","audio",NULL};
 static const char* const kPspController[]={"controller_config",NULL};
 static const SystemProfile kSystemProfilePsp={
-    "psp","PSP","psp","Game / VSH",{kPspButtons,12,"",NULL,NULL,1,0},
+    "psp","PSP","psp","Game / VSH",{kPspButtons,12,"pad_psp.png",NULL,NULL,1,0},
     {SAVE_NONE,0,NULL}, {0}, {1,NULL,1}, 0,
     kPspDashboard,kPspSettings,kPspController,NULL,0,
     {kPspFiles,2,"PSP ISO / VSH module"},NULL,1,"",NULL,

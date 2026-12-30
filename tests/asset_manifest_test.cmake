@@ -37,6 +37,9 @@ assert_console_asset_names(
     "pad_ps2.png")
 assert_console_asset_names(ps3 "")  # Common UI only.
 assert_console_asset_names(
+    psp
+    "PSP-PAD-NOTICE.txt;pad_psp.png")
+assert_console_asset_names(
     n64
     "brand_n64.tga;cart_blue.tga;cart_empty.tga;cart_green.tga;cart_green.LICENSE.txt;cart_red.tga;cart_yellow.tga;pad_n64.tga")
 assert_console_asset_names(
@@ -50,10 +53,10 @@ assert_console_asset_names(
     "brand_nds.tga;pad_nds.tga")
 assert_console_asset_names(vb "brand_vb.tga;pad_vb.tga")
 assert_console_asset_names(VB "brand_vb.tga;pad_vb.tga")
-assert_console_asset_names(3ds "")
+assert_console_asset_names(3ds "brand_3ds.png;pad_3ds.png")
 assert_console_asset_names(smsgg "")
 assert_console_asset_names(saturn "pad_saturn.jpg")
-assert_console_asset_names(3DS "")
+assert_console_asset_names(3DS "brand_3ds.png;pad_3ds.png")
 assert_console_asset_names(dreamcast "")
 assert_console_asset_names(wii "")
 assert_console_asset_names(switch "SWITCH-PAD-NOTICE.txt;pad_switch.png")
@@ -67,9 +70,9 @@ endif()
 
 _recomp_ui_resolve_console_assets(_all_assets all)
 list(LENGTH _all_assets _all_count)
-if(NOT _all_count EQUAL 36)
+if(NOT _all_count EQUAL 40)
     message(FATAL_ERROR
-        "The explicit all-console manifest should contain 36 assets, got ${_all_count}")
+        "The explicit all-console manifest should contain 40 assets, got ${_all_count}")
 endif()
 
 # Optional assets are declared but NOT required to exist — that is the whole

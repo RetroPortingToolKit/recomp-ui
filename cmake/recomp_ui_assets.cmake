@@ -84,7 +84,9 @@ set(_RUI_CONSOLE_ASSETS_3ds
     "${RUI_ASSETS}/consoles/3ds/img/pad_3ds.png"
     "${RUI_ASSETS}/consoles/3ds/img/brand_3ds.png")
 set(_RUI_CONSOLE_ASSETS_smsgg "")
-set(_RUI_CONSOLE_ASSETS_psp)
+set(_RUI_CONSOLE_ASSETS_psp
+    "${RUI_ASSETS}/consoles/psp/img/pad_psp.png"
+    "${RUI_ASSETS}/consoles/psp/img/PSP-PAD-NOTICE.txt")
 set(_RUI_CONSOLE_OPTIONAL_ASSETS_psp
     "${RUI_ASSETS}/consoles/psp/img/boxart.jpg"
     "${RUI_ASSETS}/consoles/psp/img/BOXART-NOTICE.md")
