@@ -3588,11 +3588,19 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
             if (m->dlc_status[0])
                 reserve += ImGui::CalcTextSize(m->dlc_status, nullptr, false, availw).y;
         }
-        if (m->saves_supported) reserve += px(96.0f);    // compact SAVES row below Change ROM
+        // The checklist of a console that verifies the whole image has two rows
+        // where the space above is for five. The save row, what it said and the
+        // host's note stand in that space first; the art yields what is missing.
+        const bool short_checklist = disc_verdict && m->profile->verify.image_hash_only;
+        float below = 0;
+        if (m->saves_supported) below += px(short_checklist ? 80.0f : 96.0f);   // compact SAVES row below Change ROM
         // What the last import or clear said: a refusal can be a long sentence.
         if (const char* said = launcher_model_save_status(m); said[0])
-            reserve += ImGui::CalcTextSize(said, nullptr, false, availw).y
-                       + ImGui::GetStyle().ItemSpacing.y;
+            below += ImGui::CalcTextSize(said, nullptr, false, availw).y
+                     + ImGui::GetStyle().ItemSpacing.y;
+        if (short_checklist && m->rom_detail[0])
+            below += ImGui::CalcTextSize(m->rom_detail, nullptr, false, availw).y + px(22.0f);
+        reserve += short_checklist ? std::max(0.0f, below - px(136.0f)) : below;
         if (m->password_save_path || m->password_sram_path)
             reserve += px(96.0f);                      // password-save row (same footprint)
         if (m->bios_name && launcher_model_bios_missing(m)) reserve += px(110.0f);  // "required" notice
