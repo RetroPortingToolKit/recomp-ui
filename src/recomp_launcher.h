@@ -3506,6 +3506,19 @@ enum {
 };
 int recomp_launcher_parse_cli_args(int* argc, char** argv);
 int recomp_launcher_cli_should_skip(int mode, int saved_skip_launcher);
+/* Start straight into one online room: RECOMP_JOIN_LOBBY=<lobby_id> in the
+ * environment, the id being the one the lobby server lists. The launcher opens
+ * Online Netplay and presses that row's Join once, so sign-in, the room's
+ * password, version and mod checks are the ones a player always gets. A saved
+ * "skip launcher" does not apply to such a start. Anything that is not a
+ * server lobby id (letters, digits and '-', below 64) is ignored, which
+ * leaves LAN rooms and addresses out.
+ * Returns the id still to be joined, or "" when there is none. It is asked for
+ * once per process: after recomp_launcher_join_lobby_done() a launcher shown
+ * again, after a match, does not go back to that room. */
+#define RECOMP_LAUNCHER_HAS_JOIN_LOBBY 1
+const char* recomp_launcher_join_lobby(void);
+void recomp_launcher_join_lobby_done(void);
 /* Let SDL read controller layouts from gamecontrollerdb.txt beside the program
  * (or beside the AppImage). The launcher calls this before it starts SDL; a
  * host that can skip the launcher calls it before its own SDL_Init. Returns

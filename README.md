@@ -62,6 +62,13 @@ The host retains its normal required-media checks and direct-boot mod setup.
 These switches require host adoption; linking recomp-ui alone does not parse
 an executable's arguments.
 
+`RECOMP_JOIN_LOBBY=<lobby_id>` in the environment starts a game straight into
+one online room: the launcher opens Online Netplay and presses Join on that
+room once, with the usual sign-in, password, version and mod checks. It needs
+no host code, except that a host which decides on its own to skip the launcher
+must ask `recomp_launcher_cli_should_skip` or
+`recomp_launcher_join_lobby()[0]` first. LAN rooms and addresses are ignored.
+
 The version setter copies up to 127 bytes and displays the supplied game
 version below the launcher title/platform. NULL clears it; existing hosts that
 do not supply a version keep their current presentation. This metadata is

@@ -13,6 +13,29 @@ static int set_package(void* p,const char*,const char*,const char* value) {
 static int set_feature(void* p,const char*,const char*,const char*,const char* value) {
     auto& s=*static_cast<Store*>(p);++s.feature_calls;if(s.reject)return 0;s.value=value;persist(s);return 1;
 }
+static void set_env(const char* name,const char* value) {
+#ifdef _WIN32
+    _putenv_s(name,value);
+#else
+    setenv(name,value,1);
+#endif
+}
+static void join_lobby() {
+    assert(!recomp_launcher_join_lobby()[0]);
+    for(const char* bad:{"","lan:192.0.2.1:7777","a b","../x",
+            "0123456789012345678901234567890123456789012345678901234567890123"}) {
+        set_env("RECOMP_JOIN_LOBBY",bad);
+        assert(!recomp_launcher_join_lobby()[0]);
+    }
+    set_env("RECOMP_JOIN_LOBBY","6f9619ff-8b86-4d01-b42d-00cf4fc964ff");
+    assert(!strcmp(recomp_launcher_join_lobby(),"6f9619ff-8b86-4d01-b42d-00cf4fc964ff"));
+    /* A saved "skip launcher" gives way; the player's own switch does not. */
+    assert(!recomp_launcher_cli_should_skip(RECOMP_LAUNCHER_CLI_DEFAULT,1));
+    assert(recomp_launcher_cli_should_skip(RECOMP_LAUNCHER_CLI_SKIP,0));
+    recomp_launcher_join_lobby_done();
+    assert(!recomp_launcher_join_lobby()[0]);
+    assert(recomp_launcher_cli_should_skip(RECOMP_LAUNCHER_CLI_DEFAULT,1));
+}
 static void cli() {
     char* args[]={const_cast<char*>("app"),const_cast<char*>("--rom"),const_cast<char*>("file"),
         const_cast<char*>("--no-launcher"),const_cast<char*>("--launcher"),
@@ -111,7 +134,7 @@ static RuiTextEdit click(ImVec2 p) {
 }
 int main(int argc,char** argv) {
     assert(argc==2);store_file=std::string(argv[1])+"/saved-path.txt";
-    cli();metadata();char version[]="v1.2.3";recomp_launcher_set_game_version(version);version[0]='X';
+    cli();join_lobby();metadata();char version[]="v1.2.3";recomp_launcher_set_game_version(version);version[0]='X';
     assert(!strcmp(recomp_launcher_get_game_version(),"v1.2.3"));
     recomp_launcher_set_game_version(recomp_launcher_get_game_version());
     assert(!strcmp(recomp_launcher_get_game_version(),"v1.2.3"));

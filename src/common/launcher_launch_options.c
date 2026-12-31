@@ -1,5 +1,6 @@
 #include "recomp_launcher.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static char game_version[128];
@@ -25,7 +26,24 @@ int recomp_launcher_parse_cli_args(int* argc, char** argv) {
     return mode;
 }
 
+static int join_lobby_done;
+
+const char* recomp_launcher_join_lobby(void) {
+    const char* id = join_lobby_done ? NULL : getenv("RECOMP_JOIN_LOBBY");
+    size_t n = 0;
+    if (!id) return "";
+    for (; id[n]; ++n) {
+        const char c = id[n];
+        if (n >= 63 || !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                         (c >= '0' && c <= '9') || c == '-')) return "";
+    }
+    return id;
+}
+
+void recomp_launcher_join_lobby_done(void) { join_lobby_done = 1; }
+
 int recomp_launcher_cli_should_skip(int mode, int saved_skip_launcher) {
+    if (mode != RECOMP_LAUNCHER_CLI_SKIP && recomp_launcher_join_lobby()[0]) return 0;
     return mode == RECOMP_LAUNCHER_CLI_SKIP ||
         (mode != RECOMP_LAUNCHER_CLI_SHOW && saved_skip_launcher != 0);
 }
