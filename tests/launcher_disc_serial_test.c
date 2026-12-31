@@ -58,6 +58,11 @@ static void answer(const char* serial, int status, const char* expected, int ver
     safe_copy(host.expected_serials, sizeof(host.expected_serials), expected);
 }
 
+static int host_identify(void* ctx, const char* path, RecompLauncherCRomIdentity* out) {
+    (void)ctx; (void)path; (void)out;
+    return 1;
+}
+
 int main(void) {
     LauncherModel* m = (LauncherModel*)calloc(1, sizeof(LauncherModel));
     SystemProfile profile = {0};
@@ -112,6 +117,22 @@ int main(void) {
     note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
     expect(!note[0], "a title without netplay never shows the online-play note");
     m->netplay_supported = true;
+
+    /* A host that identifies the file itself gives the reason, and says whether it stops the player. */
+    m->rom_identify_cb = host_identify;
+    safe_copy(m->rom_full, sizeof(m->rom_full), "game.cso");
+    safe_copy(m->rom_detail, sizeof(m->rom_detail), "Play uncompresses it once.");
+    answer("", 0, "", 2, 0, "");
+    run_verify(m);
+    note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
+    expect(!strcmp(note, "Play uncompresses it once.") && !wrong, "the host's word on an accepted file is no refusal");
+    expect(launcher_model_disc_checked_on_play(m) && launcher_model_can_open_mods(m), "a file that Play checks opens the mods");
+    answer("", 0, "", 0, 0, "");
+    run_verify(m);
+    note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
+    expect(note[0] && wrong && !launcher_model_can_launch(m), "the host's reason for a refused file is one");
+    m->rom_identify_cb = NULL;
+    m->rom_detail[0] = '\0';
 
     /* Nothing was read from the disc. */
     answer("", RECOMP_SERIAL_NOT_LISTED, "SLES-03396", 3, 0, TOC_NOTE);

@@ -1,5 +1,6 @@
 /* Native save import: size guard, status line, backup and atomic replace. */
 #include "launcher_model.h"
+#include "launcher_profile.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,7 @@ static int host_import(void* ctx,const char* source,char* message,size_t size) {
 static int host_clear(void* ctx,char* message,size_t size) {
     (void)message;(void)size;assert(ctx==&host_calls);++host_calls;return !host_takes;
 }
+static const char* host_shown(void* ctx) { assert(ctx==&host_calls);return "2 saves"; }
 int main(int argc,char** argv) {
     assert(argc==2);char src[1024],dst[1024],bak[1040],shorter[1024],large[1024];
     snprintf(src,sizeof(src),"%s/source.sav",argv[1]);snprintf(dst,sizeof(dst),"%s/native.sav",argv[1]);
@@ -84,5 +86,15 @@ int main(int argc,char** argv) {
     host_takes=1;launcher_model_clear_sram(model);assert(host_calls==4 && !model->sram_status[0]);
     check_bytes(dst,131072,0x52);
     model->sram_path=NULL;launcher_model_import_sram(model,src);launcher_model_clear_sram(model);assert(host_calls==4);
+    /* A save that is a folder is the host's alone. The PSP profile says so, and a game without such a host has no row. */
+    const RecompLauncherCNativeSaveHost folders={&host_calls,NULL,0,NULL,host_import,host_clear,NULL,NULL,host_shown};
+    for(int with=0;with<2;++with) {
+        RecompLauncherCGameInfo game={0};assert(launcher_profile_apply("psp",&game));
+        game.sram_path=argv[1];game.native_save_host=with?&folders:&host;
+        RecompLauncherCSettings settings={0};memset(model,0,sizeof(*model));launcher_model_init(model,&settings,&game,NULL);
+        assert(launcher_model_save_is_folder(model) && model->saves_supported==(with!=0));
+        host_calls=0;launcher_model_import_sram(model,src);launcher_model_clear_sram(model);assert(host_calls==2*with);
+        launcher_model_import_sram(model,argv[1]);assert(host_calls==2*with && (!with || strstr(model->sram_status,"already holds")));
+    }
     free(model);return 0;
 }

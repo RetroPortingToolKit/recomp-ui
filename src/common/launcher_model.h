@@ -1463,6 +1463,8 @@ const char* launcher_model_bios_prepare_button(const LauncherModel* m);
 
 // ---- SRAM save management (Import/Clear; both back up to "<sram>.bak" first) ----
 const char* launcher_model_native_save_path(const LauncherModel* m);
+// The console keeps a save as a folder of files (SAVE_FOLDER): the host owns the saves behind the row.
+bool launcher_model_save_is_folder(const LauncherModel* m);
 // Inspect an already resolved UTF-8 path without querying/invalidation again.
 long launcher_native_save_size(const char* path);
 void launcher_model_import_sram(LauncherModel* m, const char* src);
@@ -1790,6 +1792,8 @@ void launcher_model_refresh_tpak_files(LauncherModel* m);
 bool launcher_model_tpak_file_readable(const char* path);
 // Dashboard Mods entry requires a fully verified disc and no regional handoff.
 bool launcher_model_can_open_mods(const LauncherModel* m);
+// A file that the host accepts (rom_identify gave a reason, disc_verify verdict 2) but checks in full only on Play.
+bool launcher_model_disc_checked_on_play(const LauncherModel* m);
 
 // The PLAY press, in three frames. The launch work blocks the frame it runs
 // in: the window does not repaint until it returns. Run in the frame of the

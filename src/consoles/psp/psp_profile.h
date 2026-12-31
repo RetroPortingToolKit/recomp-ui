@@ -13,7 +13,7 @@ static const char* const kPspSettings[]={"system","audio",NULL};
 static const char* const kPspController[]={"controller_config",NULL};
 static const SystemProfile kSystemProfilePsp={
     "psp","PSP","psp","Game / VSH",{kPspButtons,12,"pad_psp.png",NULL,NULL,1,0},
-    {SAVE_NONE,0,NULL}, {0}, {1,NULL,1}, 0,
+    {SAVE_FOLDER,1,NULL}, {0}, {1,NULL,1}, 0, // the Save row, once the host names its save folder
     kPspDashboard,kPspSettings,kPspController,NULL,0,
     {kPspFiles,2,"PSP ISO / VSH module"},NULL,1,"",NULL,
 };

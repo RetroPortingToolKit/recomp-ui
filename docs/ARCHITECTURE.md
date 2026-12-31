@@ -68,6 +68,11 @@ labels. That file also tracks, per console, the rows still waiting to move.
   path + actions).
 - **Spec (shared, kind-switched):** `SaveSpec { kind, slots, probe_cb }`.
   - `SAVE_SRAM`   → one picker (Import / Clear).
+  - `SAVE_FOLDER` → the same row in the Game card for a console that keeps a save
+    as a folder of files (PSP). Import picks a folder; the host takes the saves
+    in, clears them and says how many there are (`GameInfo.native_save_host`
+    with `shown`). `sram_path` is the folder the saves live in. Without such a
+    host there is no row.
   - `SAVE_MEMCARD`→ `slots` pickers (PSX = 2), each Browse / New + a block grid.
   - `SAVE_HOST_MEMCARD` → host-managed image paths with declared labels and
     filters, host validation and optional creation. Uses the ordinary card tabs
@@ -149,7 +154,7 @@ typedef struct {
   int  has_pad_binds;                            // rebind page adds a GAMEPAD bind column
 } ControllerSpec;
 
-typedef enum { SAVE_NONE, SAVE_SRAM, SAVE_MEMCARD, SAVE_HOST_MEMCARD } SaveKind;
+typedef enum { SAVE_NONE, SAVE_SRAM, SAVE_MEMCARD, SAVE_HOST_MEMCARD, SAVE_FOLDER } SaveKind;
 typedef struct { SaveKind kind; int slots; SaveProbeFn probe; } SaveSpec;
 
 typedef struct {                                 // capability flags for the video panel

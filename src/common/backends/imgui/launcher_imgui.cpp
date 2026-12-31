@@ -2608,7 +2608,8 @@ void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
         v.verdict == 2   ? "Disc verified (warnings)" :
         v.verdict == 3   ? "Disc verification failed" :
                            "Disc not recognized";
-    const char* headline_text = ui_text(headline);
+    // A host that identifies the picked file itself (GameInfo.rom_identify) names it.
+    const char* headline_text = !pending && m->rom_headline[0] ? m->rom_headline : ui_text(headline);
     // th has no dedicated "bad"/error slot (only good/warn) — reuse warn for
     // the warn AND none cases (both are cautionary, matching the ROM-hash
     // line's existing amber-for-"not recognized" convention) and fall back to
@@ -2655,8 +2656,9 @@ void draw_verdict_block(LauncherModel* m, const LauncherTheme& th, float availw,
         if (m->profile && m->profile->verify.image_hash_only) {
             kv_row("Region", pending ? dash : (v.region[0] ? v.region : dash),
                    th, !pending, v.region[0] != '\0');
-            kv_row("Disc image", pending ? dash : (v.iso_ok ? "Matches" : "Mismatch"),
-                   th, !pending, v.iso_ok);
+            const bool later = !pending && launcher_model_disc_checked_on_play(m);
+            kv_row("Disc image", pending ? dash : later ? "Checked on Play" : (v.iso_ok ? "Matches" : "Mismatch"),
+                   th, !pending && !later, v.iso_ok);
         } else {
         // A tick only for a serial the build lists: a disc of another release
         // has a serial too, and a tick beside it told the player it was right.
@@ -3586,11 +3588,19 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
             if (m->dlc_status[0])
                 reserve += ImGui::CalcTextSize(m->dlc_status, nullptr, false, availw).y;
         }
-        if (m->saves_supported) reserve += px(96.0f);    // compact SAVES row below Change ROM
+        // The checklist of a console that verifies the whole image has two rows
+        // where the space above is for five. The save row, what it said and the
+        // host's note stand in that space first; the art yields what is missing.
+        const bool short_checklist = disc_verdict && m->profile->verify.image_hash_only;
+        float below = 0;
+        if (m->saves_supported) below += px(short_checklist ? 80.0f : 96.0f);   // compact SAVES row below Change ROM
         // What the last import or clear said: a refusal can be a long sentence.
         if (const char* said = launcher_model_save_status(m); said[0])
-            reserve += ImGui::CalcTextSize(said, nullptr, false, availw).y
-                       + ImGui::GetStyle().ItemSpacing.y;
+            below += ImGui::CalcTextSize(said, nullptr, false, availw).y
+                     + ImGui::GetStyle().ItemSpacing.y;
+        if (short_checklist && m->rom_detail[0])
+            below += ImGui::CalcTextSize(m->rom_detail, nullptr, false, availw).y + px(22.0f);
+        reserve += short_checklist ? std::max(0.0f, below - px(136.0f)) : below;
         if (m->password_save_path || m->password_sram_path)
             reserve += px(96.0f);                      // password-save row (same footprint)
         if (m->bios_name && launcher_model_bios_missing(m)) reserve += px(110.0f);  // "required" notice
@@ -3960,8 +3970,13 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
     // delete) read as "broken". Stat the file each frame: show its size when it
     // exists, "no save yet" when it doesn't, and disable Clear when empty so the
     // button's effect is always visible.
-    long sz = launcher_native_save_size(sp);
-    const bool has_save = sz >= 0;
+    // Saves that are folders are counted by the host, which says what is there.
+    const bool folder = launcher_model_save_is_folder(m);
+    if (folder) {
+        base = m->saves_supported ? m->native_save_host->shown(m->native_save_host->ctx) : nullptr;
+        if (!base) base = "";
+    }
+    const bool has_save = folder ? base[0] != 0 : launcher_native_save_size(sp) >= 0;
 
     const float bw = px(84);
     ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
@@ -4004,10 +4019,12 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
             patterns.assign(host->patterns, host->patterns + host->pattern_count);
             description = host->filter_description;
         }
-        ui_pick_file(m, title, patterns, description, [m](const char* path) {
-                         if (path)
-                             launcher_model_import_sram(m, path);   // backs up existing to .bak, then copies in
-                     });
+        const auto import = [m](const char* path) {
+            if (path)
+                launcher_model_import_sram(m, path);   // backs up existing to .bak, then copies in
+        };
+        if (folder) ui_pick_folder(m, "Choose a save folder, or a folder with several", import);
+        else ui_pick_file(m, title, patterns, description, import);
     }
     ImGui::SameLine(0, px(th.spacing_sm));
     ImGui::BeginDisabled(!has_save);              // nothing to clear when no save exists
@@ -4273,7 +4290,7 @@ int avail_save(const LauncherModel* m) {
     const SaveKind kind = prof ? prof->save.kind : SAVE_NONE;
     if (kind == SAVE_HOST_MEMCARD) return launcher_model_host_card_slot_count(m) > 0;
     if (kind == SAVE_MEMCARD) return 1;
-    if (kind == SAVE_SRAM)    return m->saves_supported;
+    if (kind == SAVE_SRAM || kind == SAVE_FOLDER) return m->saves_supported;
     return 0;
 }
 
