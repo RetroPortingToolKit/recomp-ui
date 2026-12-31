@@ -123,6 +123,11 @@ typedef struct {
     int widescreen_cells;   // Genesis-ish: "extra cells per side" stepper shown while widescreen is on
     int fmv_filter;         // PSX-ish: how a decoded low-res movie is scaled to the window
     int hide_legacy_filter; // host has no final-image filtering control
+    // The two rows every DISPLAY card has, for a host that reads neither. With hide_legacy_filter as well and nothing
+    // that the game offers, the card is not drawn. 0 (every other profile) = the row is there.
+    int hide_window_scale, hide_fullscreen;
+    // The Renderer label's tooltip. NULL = the shared text, which speaks of texture replacements.
+    const char* renderer_help;
 } VideoSpec;
 
 // ---- Verify module --------------------------------------------------------------
