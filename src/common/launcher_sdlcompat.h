@@ -12,7 +12,12 @@
 // ---- map SDL3 spellings onto SDL2 -----------------------------------------
 
 // GL header (Android uses GLES; desktop SDL2 uses the system OpenGL header).
-#if defined(__ANDROID__)
+#if defined(LNG_CONSOLE_SDL2)
+#ifdef __cplusplus
+extern "C"
+#endif
+SDL_Renderer *launcher_active_renderer(void);
+#elif defined(__ANDROID__)
 #include <SDL_opengles2.h>
 #elif defined(__SWITCH__)
 #include <glad/glad.h>

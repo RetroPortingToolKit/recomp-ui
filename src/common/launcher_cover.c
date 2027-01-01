@@ -390,7 +390,7 @@ static int cover_run_tool(const wchar_t* tool, const char* url, const char* dest
     return ok;
 }
 
-#elif defined(__SWITCH__)
+#elif defined(__SWITCH__) || defined(LNG_CONSOLE_SDL2)
 
 // Homebrew has no external curl process. Keep the existing unavailable
 // state while allowing a host-supplied fetch callback.

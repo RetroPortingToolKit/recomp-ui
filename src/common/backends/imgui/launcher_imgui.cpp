@@ -66,7 +66,11 @@
   #define LNG_ImplSDL_ProcessEvent   ImGui_ImplSDL2_ProcessEvent
   #define LNG_ImplSDL_Shutdown       ImGui_ImplSDL2_Shutdown
 #endif
+#ifdef LNG_CONSOLE_SDL2
+#include "imgui_impl_sdlrenderer2.h"
+#else
 #include "imgui_impl_opengl3.h"
+#endif
 
 #include <atomic>
 #include <cmath>
@@ -1761,8 +1765,16 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
                                                         : "provider");
         }
     }
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDLRenderer2_DestroyFontsTexture();
+#else
     ImGui_ImplOpenGL3_DestroyFontsTexture();
+#endif
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDLRenderer2_CreateFontsTexture();
+#else
     ImGui_ImplOpenGL3_CreateFontsTexture();
+#endif
 
     apply_theme_style(th);
 }
@@ -5606,7 +5618,7 @@ static void reader_file(LauncherModel*, int, const LauncherTheme&, float width, 
 // Filter across the source pixels so label lettering survives minification.
 static LauncherTexture load_controller_thumbnail(const char* path) {
     auto texture = launcher_texture_load(path);
-#if !defined(LNG_GLES2) && !defined(__ANDROID__)
+#if !defined(LNG_GLES2) && !defined(__ANDROID__) && !defined(LNG_CONSOLE_SDL2)
     // GLES2 may require power-of-two dimensions for mipmapped textures.
     using GenerateMipmaps = void (APIENTRY *)(GLenum);
     auto generate = reinterpret_cast<GenerateMipmaps>(SDL_GL_GetProcAddress("glGenerateMipmap"));
@@ -19296,9 +19308,15 @@ extern "C" int recomp_launcher_run_loading(const char* window_title,
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDL2_InitForSDLRenderer(platform.window, launcher_active_renderer());
+#else
     LNG_ImplSDL_InitForOpenGL(platform.window, platform.gl);
+#endif
     ImGui::GetPlatformIO().Platform_OpenInShellFn = open_in_shell;
-#ifdef LNG_GLES2
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDLRenderer2_Init(launcher_active_renderer());
+#elif defined(LNG_GLES2)
     ImGui_ImplOpenGL3_Init("#version 100");
 #else
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -19331,7 +19349,11 @@ extern "C" int recomp_launcher_run_loading(const char* window_title,
                         symbols.c_str(), emoji.c_str());
             scale = platform.display_scale;
         }
+#ifdef LNG_CONSOLE_SDL2
+        ImGui_ImplSDLRenderer2_NewFrame();
+#else
         ImGui_ImplOpenGL3_NewFrame();
+#endif
         LNG_ImplSDL_NewFrame();
         apply_logical_display(&platform);
         ImGui::NewFrame();
@@ -19353,17 +19375,29 @@ extern "C" int recomp_launcher_run_loading(const char* window_title,
         else if (ImGui::Button(ui_text("Cancel"))) cancel = true;
         ImGui::End();
         ImGui::Render();
+#ifdef LNG_CONSOLE_SDL2
+        const LngColor bg = theme.background;
+        SDL_Renderer *renderer = launcher_active_renderer();
+        SDL_SetRenderDrawColor(renderer, Uint8(bg.r*255), Uint8(bg.g*255), Uint8(bg.b*255), 255);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
+#else
         glViewport(0, 0, platform.pixel_w, platform.pixel_h);
         glClearColor(theme.background.r, theme.background.g, theme.background.b, theme.background.a);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#endif
         if (s_host_frame) s_host_frame(s_host_frame_context, nullptr, &platform, 1);
         if (scripted_loading && launcher_debug_step_pending(&platform)) cancel = true;
         launcher_platform_present(&platform);
         SDL_Delay(16);
     }
     launcher_texture_free(&cover);
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDLRenderer2_Shutdown();
+#else
     ImGui_ImplOpenGL3_Shutdown();
+#endif
     LNG_ImplSDL_Shutdown();
     ImGui::DestroyContext();
     g_th = nullptr;
@@ -19421,9 +19455,15 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     std::atomic_signal_fence(std::memory_order_seq_cst);
 #endif
     g_th = th;
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDL2_InitForSDLRenderer(p->window, launcher_active_renderer());
+#else
     LNG_ImplSDL_InitForOpenGL(p->window, p->gl);
+#endif
     ImGui::GetPlatformIO().Platform_OpenInShellFn = open_in_shell;
-#ifdef LNG_GLES2
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDLRenderer2_Init(launcher_active_renderer());
+#elif defined(LNG_GLES2)
     ImGui_ImplOpenGL3_Init("#version 100");   // GLES 2 GLSL (host ANGLE backend)
 #else
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -19787,7 +19827,11 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         // owns the provider. Deferred actions stay queued for a later frame.
         if (s_host_frame && !provider_job_pending() && !m->setup_preparing)
             s_host_frame(s_host_frame_context,m,p,0);
+#ifdef LNG_CONSOLE_SDL2
+        ImGui_ImplSDLRenderer2_NewFrame();
+#else
         ImGui_ImplOpenGL3_NewFrame();
+#endif
         /* Suspend ImGui's GAMEPAD navigation while a bind capture is open.
          *
          * The SDL backend POLLS gamepad state in NewFrame (see
@@ -19858,11 +19902,19 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             launch_commit.job.start();
         }
 
+#ifdef LNG_CONSOLE_SDL2
+        const LngColor bg = th->background;
+        SDL_Renderer *renderer = launcher_active_renderer();
+        SDL_SetRenderDrawColor(renderer, Uint8(bg.r*255), Uint8(bg.g*255), Uint8(bg.b*255), 255);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
+#else
         glViewport(0, 0, p->pixel_w, p->pixel_h);
         const LngColor bg = th->background;
         glClearColor(bg.r, bg.g, bg.b, bg.a);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#endif
         if(s_host_frame && !save_import.job.pending()) s_host_frame(s_host_frame_context,m,p,1);
         if (save_import.job.pending() || m->save_import_request) {
             if (launcher_debug_step_pending(p)) save_import.close_requested = true;
@@ -19914,7 +19966,11 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_texture_free(&g_memcard);
     launcher_texture_free(&g_wordmark);
     for (int i = 0; i < 5; ++i) launcher_texture_free(&g_cart[i]);
+#ifdef LNG_CONSOLE_SDL2
+    ImGui_ImplSDLRenderer2_Shutdown();
+#else
     ImGui_ImplOpenGL3_Shutdown();
+#endif
     LNG_ImplSDL_Shutdown();
     ImGui::DestroyContext();
     launcher_boot_timing_mark("rui:backend_closed");
