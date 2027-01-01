@@ -1,6 +1,7 @@
 /* recomp_moderation.c — see recomp_moderation.h. */
 
 #include "recomp_moderation.h"
+#include "kb_profiles.h"   /* RecompLauncher's data folder */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,11 +46,15 @@ void recomp_moderation_load(const char *exe_dir)
     FILE *f;
     char line[512];
     RecompModLevel section = RECOMP_MOD_NONE;
+    const char *dir = getenv(RUI_KBP_ENV_LAUNCHER_DATA);
 
     g_count = 0;
     g_loaded = 1;
-    snprintf(g_path, sizeof(g_path), "%s/moderation.ini",
-             (exe_dir && exe_dir[0]) ? exe_dir : ".");
+    /* Under RecompLauncher the list goes in the game's data folder: an update
+     * replaces the folder of the program. */
+    if (!rui_kbp_usable_dir(dir))
+        dir = (exe_dir && exe_dir[0]) ? exe_dir : ".";
+    snprintf(g_path, sizeof(g_path), "%s/moderation.ini", dir);
     f = fopen(g_path, "rb");
     if (!f) return;   /* nothing blocked yet is the overwhelmingly common case */
 
