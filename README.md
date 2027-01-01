@@ -39,6 +39,29 @@ binary core**:
 
 ---
 
+## Switch homebrew host
+
+For a devkitPro Switch build, add the engine's pinned
+[platform core](https://github.com/RetroPortingToolKit/recomp-platform-core)
+before calling `recomp_target_launcher_ui`. Use SDL2 with the Switch portlibs
+for SDL2 and glad. The launcher uses the in-app file browser and the active
+display dimensions. Programmatic cover fetching needs a host callback since
+the Switch cannot start a desktop curl process.
+
+For a standalone build use the devkitPro shell with CMake and Ninja. Set
+`PLATFORM_CORE` to a checkout of the platform repository, for example commit
+`ba39893c788087af377dde7d6ccf4e433d43361b`.
+
+```sh
+cmake -S . -B build-switch -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
+  -DRECOMP_PLATFORM_ROOT="$PLATFORM_CORE"
+cmake --build build-switch --target recomp-ui-launcher_nro
+```
+
+The standalone target produces a launcher preview NRO and an assets directory.
+Gameplay comes from a consuming engine.
+
 ## Host integration helpers
 
 ### Host launch options and game version

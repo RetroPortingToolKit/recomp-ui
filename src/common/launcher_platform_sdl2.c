@@ -13,6 +13,11 @@
 // downscales and text softens. SDL3 is the preferred path for that.
 
 #include <stdlib.h>
+#if defined(__SWITCH__)
+#include <recomp_platform.h>
+#include <glad/glad.h>
+static RpHost switch_host;
+#endif
 #include "launcher_platform.h"
 #include "launcher_test_hidden.h"
 #include "launcher_boot_timing.h"
@@ -168,6 +173,19 @@ static void fit_window_to_display(LauncherPlatform* p, int logical_w, int logica
     launcher_platform_refresh_metrics(p);
 }
 
+static bool finish_gl_setup(LauncherPlatform* p) {
+    (void)p;
+#if defined(__SWITCH__)
+    if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress)) {
+        SDL_SetError("Cannot load Switch OpenGL");
+        launcher_platform_close(p);
+        return false;
+    }
+#endif
+    SDL_GL_SetSwapInterval(1);
+    return true;
+}
+
 static void set_gl_attributes(void) {
 #ifdef LNG_GLES2
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
@@ -202,13 +220,16 @@ bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
     }
     p->borrowed_subsystems = missing;
     /* The host retains process GL attributes for this borrowed window. */
+#if defined(__SWITCH__)
+    rp_init(&switch_host, (RpCallbacks){0});
+#endif
     p->gl = SDL_GL_CreateContext(window);
     if (!p->gl || SDL_GL_MakeCurrent(window, p->gl) != 0) {
         fprintf(stderr, "[launcher] SDL GL attachment failed: %s\n", SDL_GetError());
         launcher_platform_close(p);
         return false;
     }
-    SDL_GL_SetSwapInterval(1);
+    if (!finish_gl_setup(p)) return false;
     launcher_platform_refresh_metrics(p);
     launcher_boot_timing_mark("rui:platform_open:window+gl_ready");
     return true;
@@ -296,6 +317,12 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
 #if defined(__ANDROID__)
     window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
 #endif
+#if defined(__SWITCH__)
+    rp_init(&switch_host, (RpCallbacks){0});
+    win_w = switch_host.mode == RP_DOCKED ? 1920 : 1280;
+    win_h = switch_host.mode == RP_DOCKED ? 1080 : 720;
+    window_flags = rp_window_flags(window_flags);
+#endif
     p->window = SDL_CreateWindow(title ? title : "Launcher",
                                  SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                  win_w, win_h,
@@ -316,7 +343,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     }
 
     SDL_GL_MakeCurrent(p->window, p->gl);
-    SDL_GL_SetSwapInterval(1);
+    if (!finish_gl_setup(p)) return false;
 
     if (!hidden)
         SDL_RaiseWindow(p->window);   // foreground + keyboard focus (gamepad/kbd nav)
@@ -329,7 +356,9 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     // narrow one-column breakpoint on a 150% desktop — so this asks for the
     // pixels the requested logical size really needs, and keeps the result
     // reachable on displays that cannot show them all.
+#if !defined(__SWITCH__)
     fit_window_to_display(p, logical_w, logical_h);
+#endif
     launcher_boot_timing_mark("rui:platform_open:window+gl_ready");
     return true;
 }
@@ -475,6 +504,10 @@ void launcher_platform_refresh_metrics(LauncherPlatform* p) {
         if (fit < 1.0f) fit = 1.0f;
         if (s > fit) s = fit;
     }
+#endif
+#if defined(__SWITCH__)
+    // Use the same logical coordinates for touch and drawing in either mode.
+    if (p->pixel_h > 0) s = (float)p->pixel_h / LNG_MIN_LOGICAL_H;
 #endif
     forced = forced_display_scale();
     if (forced > 0.0f) s = forced;
