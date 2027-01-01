@@ -340,6 +340,7 @@ void recomp_runtime_ui_adjust_current(RecompRuntimeUi *ui, int direction,
         return;
     }
     if (!recomp_runtime_ui_item_enabled(ui, item)) return;
+    if (item->type == RECOMP_RUNTIME_UI_INFO) return;  /* read-only */
     if (item->type == RECOMP_RUNTIME_UI_ACTION) {
         if (!activate || repeat || !ui->config.callbacks.run_action) return;
         const char *prompt = owned_confirm_prompt(ui, item);
@@ -719,10 +720,12 @@ static void draw_text_wrapped(void *pixels, int width, int height, int pitch,
 static void item_value(RecompRuntimeUi *ui, const RecompRuntimeUiItem *item,
                        char *out, size_t out_size) {
     if (item->type == RECOMP_RUNTIME_UI_ACTION) {
-        snprintf(out, out_size, ">");
+        snprintf(out, out_size, "%s",
+                 item->flags & RECOMP_RUNTIME_UI_ITEM_NO_CHEVRON ? "" : ">");
         return;
     }
-    if (item->type == RECOMP_RUNTIME_UI_TEXT) {
+    if (item->type == RECOMP_RUNTIME_UI_TEXT ||
+        item->type == RECOMP_RUNTIME_UI_INFO) {
         recomp_runtime_ui_current_text(ui, item, out, out_size);
         return;
     }
@@ -1033,7 +1036,7 @@ void recomp_runtime_ui_render_argb8888(RecompRuntimeUi *ui, void *pixels,
                 continue;
             }
             draw_text(pixels,width,height,pitch,panel_x+pad,y,scale,color,
-                      item->label,panel_x+panel_w-pad-value_w-8*scale);
+                      item->label,panel_x+panel_w-pad-(value_w ? value_w+8*scale : 0));
             draw_text(pixels,width,height,pitch,panel_x+panel_w-pad-value_w,y,
                       scale,index == selection && enabled ? accent : color,
                       value,panel_x+panel_w-pad);

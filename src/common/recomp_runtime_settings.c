@@ -37,6 +37,8 @@ static void add_item(RecompRuntimeUiItem *items, size_t *count,
     item->choices = choices;
     item->choice_count = choice_count;
     item->choice_values = choice_values;
+    /* Every standard action runs in place; none opens a page. */
+    if (type == RECOMP_RUNTIME_UI_ACTION) item->flags = RECOMP_RUNTIME_UI_ITEM_NO_CHEVRON;
 }
 
 RecompRuntimeUi *recomp_runtime_ui_create_standard(

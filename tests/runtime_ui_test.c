@@ -361,6 +361,12 @@ int main(void) {
         assert(state.quit_count == 0 && state.launcher_count == 1);
         recomp_runtime_ui_handle_input(e, RECOMP_RUNTIME_UI_INPUT_ACCEPT, 1, 0);
         assert(state.quit_count == 1 && state.launcher_count == 1);
+        /* None of them opens a page, so none shows ">". */
+        RecompRuntimeUiRowView row;
+        assert(recomp_runtime_ui_view_row_count(e) == 3);
+        for (size_t r = 0; r < 3; ++r)
+            assert(recomp_runtime_ui_view_row(e, r, &row) && row.item &&
+                   row.item->type == RECOMP_RUNTIME_UI_ACTION && !row.value[0]);
         recomp_runtime_ui_destroy(e);
     }
 

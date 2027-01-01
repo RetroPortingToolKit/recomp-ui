@@ -96,6 +96,16 @@ menu withdraws it, and a held button never confirms. The standard
 `run_action` only sees the confirmed press, for
 `RECOMP_RUNTIME_UI_KEY_RETURN_TO_LAUNCHER` / `RECOMP_RUNTIME_UI_KEY_QUIT`.
 
+An `ACTION` row shows ">" in the software presentation, the mark a folder or
+section row draws for a page ("OPEN" in the ImGui presentation). An action
+that runs in place sets
+`RECOMP_RUNTIME_UI_ITEM_NO_CHEVRON` in its `flags` and shows no value; the
+standard rows do. A row that only shows something -- a version, a licence
+line, why a feature is unavailable -- is a `RECOMP_RUNTIME_UI_INFO` item: its
+value comes from `get_text`, it takes the selection so its description shows,
+and accept, left/right and the pointer do nothing. `RECOMP_RUNTIME_UI_HAS_INFO`
+probes for both.
+
 `recomp_runtime_ui_set_toast(ui, title, body)` shows a small notice near the
 top of the display with or without the menu -- the answer to a host shortcut,
 such as what a drive holds after its button was pressed. The model keeps no
