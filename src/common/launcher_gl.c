@@ -2,6 +2,7 @@
 
 #include "launcher_gl.h"
 #include <stdint.h>
+#include <limits.h>
 
 #include "launcher_sdlcompat.h"   // GL header for the active SDL version
 
@@ -44,8 +45,15 @@ static LauncherTexture load_impl(const char* path, int colorkey_tol) {
     int w = 0, h = 0, comp = 0;
     // Bound optional user images before allocating/uploading them.
     if(!stbi_info(path,&w,&h,&comp) || w<=0 || h<=0 || (uint64_t)w*h>16*1024*1024)return t;
+#ifdef LNG_CONSOLE_SDL2
+    SDL_RendererInfo info;
+    if (!launcher_active_renderer() || SDL_GetRendererInfo(launcher_active_renderer(), &info) ||
+        (info.max_texture_width && w > info.max_texture_width) ||
+        (info.max_texture_height && h > info.max_texture_height)) return t;
+#else
     GLint limit=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
     if(w>limit || h>limit)return t;
+#endif
     unsigned char* pixels = stbi_load(path, &w, &h, &comp, 4); // force RGBA
     if (!pixels) return t;
 
@@ -61,20 +69,8 @@ static LauncherTexture load_impl(const char* path, int colorkey_tol) {
         }
     }
 
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    t = launcher_texture_from_rgba(pixels, w, h);
     stbi_image_free(pixels);
-
-    t.id = (unsigned int)tex;
-    t.w = w; t.h = h;
     return t;
 }
 
@@ -89,6 +85,19 @@ LauncherTexture launcher_texture_load_colorkey(const char* path, int tolerance) 
 LauncherTexture launcher_texture_from_rgba(const unsigned char* rgba, int w, int h) {
     LauncherTexture t = { 0, 0, 0 };
     if (!rgba || w <= 0 || h <= 0) return t;
+#ifdef LNG_CONSOLE_SDL2
+    SDL_Renderer *renderer = launcher_active_renderer();
+    if (!renderer || w > INT_MAX / 4) return t;
+    SDL_Texture *tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                         SDL_TEXTUREACCESS_STATIC, w, h);
+    if (!tex) return t;
+    if (SDL_UpdateTexture(tex, NULL, rgba, w * 4) ||
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND)) {
+        SDL_DestroyTexture(tex);
+        return t;
+    }
+    t.id = tex;
+#else
     GLuint tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
@@ -100,14 +109,19 @@ LauncherTexture launcher_texture_from_rgba(const unsigned char* rgba, int w, int
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glBindTexture(GL_TEXTURE_2D, 0);
     t.id = (unsigned int)tex;
+#endif
     t.w = w; t.h = h;
     return t;
 }
 
 void launcher_texture_free(LauncherTexture* t) {
     if (t && t->id) {
+#ifdef LNG_CONSOLE_SDL2
+        SDL_DestroyTexture(t->id);
+#else
         GLuint id = (GLuint)t->id;
         glDeleteTextures(1, &id);
+#endif
         t->id = 0;
     }
 }

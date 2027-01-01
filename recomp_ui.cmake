@@ -182,7 +182,16 @@ function(recomp_target_launcher_ui TGT)
         set(_rui_host_imgui_include "${RUI_IMGUI_DIR}")
     endif()
 
-    if(RECOMP_UI_SDL3)
+    set(_rui_renderer ${RUI_IMGUI}/backends/imgui_impl_opengl3.cpp)
+    if(RECOMP_UI_CONSOLE_SDL2)
+        if(RECOMP_UI_SDL3)
+            message(FATAL_ERROR "The console renderer requires SDL2")
+        endif()
+        set(_rui_platform_source ${RUI_SRC}/common/launcher_platform_console.c)
+        set(_rui_imgui_platform_backend ${RUI_IMGUI}/backends/imgui_impl_sdl2.cpp)
+        set(_rui_renderer ${RUI_IMGUI}/backends/imgui_impl_sdlrenderer2.cpp)
+        target_compile_definitions(${TGT} PRIVATE LNG_CONSOLE_SDL2=1)
+    elseif(RECOMP_UI_SDL3)
         set(_rui_platform_source
             ${RUI_SRC}/common/launcher_platform_sdl3.c)
         set(_rui_imgui_platform_backend
@@ -204,7 +213,7 @@ function(recomp_target_launcher_ui TGT)
             ${RUI_IMGUI}/imgui_tables.cpp
             ${RUI_IMGUI}/imgui_widgets.cpp
             ${_rui_imgui_platform_backend}
-            ${RUI_IMGUI}/backends/imgui_impl_opengl3.cpp)
+            ${_rui_renderer})
     endif()
 
     target_sources(${TGT} PRIVATE
@@ -240,7 +249,7 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/common/emoji/recomp_emoji_freetype.c
         ${RUI_SRC}/common/emoji/recomp_emoji_win32.cpp
         ${RUI_SRC}/common/emoji/recomp_emoji_flags.c   # bundled flag sheet (all platforms)
-        $<$<NOT:$<BOOL:${NINTENDO_SWITCH}>>:${RUI_SRC}/third_party/tinyfiledialogs.c>
+        $<$<NOT:$<OR:$<BOOL:${NINTENDO_SWITCH}>,$<BOOL:${RECOMP_UI_CONSOLE_SDL2}>>>:${RUI_SRC}/third_party/tinyfiledialogs.c>
         # console-specific helpers (src/consoles/<id>/) — always compiled, only
         # reached when the active SystemProfile opts into the capability
         ${RUI_SRC}/consoles/psx/memcard_format.c   # PS1 blank memory-card image writer
@@ -330,7 +339,11 @@ function(recomp_target_launcher_ui TGT)
     # than having to remember to link OpenGL itself — mirrors the standalone
     # CMakeLists.txt. SDL is still the host's to provide (its provenance varies:
     # vendored, find_package, etc.); GL is a uniform system lib, so it lives here.
-    if(NINTENDO_SWITCH)
+    if(RECOMP_UI_CONSOLE_SDL2)
+        set_property(SOURCE "${RUI_IMGUI}/imgui.cpp"
+            APPEND PROPERTY COMPILE_DEFINITIONS IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
+        set_property(TARGET ${TGT} PROPERTY RECOMP_UI_SDLRENDERER2_ADDED TRUE)
+    elseif(NINTENDO_SWITCH)
         if(RECOMP_UI_SDL3 OR NOT TARGET recomp::platform)
             message(FATAL_ERROR "Switch requires SDL2 and recomp::platform")
         endif()
@@ -362,9 +375,9 @@ function(recomp_target_launcher_ui TGT)
     # FreeType, plus HarfBuzz for sequence shaping when that is around too. A
     # build without either simply keeps the outline emoji glyphs — no option to
     # remember, no missing-dependency failure.
-    if(WIN32)
+    if(WIN32 AND NOT RECOMP_UI_CONSOLE_SDL2)
         target_link_libraries(${TGT} PRIVATE d2d1 dwrite windowscodecs ole32 comdlg32)
-    elseif(NOT ANDROID AND NOT NINTENDO_SWITCH)
+    elseif(NOT ANDROID AND NOT NINTENDO_SWITCH AND NOT RECOMP_UI_CONSOLE_SDL2)
         find_package(Freetype QUIET)
         if(TARGET Freetype::Freetype)
             target_compile_definitions(${TGT} PRIVATE RECOMP_UI_HAVE_FREETYPE=1)

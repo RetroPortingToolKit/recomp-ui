@@ -15,7 +15,11 @@ extern "C" {
 #endif
 
 typedef struct {
+#ifdef LNG_CONSOLE_SDL2
+    void *id;
+#else
     unsigned int id;   // GL texture name (0 = not loaded)
+#endif
     int          w, h;
 } LauncherTexture;
 

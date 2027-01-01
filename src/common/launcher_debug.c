@@ -76,10 +76,18 @@ bool launcher_capture_png(const char* path, int w, int h) {
     unsigned char* px = (unsigned char*)malloc((size_t)w * h * 4);
     if (!px) return false;
 
+#ifdef LNG_CONSOLE_SDL2
+    SDL_Rect bounds = {0, 0, w, h};
+    if (SDL_RenderReadPixels(launcher_active_renderer(), &bounds, SDL_PIXELFORMAT_RGBA32, px, w * 4)) {
+        free(px);
+        return false;
+    }
+#else
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     // RGBA/UNSIGNED_BYTE is portable to GLES default framebuffers; RGB reads
     // can fail with GL_INVALID_OPERATION on ANGLE. Keep the saved PNG RGB.
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+#endif
     for (size_t i = 0; i < (size_t)w * h; ++i) {
         px[i * 3] = px[i * 4];
         px[i * 3 + 1] = px[i * 4 + 1];
@@ -88,6 +96,7 @@ bool launcher_capture_png(const char* path, int w, int h) {
 
     // GL origin is bottom-left; PNG wants top-down. Flip rows in place.
     const size_t stride = (size_t)w * 3;
+#ifndef LNG_CONSOLE_SDL2
     unsigned char* row = (unsigned char*)malloc(stride);
     if (row) {
         for (int y = 0; y < h / 2; ++y) {
@@ -98,6 +107,7 @@ bool launcher_capture_png(const char* path, int w, int h) {
         free(row);
     }
 
+#endif
     int ok = stbi_write_png(path, w, h, 3, px, (int)stride);
     free(px);
     if (ok) fprintf(stderr, "[dbg] shot -> %s (%dx%d)\n", path, w, h);

@@ -4055,6 +4055,8 @@ static int lm_running_exe_dir(char* out, size_t cap) {
         if ((size_t)snprintf(out, cap, "%s", mod) >= cap) return 0;
         return 1;
     }
+#elif defined(LNG_CONSOLE_SDL2)
+    return getcwd(out, cap) != NULL;
 #else
     {
         char mod[1024];
