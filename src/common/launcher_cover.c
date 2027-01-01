@@ -390,7 +390,22 @@ static int cover_run_tool(const wchar_t* tool, const char* url, const char* dest
     return ok;
 }
 
-#else /* not Windows */
+#elif defined(__SWITCH__)
+
+// Homebrew has no external curl process. Keep the existing unavailable
+// state while allowing a host-supplied fetch callback.
+static int cover_tool_path(char* out, size_t cap) {
+    if (cap) out[0] = 0;
+    return 0;
+}
+
+static int cover_run_tool(const char* tool, const char* url, const char* dest,
+                          const char* code_path) {
+    (void)tool; (void)url; (void)dest; (void)code_path;
+    return 0;
+}
+
+#else /* desktop POSIX and Android */
 
 static int cover_is_program(const char* path) {
     struct stat st;

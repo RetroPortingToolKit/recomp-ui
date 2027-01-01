@@ -1,3 +1,6 @@
+#if defined(__SWITCH__)
+#include <recomp_platform.h>
+#endif
 // launcher_input.c — live gamepad enumeration (SDL2 + SDL3).
 
 #include "launcher_input.h"
@@ -155,6 +158,9 @@ int launcher_input_unmapped(LauncherPad* out, int max) {
 #else
     const int count = SDL_NumJoysticks();
     for (int i = 0; i < count && n < max; ++i) {
+#if defined(__SWITCH__)
+        if (!rp_controller_connected(i)) continue;
+#endif
         if (SDL_IsGameController(i)) continue;
         const char* name = SDL_JoystickNameForIndex(i);
         memset(&out[n], 0, sizeof out[n]);
@@ -291,6 +297,9 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
     // without a relaunch — same hot-plug behaviour as the SDL3 path.
     const int count = SDL_NumJoysticks();
     for (int i = 0; i < count && n < max; ++i) {
+#if defined(__SWITCH__)
+        if (!rp_controller_connected(i)) continue;
+#endif
         if (!SDL_IsGameController(i)) continue;   // mapped gamepads only
         // Report the stable instance id, not the volatile device index, so a
         // selection survives other pads connecting/disconnecting.

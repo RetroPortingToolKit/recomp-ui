@@ -14,6 +14,8 @@
 // GL header (Android uses GLES; desktop SDL2 uses the system OpenGL header).
 #if defined(__ANDROID__)
 #include <SDL_opengles2.h>
+#elif defined(__SWITCH__)
+#include <glad/glad.h>
 #else
 #include <SDL_opengl.h>
 #endif
