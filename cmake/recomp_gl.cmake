@@ -15,12 +15,18 @@
 # /usr/lib/libOpenGL.so`, no OpenGL::GL). REQUIRED does not catch it, because
 # the package genuinely was found.
 #
-# libOpenGL (GLVND) is a complete substitute for our use: SDL creates the
-# context and modern entry points come from SDL_GL_GetProcAddress, so we only
-# need the core GL symbols to resolve at link time. Prefer OpenGL::GL when it
-# exists (keeps the legacy/mesa-dev path byte-identical), fall back to GLVND,
-# then to the raw library paths, and only then fail — with a message that says
-# what to install rather than "target was not found".
+# On Linux, link libGL.so.1 when the build host has its dev link, not GLVND's
+# libOpenGL.so.0, which CMake prefers. SDL creates the context and modern entry
+# points come from SDL_GL_GetProcAddress, so either one resolves the few core
+# GL symbols we link. But a program is also packaged for other computers: every
+# desktop has libGL.so.1, some lack libOpenGL.so.0, and a package cannot bring
+# that one because it must match the system's own libGLdispatch. libOpenGL stays
+# the fallback for a build on a host without the libGL link; such a build is
+# for that computer. Only then fail, with a message that says what to install
+# rather than "target was not found".
+#
+# To choose GLVND anyway, pass -DOpenGL_GL_PREFERENCE=GLVND. A plain variable
+# does not count: an earlier find_package(OpenGL) leaves CMake's default there.
 #
 # Keep this file free of project()/enable_language() calls; it is included from
 # both recomp_ui.cmake and the standalone CMakeLists.txt.
@@ -35,9 +41,27 @@ function(recomp_resolve_gl out_var)
         return()
     endif()
 
+    if(NOT APPLE AND NOT DEFINED CACHE{OpenGL_GL_PREFERENCE})
+        # An earlier GLVND search leaves this empty, which would stop the search.
+        unset(OPENGL_gl_LIBRARY)
+        find_library(OPENGL_gl_LIBRARY NAMES GL MesaGL PATH_SUFFIXES libglvnd)
+        # Newer CMake finds nothing at all with LEGACY and no libGL link.
+        if(OPENGL_gl_LIBRARY)
+            set(OpenGL_GL_PREFERENCE LEGACY)
+        else()
+            set(OpenGL_GL_PREFERENCE GLVND)
+        endif()
+    endif()
     find_package(OpenGL REQUIRED)
 
-    if(TARGET OpenGL::GL)
+    # Targets that an earlier search made stay as they were, on libOpenGL.
+    set(_rui_gl_earlier "")
+    if(TARGET OpenGL::GL AND NOT APPLE AND OpenGL_GL_PREFERENCE STREQUAL "LEGACY" AND OPENGL_gl_LIBRARY)
+        get_target_property(_rui_gl_earlier OpenGL::GL INTERFACE_LINK_LIBRARIES)
+    endif()
+    if(_rui_gl_earlier MATCHES "OpenGL::OpenGL")
+        set(${out_var} "${OPENGL_gl_LIBRARY}" PARENT_SCOPE)
+    elseif(TARGET OpenGL::GL)
         set(${out_var} OpenGL::GL PARENT_SCOPE)
     elseif(TARGET OpenGL::OpenGL)
         message(STATUS
