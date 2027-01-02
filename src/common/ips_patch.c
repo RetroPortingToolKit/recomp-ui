@@ -7,6 +7,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Largest output a patch may produce. Patches come from players' files, and a
+// damaged or hostile one could otherwise ask for gigabytes: an IPS32 offset
+// reaches 4 GB, a BPS size more, and both are allocated before any check of the
+// result. Twice the source leaves room for every ROM expansion.
+static uint64_t patch_output_limit(size_t src_len) {
+    const uint64_t floor = (uint64_t)256u << 20;
+    const uint64_t twice = (uint64_t)src_len * 2u;
+    return twice > floor ? twice : floor;
+}
+
 // Grow `*buf` (currently `*cap` bytes) so it holds at least `need` bytes,
 // doubling capacity as needed (patches are small; ROMs are a few MB at most,
 // so this never loops more than ~20 times). Returns false on OOM, in which
@@ -51,6 +61,7 @@ bool ips_apply(const uint8_t* src, size_t src_len,
     const char* footer = format == IPS_PATCH_IPS32 ? "EEOF" : "EOF";
     if (patch_len < 5 + footer_width) return false;
 
+    const uint64_t limit = patch_output_limit(src_len);
     size_t cap = src_len ? src_len : 4096;
     uint8_t* out = (uint8_t*)malloc(cap);
     if (!out) return false;
@@ -82,14 +93,14 @@ bool ips_apply(const uint8_t* src, size_t src_len,
             uint8_t val = patch[i++];
             if (run > SIZE_MAX - off) { free(out); return false; }
             size_t need = off + run;
-            if (!ips_grow(&out, &cap, need)) { free(out); return false; }
+            if (need > limit || !ips_grow(&out, &cap, need)) { free(out); return false; }
             if (need > len) { memset(out + len, 0, need - len); len = need; }
             memset(out + off, val, run);
         } else {
             if (i + rec_len > patch_len) { free(out); return false; }
             if (rec_len > SIZE_MAX - off) { free(out); return false; }
             size_t need = off + rec_len;
-            if (!ips_grow(&out, &cap, need)) { free(out); return false; }
+            if (need > limit || !ips_grow(&out, &cap, need)) { free(out); return false; }
             if (need > len) { memset(out + len, 0, need - len); len = need; }
             memcpy(out + off, patch + i, rec_len);
             i += rec_len;
@@ -164,6 +175,7 @@ bool bps_apply(const uint8_t* src, size_t src_len,
         !bps_read_number(patch, command_end, &cursor, &target_size) ||
         !bps_read_number(patch, command_end, &cursor, &metadata_size) ||
         source_size != src_len || target_size > SIZE_MAX ||
+        target_size > patch_output_limit(src_len) ||
         metadata_size > command_end - cursor)
         return false;
     cursor += (size_t)metadata_size;

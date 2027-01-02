@@ -142,12 +142,37 @@ static int test_rejects_truncated_record(void) {
                   "truncated record is rejected");
 }
 
+static int test_rejects_huge_output(void) {
+    /* One byte at 0xFFFFFFF0: sixteen bytes of patch, 4 GB of output. */
+    const uint8_t ips32[] = {
+        'I','P','S','3','2', 0xFF,0xFF,0xFF,0xF0, 0x00,0x01, 0xAA, 'E','E','O','F'
+    };
+    const uint8_t rle[] = {
+        'I','P','S','3','2', 0xFF,0xFF,0xFF,0xF0, 0x00,0x00, 0x00,0x01, 0xAA, 'E','E','O','F'
+    };
+    /* A BPS header that declares a 1 GiB target, with valid patch and source checksums. */
+    uint8_t bps[] = {
+        'B','P','S','1', 0x80, 0x00,0x7F,0x7E,0x7E,0x82, 0x80, 0,0,0,0, 0,0,0,0, 0,0,0,0
+    };
+    write_le32(bps + sizeof(bps) - 4, recompui_crc32_compute(bps, sizeof(bps) - 4));
+    uint8_t* output = NULL;
+    size_t output_len = 0;
+    return expect(!rom_patch_apply(NULL, 0, ips32, sizeof(ips32), &output, &output_len),
+                  "IPS32 literal far past any ROM is rejected") &&
+           expect(!rom_patch_apply(NULL, 0, rle, sizeof(rle), &output, &output_len),
+                  "IPS32 run far past any ROM is rejected") &&
+           expect(!rom_patch_apply(NULL, 0, bps, sizeof(bps), &output, &output_len),
+                  "BPS with a huge target is rejected") &&
+           expect(output == NULL, "a rejected patch publishes no output");
+}
+
 int main(void) {
     if (!test_bps_checksums_and_actions()) return 1;
     if (!test_bps_relative_copy_actions()) return 1;
     if (!test_classic_literal_and_rle()) return 1;
     if (!test_ips32_high_offset()) return 1;
     if (!test_rejects_truncated_record()) return 1;
+    if (!test_rejects_huge_output()) return 1;
     puts("PASS: BPS, IPS, and IPS32 parser tests");
     return 0;
 }
