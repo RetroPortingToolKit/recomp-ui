@@ -283,6 +283,11 @@ if(BUILD_TESTING)
         add_test(NAME recomp-ui-netplay-chat-unread
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/netplay_chat_unread_test.py
                 --compiler ${CMAKE_CXX_COMPILER})
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+            add_test(NAME recomp-ui-gl-link
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/gl_link_test.py
+                    --compiler ${CMAKE_C_COMPILER} --cmake ${CMAKE_COMMAND})
+        endif()
     endif()
 
     # Real desktop/backend evidence is opt-in, not a headless CI requirement.
