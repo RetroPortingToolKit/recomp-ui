@@ -231,6 +231,15 @@ static int  dl_schat_get(void* c, int i, RecompLauncherCNetplayChatMessage* out)
 }
 static int  dl_leave(void* c) { (void)c; demo_lobby_in = 0; return 0; }
 static int  dl_in_lobby(void* c) { (void)c; return demo_lobby_in; }
+/* LNG_DEMO_LOBBY=browse: the one listed room can be entered, as a guest. */
+static int  dl_join(void* c, const char* id, const char* pw, char* bind) {
+    (void)c; (void)pw; (void)bind;
+    if (strcmp(id, "demo-1") != 0) return -1;
+    fprintf(stderr, "[proto] joined %s\n", id);
+    demo_lobby_host = 0;
+    demo_lobby_in = 1;
+    return 0;
+}
 static int  dl_is_host(void* c) { (void)c; return demo_lobby_host; }
 static int  dl_member_count(void* c) { (void)c; return 3; }
 static int  dl_member_get(void* c, int i, RecompLauncherCNetplayMember* out) {
@@ -484,6 +493,7 @@ static void demo_lobby_install(RecompLauncherCGameInfo* gi, const char* mode) {
     demo_schat_push("Reimu", "hosting now, come in", 0);
     demo_lobby_cb.leave = dl_leave;
     demo_lobby_cb.in_lobby = dl_in_lobby;
+    demo_lobby_cb.join = dl_join;
     demo_lobby_cb.is_host = dl_is_host;
     demo_lobby_cb.member_count = dl_member_count;
     demo_lobby_cb.member_get = dl_member_get;

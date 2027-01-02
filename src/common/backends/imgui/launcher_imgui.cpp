@@ -14685,6 +14685,64 @@ void draw_netplay_signin_page(LauncherModel* m, const LauncherTheme& th) {
         launcher_model_set_view(m, LNG_VIEW_NETPLAY_MODE);
 }
 
+/* RECOMP_JOIN_LOBBY: one press of Join on the row of the room the game was
+ * started for (recomp_launcher_join_lobby). np_join_requested_open takes the
+ * player to the page; np_join_requested_row runs on it, once the server's list
+ * is here. Both wait for whatever the player still has to do first. */
+static double s_join_listed_since = 0.0;
+static bool s_join_opened = false;
+
+static void np_join_requested_open(LauncherModel* m) {
+    if (!recomp_launcher_join_lobby()[0]) return;
+    if (!m->netplay_supported || !m->netplay || !m->netplay->connect || m->in_session) {
+        recomp_launcher_join_lobby_done();
+        return;
+    }
+    if (m->view != LNG_VIEW_DASHBOARD || m->setup_wizard_open || m->setup_preparing) return;
+    if (s_join_opened) {
+        /* Back on the dashboard: the player chose not to go. */
+        recomp_launcher_join_lobby_done();
+        return;
+    }
+    s_join_opened = true;
+    s_join_listed_since = 0.0;
+    np_enter_netplay(m, 2);
+}
+
+static void np_join_requested_row(LauncherModel* m,
+                                  const RecompLauncherCNetplayCallbacks* np, double now) {
+    const char* id = recomp_launcher_join_lobby();
+    if (!id[0]) return;
+    if (m->netplay_mode != 2) {
+        recomp_launcher_join_lobby_done();
+        return;
+    }
+    if (m->netplay_name_modal_open || !np->connected || !np->connected(np->ctx)) return;
+    const int rows = np->list_count && np->list_get ? np->list_count(np->ctx) : 0;
+    for (int i = 0; i < rows; ++i) {
+        RecompLauncherCNetplayLobby row{};
+        if (!np->list_get(np->ctx, i, &row) || std::strcmp(row.lobby_id, id) != 0) continue;
+        recomp_launcher_join_lobby_done();
+        m->netplay_selected_lobby = i;
+        m->netplay_status[0] = '\0';
+        if (launcher_model_netplay_disc_ok(m))
+            np_join_selected(m);
+        else
+            std::snprintf(m->netplay_status, sizeof(m->netplay_status), "%s",
+                          m->verify.netplay_detail[0]
+                              ? m->verify.netplay_detail
+                              : "Mount the supported .cue dump before joining.");
+        return;
+    }
+    /* The list arrives after the connection, and a server sends it again about
+     * once a second, so a room missing for this long is gone. */
+    if (s_join_listed_since <= 0.0) s_join_listed_since = now;
+    if (now - s_join_listed_since < 6.0) return;
+    recomp_launcher_join_lobby_done();
+    std::snprintf(m->netplay_status, sizeof(m->netplay_status),
+                  "That room is no longer open. Pick another one or host your own.");
+}
+
 void draw_netplay(LauncherModel* m, const LauncherTheme& th) {
     const auto* np = np_cb(m);
     if (!np) return;
@@ -14773,6 +14831,7 @@ void draw_netplay(LauncherModel* m, const LauncherTheme& th) {
                            m->netplay_mode == 1 ? RECOMP_LAUNCHER_LIST_SCOPE_LAN
                                                 : RECOMP_LAUNCHER_LIST_SCOPE_ONLINE);
     }
+    np_join_requested_row(m, np, ImGui::GetTime());
     int rows = np->list_count ? np->list_count(np->ctx) : 0;
     /* Slim rows: a browser is a list to scan, not a form. The Join button
      * sets the floor. */
@@ -18573,6 +18632,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
      * browser, or a soft-return from a match); not seated means never the
      * room. Done here, before the header, so the header and footer draw for
      * the view the body will actually show. */
+    np_join_requested_open(m);
     if (m->netplay_supported) {
         const auto* np = np_cb(m);
         const bool seated = np_lobby_seated(m, np);
